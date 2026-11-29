@@ -52,7 +52,7 @@ def request_trial(settings):
 
 @journal.operation('services','service.plus_trial')
 def request_plus_trial(settings):
-    return {'status': _access(settings, 'access.plus_trial')[0]['status']}
+    return {'status': _claim_plus_trial(settings)}
 
 
 def auto_plus_eligible(config):
@@ -61,25 +61,43 @@ def auto_plus_eligible(config):
 
 def request_auto_plus_trial(settings, *, cancel):
     try:
-        config = _snapshot(settings)['values']
-        if cancel.is_set() or not auto_plus_eligible(config):
-            return
-        result = operation(service(settings=settings), 'access.plus_trial',
-                           {'config': config, 'auto_fill': True}, cancel=cancel)
-        if result['status'] != 'success' or not result['patch'].get('builtin_api_key'):
-            return
-        while not cancel.is_set():
-            snapshot = _snapshot(settings)
-            if not auto_plus_eligible(snapshot['values']) or time.time() >= result['expires_at']:
-                return
-            try:
-                settings.patch(result['patch'], expected_revision=snapshot['revision'])
-                return
-            except ServiceError as error:
-                if error.code != 'CONFIG_CONFLICT':
-                    raise
+        _claim_plus_trial(settings, automatic=True, cancel=cancel)
     except (ServiceError, CancelledError):
         return
+
+
+def _claim_plus_trial(settings, *, automatic=False, cancel=None):
+    config = _snapshot(settings)['values']
+    if automatic and (cancel.is_set() or not auto_plus_eligible(config)):
+        return 'failed'
+    previous_key = config['builtin_api_key'].strip()
+    result = operation(service(settings=settings), 'access.plus_trial',
+                       {'config': config, 'auto_fill': not previous_key}, cancel=cancel)
+    if result['status'] != 'success':
+        return result['status']
+    patch = result['patch']
+    if not previous_key and not patch.get('builtin_api_key'):
+        return 'failed'
+    while cancel is None or not cancel.is_set():
+        snapshot = _snapshot(settings)
+        current = snapshot['values']
+        if time.time() >= result['expires_at']:
+            break
+        current_key = current['builtin_api_key'].strip()
+        if current_key != previous_key:
+            # An overlapping claim may already have saved the same trial.
+            if current_key == patch.get('builtin_api_key') == current.get('builtin_plus_trial_api_key'):
+                return 'success'
+            break
+        if automatic and not auto_plus_eligible(current):
+            break
+        try:
+            settings.patch(patch, expected_revision=snapshot['revision'])
+            return 'success'
+        except ServiceError as error:
+            if error.code != 'CONFIG_CONFLICT':
+                raise
+    return 'failed'
 
 
 @journal.operation('services','service.expiry')

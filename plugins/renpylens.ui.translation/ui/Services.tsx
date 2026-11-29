@@ -241,11 +241,12 @@ export default function Services({
     )
       setAdding(null);
   };
-  const refreshExpiry = async (afterClaim = false) => {
+  const refreshExpiry = async (claimedKey?: string) => {
+    const afterClaim = claimedKey !== undefined;
     if (!builtinReady || (!afterClaim && (checking || claiming))) return;
     setExpiryRefreshing(true);
     setInfoError(undefined);
-    const requestedKey = builtinKey;
+    const requestedKey = claimedKey ?? builtinKey;
     try {
       if (!afterClaim && !(await flush())) {
         setInfoError({ key: requestedKey, message: settingsError || t("membership.refresh_error") });
@@ -265,17 +266,22 @@ export default function Services({
     if (!builtinReady || claiming || checking || paidActive) return;
     setClaiming(true);
     setTrialStatus("");
+    let requestedKey = builtinKey;
     try {
       if (!(await flush())) {
         setTrialStatus("failed");
         return;
       }
       const result = await call("translation.plus_trial");
+      if (result.status === "success" && currentGeneration.current === generation) {
+        const { data: saved } = await refetch();
+        requestedKey = String(saved?.settings.builtin_api_key ?? builtinKey).trim();
+      }
       if (currentGeneration.current === generation) setTrialStatus(result.status);
     } catch {
       if (currentGeneration.current === generation) setTrialStatus("failed");
     } finally {
-      if (currentGeneration.current === generation) await refreshExpiry(true);
+      if (currentGeneration.current === generation) await refreshExpiry(requestedKey);
       setClaiming(false);
     }
   };
