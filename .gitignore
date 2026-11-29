@@ -7,10 +7,7 @@
 !/README.md
 !/README.zh-CN.md
 !/build.py
-!/start.bat
-!/start_build.bat
 !/requirements.txt
-!/upx.exe
 !/LICENSE
 !/LICENSE-PLUGIN-EXCEPTION.md
 !/.gitattributes
@@ -18,6 +15,22 @@
 # ==================================
 # 3. “放行”必要的文件夹及其内部内容
 !/assets/
+/assets/patreon/
+/assets/screenshots/*
+!/assets/screenshots/readme/
+/assets/screenshots/readme/*
+!/assets/screenshots/readme/en-characters.webp
+!/assets/screenshots/readme/en-drop-dark.webp
+!/assets/screenshots/readme/en-embedded.webp
+!/assets/screenshots/readme/en-hero.webp
+!/assets/screenshots/readme/en-library-dark.webp
+!/assets/screenshots/readme/en-overlay.webp
+!/assets/screenshots/readme/zh-characters.webp
+!/assets/screenshots/readme/zh-drop-dark.webp
+!/assets/screenshots/readme/zh-embedded.webp
+!/assets/screenshots/readme/zh-hero.webp
+!/assets/screenshots/readme/zh-library-dark.webp
+!/assets/screenshots/readme/zh-overlay.webp
 !/src/
 !/docs/
 /docs/*
@@ -53,7 +66,6 @@
 !/scripts/generate_plugin_types.py
 !/scripts/generate_plugin_ui.py
 !/scripts/generate_theme.py
-!/scripts/launch_windows.bat
 !/scripts/package_plugin.py
 !/scripts/plugin_sdk_pyproject.toml
 !/scripts/portable_layout.py
@@ -87,6 +99,9 @@
 /desktop/src-tauri/runtime/
 /desktop/src-tauri/gen/
 /desktop/tests/
+/desktop/playwright.config.ts
+/desktop/src/**/*.test.ts
+/desktop/src/**/*.test.tsx
 **/*.tsbuildinfo
 *.log
 *.db
