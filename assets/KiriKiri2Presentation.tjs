@@ -1,0 +1,579 @@
+// Display journals contain only native drawing calls, never KAG commands.
+// The original images and fonts remain available until restoration completes.
+class RenpyLensDisplay {
+    var native = %[], wrapped = %[], entries = [], messages = [], messageMethods = %[], messageWrappers = %[], serial = 0, version = 0;
+    var enabled = false, busy = false, closed = false, signature = void, events = [];
+    var messageTarget=void;
+    var buttons=[],buttonTarget=void;
+    var dialogueLayers=[],speakerLayers=[];
+    var fontKeys = ['face','height','bold','italic','strikeout','underline','angle'];
+
+    function quote(value) {
+        var out = '"', hex = '0123456789abcdef';
+        value = string value;
+        for(var i=0;i<value.length;i++) {
+            var ch=value[i], n=#ch;
+            if(n<32 || n==34 || n==92)
+                out+='\\u'+hex[(n>>12)&15]+hex[(n>>8)&15]+hex[(n>>4)&15]+hex[n&15];
+            else out+=ch;
+        }
+        return out+'"';
+    }
+    function call(layer,name,args) { return (native[name] incontextof layer)(args*); }
+    function fontOf(layer) {
+        var result=%[];
+        for(var i=0;i<fontKeys.count;i++) result[fontKeys[i]]=layer.font[fontKeys[i]];
+        return result;
+    }
+    function setFont(layer,font) {
+        for(var i=0;i<fontKeys.count;i++) layer.font[fontKeys[i]]=font[fontKeys[i]];
+    }
+    function typographyJSON(font) {
+        if(font.face=='') return '';
+        var style=(font.bold ? 'Bold' : '')+(font.italic ? ' Italic' : '');
+        return ',"typography":{"font":{"id":'+quote('kag:'+font.face+':'+style)+
+            ',"family":'+quote(font.face)+',"style":'+quote(style)+'}}';
+    }
+    function messageTypography(item) {
+        var first=void;
+        for(var i=0;i<item.chars.count;i++) {
+            var glyph=item.chars[i];
+            if(glyph.text=='' || glyph.text=='\n' || glyph.text=='\r') continue;
+            var font=glyph.font;
+            if(first===void) first=font;
+            else if(font.face!=first.face || font.bold!=first.bold || font.italic!=first.italic) return '';
+        }
+        return first===void ? '' : typographyJSON(first);
+    }
+    function copy(layer) {
+        var image=new Layer(layer.window,layer.window.primaryLayer);
+        image.__renpylens_private=true;
+        image.visible=false;
+        image.type=layer.type;
+        call(image,'assignImages',[layer]);
+        image.face=layer.face;
+        setFont(image,fontOf(layer));
+        return image;
+    }
+    function find(layer) {
+        for(var i=0;i<entries.count;i++) if(entries[i].layer===layer) return entries[i];
+        return void;
+    }
+    function entry(layer) {
+        var item=find(layer);
+        if(item!==void) return item;
+        item=%[layer:layer,id:string(++serial),revision:0,base:copy(layer),raw:void,ops:[],updates:%[],units:[],translated:false];
+        entries.add(item);
+        return item;
+    }
+    function releaseState(state) {
+        if(state.base isvalid) invalidate state.base;
+        for(var i=0;i<state.ops.count;i++) {
+            var op=state.ops[i];
+            if(op.source!==void && (op.source isvalid)) invalidate op.source;
+            if(op.journal!==void) releaseState(op.journal);
+        }
+        state.ops=[];
+    }
+    function capture(state) {
+        var result=%[base:copy(state.base),ops:[],units:[]];
+        for(var i=0;i<state.ops.count;i++) {
+            var op=state.ops[i], item=%[];
+            item.assign(op);item.args=[];item.args.assign(op.args);
+            if(op.source!==void) {
+                item.source=copy(op.source);
+                item.args[op.sourceIndex]=item.source;
+                if(op.journal!==void) item.journal=capture(op.journal);
+            }
+            result.ops.add(item);
+        }
+        return result;
+    }
+    function restore(item) {
+        if(item.raw!==void) {
+            if(item.layer isvalid) call(item.layer,'assignImages',[item.raw]);
+            invalidate item.raw;item.raw=void;
+        }
+    }
+    function mutate(layer,name,args) {
+        if(closed || busy || typeof layer.__renpylens_private!='undefined') return call(layer,name,args);
+        var button=buttonFor(layer);
+        if(button!==void) {
+            restoreButton(button);button.revision++;button.update=void;
+            return call(layer,name,args);
+        }
+        var message=messageFor(layer);
+        if(message!==void) {
+            var wasApplied=message.frames.count>0;
+            restoreMessage(message);
+            var result=call(layer,name,args);
+            if(wasApplied && enabled && !message.drawing && message.update!==void) {
+                busy=true;
+                try {renderMessage(message);} catch(e) {busy=false;throw e;}
+                busy=false;
+            }
+            return result;
+        }
+        var item=find(layer), source=void, sourceIndex=-1;
+        if(name=='copyRect' || name=='operateRect' || name=='piledCopy' || name=='stretchCopy') sourceIndex=2;
+        if(name=='assignImages') sourceIndex=0;
+        var sourceItem=sourceIndex>=0 ? find(args[sourceIndex]) : void;
+        if(item===void && name!='drawText' && sourceItem===void) return call(layer,name,args);
+        busy=true;
+        var result;
+        try {
+            item=entry(layer);
+            restore(item);
+            var saved=[];saved.assign(args);
+            var op=%[id:++serial,name:name,args:saved,font:fontOf(layer),face:layer.face,source:void,journal:void,sourceIndex:sourceIndex];
+            if(sourceIndex>=0) {
+                if(sourceItem!==void) restore(sourceItem);
+                op.source=copy(args[sourceIndex]);op.args[sourceIndex]=op.source;
+                if(sourceItem!==void) op.journal=capture(sourceItem);
+            }
+            result=call(layer,name,args);
+            if(name=='loadImages' || name=='setImageSize' || name=='assignImages' && sourceItem===void ||
+                (name=='fillRect' || name=='colorRect') && args[0]==0 && args[1]==0 &&
+                args[2]>=layer.imageWidth && args[3]>=layer.imageHeight && layer.face!=dfProvince) {
+                releaseState(item);item.base=copy(layer);
+                if(op.source!==void) invalidate op.source;
+                if(op.journal!==void) releaseState(op.journal);
+            } else item.ops.add(op);
+            item.revision++;item.updates=%[];
+            if(sourceItem!==void && sourceItem!==item && enabled && sourceItem.translated) render(sourceItem);
+        } catch(e) {busy=false;throw e;}
+        busy=false;return result;
+    }
+    function describe(state,prefix) {
+        var result=[], direct=[];
+        for(var i=0;i<state.ops.count;i++) {
+            var op=state.ops[i];
+            if(op.name=='drawText' && string(op.args[2])!='') {
+                var unit=%[id:prefix+op.id,source:string(op.args[2]),op:op,role:'interface'];
+                direct.add(unit);result.add(unit);
+            }
+            if(op.journal!==void) {
+                var nested=describe(op.journal,prefix+op.id+'/');
+                for(var j=0;j<nested.count;j++) result.add(nested[j]);
+            }
+        }
+        state.units=direct;
+        return result;
+    }
+    function renderState(state,updates) {
+        var image=copy(state.base), translated=%[];
+        for(var i=0;i<state.units.count;i++) {
+            var unit=state.units[i];
+            if(typeof updates[unit.id]!='undefined') translated[string(unit.op.id)]=updates[unit.id];
+        }
+        for(var i=0;i<state.ops.count;i++) {
+            var op=state.ops[i],args=[];args.assign(op.args);
+            setFont(image,op.font);image.face=op.face;
+            if(op.name=='drawText' && typeof translated[string(op.id)]!='undefined') {
+                var update=translated[string(op.id)];args[2]=update.translation;
+                if(update.fallback_fonts.count) image.font.face=update.fallback_fonts[0].family;
+            }
+            var source=void;
+            if(op.journal!==void) {
+                source=renderState(op.journal,updates);args[op.sourceIndex]=source;
+            }
+            call(image,op.name,args);
+            if(source!==void) invalidate source;
+        }
+        return image;
+    }
+    function render(item) {
+        restore(item);
+        item.raw=copy(item.layer);
+        var image=renderState(item,item.updates);
+        call(item.layer,'assignImages',[image]);
+        invalidate image;
+        item.translated=true;
+    }
+    function visible(layer) {
+        while(layer!==null && layer!==void) {
+            if(!(layer isvalid) || !layer.visible || layer.opacity==0) return false;
+            layer=layer.parent;
+        }
+        return true;
+    }
+    function discover(layer) {
+        if(layer===void || layer===null || !(layer isvalid) || typeof layer.__renpylens_private!='undefined') return;
+        if(typeof layer.Butt_caption!='undefined') buttonEntry(layer);
+        if(typeof global.MessageLayer!='undefined' && layer instanceof 'MessageLayer') messageEntry(layer);
+        var children=[];children.assign(layer.children);
+        for(var i=0;i<children.count;i++) discover(children[i]);
+    }
+    function snapshot() {
+        installMessageMethods();
+        if(Window.mainWindow!==null) discover(Window.mainWindow.primaryLayer);
+        recoverMessages();
+        var rows=[], live=[];
+        for(var i=buttons.count-1;i>=0;i--) {
+            var button=buttons[i];
+            if(!(button.layer isvalid)) {restoreButton(button);buttons.erase(i);continue;}
+            if(button.source!=button.layer.Butt_caption) {
+                restoreButton(button);button.source=button.layer.Butt_caption;button.revision++;button.update=void;
+            }
+            if(visible(button.layer) && !button.layer.Butt_imageLoaded && button.source!='')
+                rows.add('{"id":'+quote(button.id)+',"source":'+quote(button.source)+',"revision":'+button.revision+
+                    ',"role":"interface"'+typographyJSON(fontOf(button.layer))+'}');
+        }
+        for(var i=messages.count-1;i>=0;i--) {
+            var message=messages[i];
+            if(!(message.layer isvalid)) {
+                restoreMessage(message);if(message.base isvalid) invalidate message.base;
+                messages.erase(i);continue;
+            }
+            if(visible(message.layer) && message.source!='')
+                rows.add('{"id":'+quote(message.id)+',"source":'+quote(message.source)+',"revision":'+message.revision+
+                    ',"role":"dialogue"'+messageTypography(message)+'}');
+        }
+        for(var i=0;i<entries.count;i++) {
+            var item=entries[i];
+            if(!(item.layer isvalid)) {
+                restore(item);releaseState(item);continue;
+            }
+            live.add(item);
+            if(messageFor(item.layer)!==void || buttonFor(item.layer)!==void || !visible(item.layer)) {restore(item);continue;}
+            var units=describe(item,item.id+'/');item.allUnits=units;
+            for(var j=0;j<units.count;j++) {
+                var unit=units[j];
+                rows.add('{"id":'+quote(unit.id)+',"source":'+quote(unit.source)+',"revision":'+item.revision+
+                    ',"role":'+quote(unit.role)+typographyJSON(unit.op.font)+'}');
+            }
+        }
+        entries=live;
+        var value=rows.join(',');
+        if(value!=signature) {
+            signature=value;
+            events.add('{"type":"presentation_snapshot","version":'+(++version)+',"units":['+value+']}');
+        }
+    }
+    function clear() {
+        busy=true;
+        for(var i=0;i<messages.count;i++) {restoreMessage(messages[i]);messages[i].update=void;}
+        for(var i=0;i<buttons.count;i++) {restoreButton(buttons[i]);buttons[i].update=void;}
+        try {for(var i=0;i<entries.count;i++) {restore(entries[i]);entries[i].updates=%[];}}
+        catch(e) {busy=false;throw e;}
+        busy=false;
+        signature=void;
+    }
+    function command(message) {
+        var error='',applied=[];
+        try {
+            if(message.action=='mode') {
+                if(message.mode=='overlay') clear();
+                enabled=message.mode=='embedded';signature=void;snapshot();
+            } else if(message.action=='snapshot') {signature=void;snapshot();}
+            else if(message.action=='clear') {clear();snapshot();}
+            else if(message.action=='apply' && enabled) {
+                snapshot();busy=true;
+                try {
+                    for(var i=0;i<buttons.count;i++) {
+                        var item=buttons[i];
+                        for(var j=0;j<message.units.count;j++) {
+                            var update=message.units[j];
+                            if(item.id==update.id && item.revision==update.revision && item.source==update.source && visible(item.layer) && !item.layer.Butt_imageLoaded) {
+                                item.update=update;renderButton(item);applied.add(quote(update.id));
+                            }
+                        }
+                    }
+                    for(var i=0;i<messages.count;i++) {
+                        var item=messages[i];
+                        for(var j=0;j<message.units.count;j++) {
+                            var update=message.units[j];
+                            if(item.id==update.id && item.revision==update.revision && item.source==update.source && visible(item.layer)) {
+                                item.update=update;renderMessage(item);applied.add(quote(update.id));
+                            }
+                        }
+                    }
+                    for(var i=0;i<entries.count;i++) {
+                        var item=entries[i],changed=[];
+                        if(!visible(item.layer)) continue;
+                        for(var j=0;j<message.units.count;j++) {
+                            var update=message.units[j];
+                            if(update.revision!=item.revision) continue;
+                            for(var k=0;k<item.allUnits.count;k++) {
+                                var unit=item.allUnits[k];
+                                if(unit.id==update.id && unit.source==update.source) {
+                                    item.updates[unit.id]=update;changed.add(quote(unit.id));break;
+                                }
+                            }
+                        }
+                        if(changed.count) {
+                            render(item);
+                            for(var j=0;j<changed.count;j++) applied.add(changed[j]);
+                        }
+                    }
+                } catch(e) {busy=false;throw e;}
+                busy=false;
+            }
+        } catch(e) {error=e.message;}
+        events.add('{"type":"presentation_result","request_id":'+quote(message.request_id)+
+            ',"mode":'+quote(enabled?'embedded':'overlay')+',"applied_unit_ids":['+applied.join(',')+'],"error":'+quote(error)+'}');
+    }
+    function poll() {
+        installMessageMethods();
+        if(Window.mainWindow!==null) discover(Window.mainWindow.primaryLayer);
+        if(enabled) snapshot();
+        var result='['+events.join(',')+']';events=[];return result;
+    }
+    function close() {
+        clear();enabled=false;busy=true;
+        for(var i=0;i<entries.count;i++) releaseState(entries[i]);
+        entries=[];
+        for(var i=0;i<messages.count;i++) {
+            var item=messages[i];
+            for(var j=0;j<item.methodNames.count;j++) {
+                var name=item.methodNames[j];
+                if((item.layer isvalid) && item.layer[name]===item.wrappers[name]) item.layer[name]=item.methods[name];
+            }
+            if(item.base isvalid) invalidate item.base;
+        }
+        messages=[];
+        for(var i=0;i<buttons.count;i++) {
+            var item=buttons[i];
+            if((item.layer isvalid) && item.layer.drawState===item.wrapper) item.layer.drawState=item.original;
+        }
+        buttons=[];
+        var messageNames=['processCh','processReturn','clearLayer','assign','internalAssign','restore'];
+        for(var i=0;i<messageNames.count;i++) {
+            var name=messageNames[i];
+            if(typeof messageMethods[name]!='undefined' && MessageLayer[name]===messageWrappers[name]) MessageLayer[name]=messageMethods[name];
+        }
+        var names=['drawText','fillRect','colorRect','copyRect','operateRect','piledCopy','stretchCopy','assignImages','setImageSize','loadImages'];
+        for(var i=0;i<names.count;i++) if(typeof native[names[i]]!='undefined' && Layer[names[i]]===wrapped[names[i]]) Layer[names[i]]=native[names[i]];
+        busy=false;
+        closed=true;
+    }
+    function buttonFor(layer) {
+        for(var i=0;i<buttons.count;i++) if(buttons[i].layer===layer) return buttons[i];
+        return void;
+    }
+    function buttonEntry(layer) {
+        var item=buttonFor(layer);
+        if(item!==void) return item;
+        item=%[layer:layer,id:'button/'+(++serial),source:layer.Butt_caption,revision:0,raw:void,
+            update:void,original:layer.drawState,wrapper:void,state:layer.Butt_mouseDown?1:layer.Butt_mouseOn?2:0];
+        buttons.add(item);buttonTarget=layer;
+        Scripts.eval('global.__renpylens_display.buttonTarget.drawState=function(args*){return global.__renpylens_display.buttonDraw(this,args);};');
+        item.wrapper=layer.drawState;buttonTarget=void;
+        return item;
+    }
+    function restoreButton(item) {
+        if(item.raw!==void) {
+            if(item.layer isvalid) call(item.layer,'assignImages',[item.raw]);
+            if(item.raw isvalid) invalidate item.raw;
+            item.raw=void;
+        }
+    }
+    function renderButton(item) {
+        restoreButton(item);
+        var layer=item.layer,caption=layer.Butt_caption,font=fontOf(layer),update=item.update;
+        item.raw=copy(layer);
+        try {
+            layer.Butt_caption=update.translation;
+            if(update.fallback_fonts.count) layer.font.face=update.fallback_fonts[0].family;
+            // The standard drawState paints only the native button surface.
+            // Button actions and stored captions are never replaced.
+            (item.original incontextof layer)(item.state);
+        } catch(e) {layer.Butt_caption=caption;setFont(layer,font);throw e;}
+        layer.Butt_caption=caption;setFont(layer,font);
+    }
+    function buttonDraw(layer,args) {
+        var item=buttonFor(layer);
+        if(item===void || closed) return (ButtonLayer.drawState incontextof layer)(args*);
+        var previous=busy,result;
+        busy=true;
+        try {
+            restoreButton(item);item.state=args.count?args[0]:0;
+            if(item.source!=layer.Butt_caption) {item.source=layer.Butt_caption;item.revision++;item.update=void;}
+            result=(item.original incontextof layer)(args*);
+            if(enabled && item.update!==void && !layer.Butt_imageLoaded) renderButton(item);
+        } catch(e) {busy=previous;throw e;}
+        busy=previous;return result;
+    }
+    function messageFor(layer) {
+        for(var i=0;i<messages.count;i++) {
+            var item=messages[i];
+            if(item.layer===layer || (item.layer isvalid) && item.layer.lineLayer===layer) return item;
+        }
+        return void;
+    }
+    function messageEntry(layer) {
+        var item=messageFor(layer);
+        if(item!==void) return item;
+        item=%[layer:layer,id:'message/'+(++serial),source:'',revision:0,chars:[],base:copy(layer),frames:[],update:void,startX:layer.marginL,startY:layer.marginT,
+            methods:%[],wrappers:%[],methodNames:[],drawing:false,recovered:false];
+        messages.add(item);
+        messageTarget=layer;
+        var names=['processCh','processReturn','clearLayer','assign','internalAssign','restore'];
+        for(var i=0;i<names.count;i++) {
+            var name=names[i];
+            if(typeof layer[name]=='undefined') continue;
+            item.methodNames.add(name);item.methods[name]=layer[name];
+            Scripts.eval('global.__renpylens_display.messageTarget.'+name+'=function(args*){return global.__renpylens_display.messageDraw(this,"'+name+'",args);};');
+            item.wrappers[name]=layer[name];
+        }
+        messageTarget=void;
+        return item;
+    }
+    function recoverMessages() {
+        var selected=void,area=-1;
+        for(var i=0;i<messages.count;i++) {
+            var item=messages[i],layer=item.layer;
+            if(item.recovered || !visible(layer) || typeof layer.window.historyLayer=='undefined') continue;
+            var id='message'+layer.id;
+            if(speakerLayers.find(id)>=0) continue;
+            if(dialogueLayers.count && dialogueLayers.find(id)<0) continue;
+            if(layer.width*layer.height>area) {selected=item;area=layer.width*layer.height;}
+        }
+        if(selected===void) return;
+        var item=selected,layer=item.layer;
+        // KAG keeps the current page in its HistoryLayer even on a hot attach.
+        // Reading that page does not advance the conductor or replay a tag.
+        if(typeof layer.window.historyLayer!='undefined') {
+            var history=layer.window.historyLayer;
+            if(history.everypage) {
+                var page=history.data[history.dataPage];
+                if(page!==void) for(var i=0;i<page.count;i++) if(page[i]!==void) item.source+=page[i];
+                item.source+=history.currentLine;
+                if(item.source=='' && layer.lineLayerLength>0 && history.dataPages>0) {
+                    var previous=(history.dataPage+history.maxPages-1)%history.maxPages;
+                    var page=history.data[previous];
+                    if(page!==void) for(var i=0;i<page.count;i++) if(page[i]!==void) item.source+=page[i];
+                }
+            } else {
+                var lines=[],position=(history.dataPos+history.maxLines-1)%history.maxLines;
+                for(var i=0;i<history.dataLines-1;i++) {
+                    var line=history.data[position];
+                    if(line===void || line=='') break;
+                    lines.insert(0,line);position=(position+history.maxLines-1)%history.maxLines;
+                }
+                item.source=lines.join('')+history.currentLine;
+            }
+        }
+        if(item.source!='') {
+            rebuildMessageBase(item);
+            item.recovered=true;item.revision++;
+            events.add('{"type":"dialogue","visit":'+quote('presentation/'+item.id)+',"text":'+quote(item.source)+',"choices":[]}');
+            for(var i=0;i<messages.count;i++) if(visible(messages[i].layer)) messages[i].recovered=true;
+        }
+    }
+    function restoreMessage(item) {
+        for(var i=0;i<item.frames.count;i++) {
+            var frame=item.frames[i];
+            if(frame.layer isvalid) {
+                call(frame.layer,'assignImages',[frame.image]);frame.layer.visible=frame.visible;
+            }
+            if(frame.image isvalid) invalidate frame.image;
+        }
+        item.frames=[];
+    }
+    function rebuildMessageBase(item) {
+        var layer=item.layer, image=item.base;
+        image.face=dfAuto;
+        if(layer.frameGraphic!='') call(image,'loadImages',[layer.frameGraphic,layer.frameKey]);
+        else {
+            var color=layer.frameColor,opacity=layer.frameOpacity;
+            if(layer.type==ltAddAlpha) color=(((color&0xff0000)>>16)*opacity/255<<16)|(((color&0xff00)>>8)*opacity/255<<8)|((color&255)*opacity/255);
+            call(image,'fillRect',[0,0,image.imageWidth,image.imageHeight,(opacity<<24)|color]);
+        }
+    }
+    function messageDraw(layer,name,args) {
+        if(closed) return (messageMethods[name] incontextof layer)(args*);
+        var item=messageEntry(layer);
+        if(item.drawing) return (messageMethods[name] incontextof layer)(args*);
+        restoreMessage(item);
+        if(name=='clearLayer') {
+            item.source='';item.chars=[];item.update=void;item.recovered=true;
+        }
+        if(name=='processCh' && item.source=='') {
+            if(item.base isvalid) invalidate item.base;
+            item.base=copy(layer);
+            item.startX=layer.lineLayerOriginX+layer.getLineLayerLeftOffset()+(layer.vertical?layer.lineLayerBase+(layer.fontSize>>1):layer.lineLayerPos);
+            item.startY=layer.lineLayerOriginY+layer.getLineLayerTopOffset()+(layer.vertical?layer.lineLayerPos:layer.lineLayerBase-layer.fontSize);
+        }
+        item.drawing=true;
+        var result;
+        try {result=(item.methods[name] incontextof layer)(args*);}
+        catch(e) {item.drawing=false;throw e;}
+        item.drawing=false;
+        var style=fontOf(layer.lineLayer);
+        if(name=='processCh' && !result) {
+            item.source+=args[0];item.chars.add(%[text:args[0],font:style,color:layer.chColor]);
+            item.recovered=true;
+        }
+        if(name=='processReturn') item.source+='\n';
+        if(name=='assign' || name=='internalAssign') {
+            var source=messageFor(args[0]);
+            item.source=source!==void?source.source:'';
+            item.chars=[];
+            if(source!==void) {
+                item.chars.assign(source.chars);item.startX=source.startX;item.startY=source.startY;
+                if(item.base isvalid) invalidate item.base;
+                item.base=copy(source.base);
+            }
+            item.recovered=source!==void;
+        }
+        if(name=='restore') {item.source='';item.chars=[];item.recovered=false;}
+        item.revision++;item.update=void;
+        return result;
+    }
+    function renderMessage(item) {
+        restoreMessage(item);
+        var layer=item.layer,update=item.update,background=copy(item.base),image=copy(item.base);
+        image.type=layer.lineLayer.type;image.face=dfAuto;
+        call(image,'fillRect',[0,0,image.imageWidth,image.imageHeight,0]);
+        var layers=[layer,layer.lineLayer];
+        for(var i=0;i<layers.count;i++) item.frames.add(%[layer:layers[i],image:copy(layers[i]),visible:layers[i].visible]);
+        var x=item.startX,y=item.startY,style=item.chars.count?item.chars[0].font:fontOf(layer.lineLayer);
+        setFont(image,style);
+        if(update.fallback_fonts.count) image.font.face=update.fallback_fonts[0].family;
+        var step=layer.lineSize+layer.lineSpacing;
+        for(var i=0;i<update.translation.length;i++) {
+            var ch=update.translation[i],width=image.font.getTextWidth(ch);
+            if(ch=='\n' || (layer.vertical?y+width>image.imageHeight-layer.marginB:x+width>image.imageWidth-layer.marginR)) {
+                if(layer.vertical) {x-=step;y=item.startY;} else {x=item.startX;y+=step;}
+                if(ch=='\n') continue;
+            }
+            var args=[x,y,ch,layer.chColor,255,layer.antialiased];
+            if(layer.edge) args=[x,y,ch,layer.chColor,255,layer.antialiased,layer.edgeEmphasis,layer.edgeColor,layer.edgeExtent,0,0];
+            else if(layer.shadow) args=[x,y,ch,layer.chColor,255,layer.antialiased,255,layer.shadowColor,0,layer.shadowOffsetX,layer.shadowOffsetY];
+            call(image,'drawText',args);
+            if(layer.vertical) y+=width+layer.pitch;else x+=width+layer.pitch;
+        }
+        background.face=dfAuto;
+        call(background,'operateRect',[0,0,image,0,0,image.imageWidth,image.imageHeight]);
+        invalidate image;image=background;
+        // Retain the game's original province map (links and input hit areas).
+        image.face=dfProvince;call(image,'copyRect',[0,0,layer,0,0,layer.imageWidth,layer.imageHeight]);image.face=dfAuto;
+        call(layer,'assignImages',[image]);layer.lineLayer.visible=false;
+        invalidate image;
+    }
+    function installMessageMethods() {
+        if(typeof global.MessageLayer=='undefined' || typeof messageMethods.processCh!='undefined') return;
+        var names=['processCh','processReturn','clearLayer','assign','internalAssign','restore'];
+        for(var i=0;i<names.count;i++) {
+            var name=names[i];
+            if(typeof MessageLayer[name]=='undefined') continue;
+            messageMethods[name]=MessageLayer[name];
+            Scripts.eval('MessageLayer.'+name+'=function(args*) {return global.__renpylens_display.messageDraw(this,"'+name+'",args);};');
+            messageWrappers[name]=MessageLayer[name];
+        }
+    }
+    function RenpyLensDisplay() {
+        var names=['drawText','fillRect','colorRect','copyRect','operateRect','piledCopy','stretchCopy','assignImages','setImageSize','loadImages'];
+        for(var i=0;i<names.count;i++) {
+            var name=names[i];
+            if(typeof Layer[name]=='undefined') continue;
+            native[name]=Layer[name];
+            Scripts.eval('Layer.'+name+'=function(args*) {return global.__renpylens_display.mutate(this,"'+name+'",args);};');
+            wrapped[name]=Layer[name];
+        }
+        events.add('{"type":"presentation_ready"}');
+    }
+}
+if(typeof global.__renpylens_display!='undefined') global.__renpylens_display.close();
+global.__renpylens_display=new RenpyLensDisplay();

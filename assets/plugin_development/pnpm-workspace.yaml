@@ -1,0 +1,6 @@
+packages:
+  - packages/*
+  - examples/react-panel/frontend
+  - plugins/*/frontend
+allowBuilds:
+  esbuild: true

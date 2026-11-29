@@ -1,0 +1,49 @@
+{
+  "id": "renpylens.engine_adapters",
+  "entrypoint": "builtin_plugins.engines:activate",
+  "provides": [
+    "engines.adapter",
+    "engines.fes.capture"
+  ],
+  "events": {
+    "engines.adapter.packet": {
+      "type": "object",
+      "properties": {
+        "handle": {
+          "type": "string"
+        },
+        "packet": {
+          "type": "object"
+        }
+      },
+      "required": [
+        "handle",
+        "packet"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "subscribes": [
+    "kernel.scope_stopped",
+    "services.providers_changed"
+  ],
+  "optional_requires": [
+    "translation.prefetch",
+    "translation.names",
+    "presentation.embedded"
+  ],
+  "category": "capture",
+  "management_group": "basic",
+  "name": "Game engine support",
+  "optional": false,
+  "locales": {
+    "zh_CN": {
+      "name": "游戏引擎适配",
+      "description": "接入支持的游戏引擎并获取对白。"
+    }
+  },
+  "modules": [
+    "engines",
+    "adapter_implementation"
+  ]
+}

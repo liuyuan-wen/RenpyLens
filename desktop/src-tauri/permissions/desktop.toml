@@ -1,0 +1,9 @@
+[[permission]]
+identifier = "desktop-services"
+description = "RenpyLens main and workbench windows only."
+commands.allow = ["core_call", "window_action", "open_external", "plugin_window"]
+
+[[permission]]
+identifier = "plugin-services"
+description = "Identity-bound plugin bridge only."
+commands.allow = ["plugin_call"]

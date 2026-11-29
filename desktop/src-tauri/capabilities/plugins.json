@@ -1,0 +1,13 @@
+{
+  "identifier": "plugin-windows",
+  "description": "Plugin windows cannot call desktop services",
+  "windows": ["plugin-*"],
+  "remote": {
+    "urls": ["rl-plugin://localhost/*", "http://rl-plugin.localhost/*"]
+  },
+  "permissions": [
+    "plugin-services",
+    "core:event:allow-listen",
+    "core:event:allow-unlisten"
+  ]
+}

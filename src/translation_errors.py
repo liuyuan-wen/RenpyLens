@@ -6,14 +6,17 @@ import httpx
 
 from i18n import tr
 from translator import KeyExpiredError, RateLimitError
+from renpylens_sdk import PluginError
 
 
 def describe_translation_error(error: Exception) -> str:
+    if isinstance(error, PluginError):
+        return str(error)
     if isinstance(error, KeyExpiredError):
         return tr("translation.error_key_expired")
     if isinstance(error, RateLimitError):
         return str(error)
-    if isinstance(error, httpx.TimeoutException):
+    if isinstance(error, (httpx.TimeoutException, TimeoutError)):
         return tr("translation.error_timeout")
     if isinstance(error, httpx.HTTPStatusError):
         status = error.response.status_code

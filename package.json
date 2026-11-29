@@ -1,0 +1,20 @@
+{
+  "name": "renpylens-workspace",
+  "private": true,
+  "packageManager": "pnpm@11.25.0",
+  "scripts": {
+    "dev": "pnpm --filter @renpylens/desktop dev",
+    "desktop": "pnpm --filter @renpylens/desktop tauri",
+    "check": "python scripts/generate_plugin_types.py assets/plugin_examples/react-panel/plugin.json --output assets/plugin_examples/react-panel/frontend/services.d.ts --check && python scripts/generate_plugin_ui.py --check && python scripts/generate_theme.py --check && python scripts/check_plugin_runtime.py && python scripts/sync_plugin_sdk.py --check && python scripts/check_ui_sdk.py && node scripts/sync_plugin_development.mjs --check && pnpm -r check",
+    "docs:plugins": "node scripts/sync_plugin_development.mjs",
+    "test": "pnpm -r test",
+    "build:web": "pnpm --filter @renpylens/desktop build",
+    "build:sdk": "python scripts/sync_plugin_sdk.py && node scripts/build_plugin_runtime.mjs && python scripts/check_plugin_runtime.py --write && python scripts/sync_plugin_sdk.py && node scripts/sync_plugin_development.mjs"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.64.1",
+    "marked": "^18.1.2",
+    "prettier": "^3.9.10",
+    "pyright": "^1.1.414"
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "plugin_id": "renpylens-story.prefetch",
+  "python": "3.12.12",
+  "platform": "windows-x64",
+  "cython": "3.2.4",
+  "source_sha256": "2e9c518e7e88a5e9bc9ca1ca3f540c235c1529713fc3a06742e82fdba6a75c8c",
+  "binary_sha256": "60e7ae61982e067fecac5955da4104c383560dba9646dd90e3fc8d4a2fee86ff",
+  "binary": "rl_story_prefetch.cp312-win_amd64.pyd",
+  "source_inputs": {
+    "rl_story_prefetch.pyx": "cb7a8c47984e1d6341dbb57a08fb5f3fc8b7f0b03bc619a5d00aa7086b037057",
+    "../feature_access.pxi": "adc21afdbb3b9b9d487d0edc2075ab55a2aaa1e42651d6a98ff86bccc25fe092",
+    "../../src/renpylens_sdk/feature_access.py": "2140eac10686f086cb1fedb4f22d8615f55349002b782a864da9b702686fe8e3"
+  }
+}

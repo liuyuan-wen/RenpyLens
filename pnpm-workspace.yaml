@@ -1,0 +1,8 @@
+packages:
+  - desktop
+  - packages/*
+  - assets/plugin_examples/react-panel/frontend
+  - plugins/renpylens-tools.renpy/frontend
+  - plugins/renpylens-tools.rpgmaker/frontend
+allowBuilds:
+  esbuild: true

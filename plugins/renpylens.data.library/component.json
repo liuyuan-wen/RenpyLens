@@ -1,0 +1,36 @@
+{
+  "id": "renpylens.data.library",
+  "entrypoint": "builtin_plugins.data_library:activate",
+  "provides": [
+    "store.library"
+  ],
+  "requires": [
+    "storage.database",
+    "kernel.storage_ready",
+    "settings",
+    "engines",
+    "store.texts",
+    "store.records"
+  ],
+  "subscribes": [
+    "records.changed",
+    "settings.changed",
+    "kernel.scope_stopped",
+    "engines.packet"
+  ],
+  "optional_requires": [
+    "library.media.source"
+  ],
+  "category": "core",
+  "name": "Library storage",
+  "optional": false,
+  "locales": {
+    "zh_CN": {
+      "name": "游戏库存储",
+      "description": "保存游戏条目和封面选择。"
+    }
+  },
+  "modules": [
+    "data_library"
+  ]
+}

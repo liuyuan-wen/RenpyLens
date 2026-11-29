@@ -1,0 +1,34 @@
+RenpyLens Official Binary Plugins License
+
+Copyright (c) Liuyuan Wen. All rights reserved.
+
+This license applies to the proprietary code in the official RenpyLens
+binary distributions of the following plugins and their bundled guest
+extensions:
+
+  renpylens-channel.builtin       Built-in Translation Channel
+  renpylens-story.prefetch        Advanced Story Prefetch
+  renpylens-automatic.names       Automatic Name Collection
+  renpylens-embedded.mode         Embedded Translation
+  renpylens-font.adaptation       Font Adaptation
+
+If you lawfully obtain a copy from RenpyLens or an authorized distributor,
+you may download, install, run and make backup copies of that binary for
+use with RenpyLens or a compatible host. Feature and hosted-service access
+is subject to the applicable entitlement and service terms. The built-in
+channel and its hosted service may have different availability.
+
+Other rights in the proprietary code are reserved. Redistribution,
+relicensing and sale of copies of the proprietary binaries require separate
+permission from the copyright holder, except where applicable law permits
+the activity regardless of this license.
+
+This license applies only to the identified proprietary code. It does not
+restrict rights under GPLv3, the RenpyLens Plugin Exception or the
+applicable licenses of any open-source or third-party material supplied
+with RenpyLens.
+
+To the extent permitted by applicable law, the proprietary binaries are
+provided as is, without warranties, and the copyright holder disclaims
+liability arising from their use. Nothing in this license limits rights
+that cannot be waived under applicable law.

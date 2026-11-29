@@ -1,0 +1,98 @@
+{
+  "plugin_id": "renpylens-embedded.nwjs-guest",
+  "version": "1.0.0",
+  "binary": "rl_nw_embedded.node",
+  "binary_sha256": "1d89b0d505df4a99f61487667a42bbd7b5f940f4315bf6945376a52c3efd428b",
+  "source_sha256": "c2e81ea0c51d73eea04348d4ea0acca68bb51c71fdcae5d029df5ec2f56f4202",
+  "runtime": {
+    "kind": "nwjs-guest"
+  },
+  "compat": {
+    "platform": "win32",
+    "arch": "x64",
+    "guest_contract": 1,
+    "binding": "napi",
+    "napi_min": 1
+  },
+  "build_runtime": {
+    "nw": "0.48.1",
+    "node": "14.9.0",
+    "v8": "8.5.210.20",
+    "modules": "83",
+    "platform": "win32",
+    "arch": "x64"
+  },
+  "handshake": {
+    "contract": "renpylens.nwjs-guest",
+    "contract_version": 1,
+    "capability": "embedded",
+    "plugin_id": "renpylens-embedded.nwjs-guest",
+    "version": "1.0.0",
+    "compat": {
+      "platform": "win32",
+      "arch": "x64",
+      "guest_contract": 1,
+      "binding": "napi",
+      "napi_min": 1
+    },
+    "source_sha256": "c2e81ea0c51d73eea04348d4ea0acca68bb51c71fdcae5d029df5ec2f56f4202",
+    "binding": "napi1",
+    "stage": "native-policy",
+    "build_id": "cb95c7109929128b2f860cafff06d92d7ec0528af6d0e37e7aed5987a972ceff"
+  },
+  "compiler": {
+    "version": "0.15.2",
+    "sha256": "d408dd38eed3e5204af841bcebf70502a4dbbb8399a3a3262be55059370bc018"
+  },
+  "inputs": {
+    "native_plugins\\nwjs-guests\\core.h": "10d0259abd132ada1cefbb4679d99152a5ba64ba61469e42d19d11fe988023e5",
+    "native_plugins\\nwjs-guests\\core.cc": "1c80157f5b20a56568ca1b6772ec1a28ede082147521b41535d0c35233dbdebc",
+    "native_plugins\\nwjs-guests\\binding_v8.cc": "7e807e6d352a6d94da0e2b6a392d4170390d2f4ccd696a97b3e52c43df1a812f",
+    "native_plugins\\nwjs-guests\\binding_napi.c": "74ffdcef96e08a1914ca8798ccdb1c6f56a711dc08ff211e66959506522a83aa",
+    "native_plugins\\nwjs-guests\\js_v8.h": "928071b0884a2732916fb7860d90f965a571960e54ed50de2dfd6adabb35ac98",
+    "native_plugins\\nwjs-guests\\js_napi.h": "82dd1f76ba71fd5988cf0109caed866966f7a7c3b2f3924ca709878e37200570",
+    "native_plugins\\nwjs-guests\\delay_hook.c": "d114fa31857a1c04988be0b7e6d0183b719c9fee360c0d41d03fa002daf365d0",
+    ".codex\\tools\\nwjs-build\\include\\nlohmann\\json.hpp": "aaf127c04cb31c406e5b04a63f1ae89369fccde6d8fa7cdda1ed4f32dfc5de63",
+    "scripts\\build_nwjs_guests.py": "da3f20358b60b85599f145e91d468b1c9de212b1325306e45dbb025b4c14fd9a",
+    ".codex\\tools\\nwjs-build\\0.48.1\\node-x64.lib": "975cebcbbc23b23a4b17ea4f2e7272695fa0b15e5b30c0908ad57206cbf57682",
+    ".codex\\tools\\nwjs-build\\0.48.1\\nw-headers-v0.48.1.tar.gz": "19085520c0570b17c35e7947da536d6ac7f40e1e98268627e94d7b77beba1982"
+  },
+  "commands": [
+    [
+      "E:\\RenpyLens\\.codex\\tools\\native-build\\ziglang\\zig.exe",
+      "cc",
+      "-target",
+      "x86_64-windows-gnu",
+      "-c",
+      "E:\\RenpyLens\\native_plugins\\nwjs-guests\\binding_napi.c",
+      "-I",
+      "E:\\RenpyLens\\.codex\\tools\\nwjs-build\\0.48.1\\node\\src",
+      "-DBUILDING_NODE_EXTENSION",
+      "-DRL_PREFETCH=0",
+      "-O2",
+      "-o",
+      "E:\\RenpyLens\\.codex\\artifacts\\dev-loop\\nwjs-storage-cleanup-20261112\\build-nebel\\embedded\\binding.o"
+    ],
+    [
+      "E:\\RenpyLens\\.codex\\tools\\native-build\\ziglang\\zig.exe",
+      "c++",
+      "-target",
+      "x86_64-windows-gnu",
+      "-shared",
+      "E:\\RenpyLens\\.codex\\artifacts\\dev-loop\\nwjs-storage-cleanup-20261112\\build-nebel\\embedded\\binding.o",
+      "E:\\RenpyLens\\native_plugins\\nwjs-guests\\core.cc",
+      "E:\\RenpyLens\\.codex\\tools\\nwjs-build\\0.48.1\\node-x64.lib",
+      "-I",
+      "E:\\RenpyLens\\.codex\\artifacts\\dev-loop\\nwjs-storage-cleanup-20261112\\build-nebel\\embedded",
+      "-I",
+      "E:\\RenpyLens\\.codex\\tools\\nwjs-build\\include",
+      "-DBUILDING_NODE_EXTENSION",
+      "-DRL_PREFETCH=0",
+      "-O2",
+      "-o",
+      "E:\\RenpyLens\\.codex\\artifacts\\dev-loop\\nwjs-storage-cleanup-20261112\\build-nebel\\embedded\\rl_nw_embedded.node"
+    ]
+  ],
+  "crt": "normal GNU CRT/libc++",
+  "abi_boundary": "C only; no STL, exceptions or allocator ownership across V8 shim"
+}

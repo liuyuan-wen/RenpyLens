@@ -1,0 +1,31 @@
+{
+  "id": "renpylens.ui.information",
+  "requires": [
+    "application"
+  ],
+  "contributions": {
+    "pages": [
+      {
+        "id": "log",
+        "renderer": "log"
+      },
+      {
+        "id": "about",
+        "renderer": "about"
+      },
+      {
+        "id": "components",
+        "renderer": "components"
+      }
+    ]
+  },
+  "category": "core",
+  "name": "Logs and about pages",
+  "optional": true,
+  "locales": {
+    "zh_CN": {
+      "name": "日志与关于页面",
+      "description": "查看软件版本、日志和诊断信息。"
+    }
+  }
+}

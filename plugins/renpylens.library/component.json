@@ -1,0 +1,42 @@
+{
+  "id": "renpylens.library",
+  "entrypoint": "builtin_plugins.library_workflow:activate",
+  "provides": [
+    "library"
+  ],
+  "requires": [
+    "settings",
+    "store.texts",
+    "store.library",
+    "store.records",
+    "engines",
+    "translation.batch",
+    "session",
+    "translation.live",
+    "workbench",
+    "texts",
+    "tasks"
+  ],
+  "subscribes": [
+    "settings.changed",
+    "engines.packet",
+    "session.selected"
+  ],
+  "optional_requires": [
+    "library.media.source",
+    "overlay"
+  ],
+  "category": "core",
+  "name": "Game library service",
+  "optional": false,
+  "locales": {
+    "zh_CN": {
+      "name": "游戏库服务",
+      "description": "收录、管理和启动游戏。"
+    }
+  },
+  "modules": [
+    "library_workflow",
+    "library_actions_service"
+  ]
+}

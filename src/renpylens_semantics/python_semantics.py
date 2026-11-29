@@ -1,6 +1,9 @@
 """Static Python statement semantics for StoryGraph."""
 
 import ast
+from .runtime_compat import text as text_value
+from .runtime_compat import unparse
+from .runtime_compat import parse_python
 
 from .expressions import literal, parse_expression_ir, source, statement_reads
 from .model import EffectIR, SymbolRef
@@ -48,7 +51,7 @@ class _Reads(ast.NodeVisitor):
 
     def visit_Call(self, node):
         try:
-            name = ast.unparse(node.func)
+            name = unparse(node.func)
         except Exception:
             name = type(node.func).__name__
         self.calls.append(name)
@@ -96,7 +99,8 @@ def _write(target, operation, value_node, guard=None):
 
 def analyze(source_text):
     """Analyze Python reads and writes without executing code."""
-    source_text = str(source_text or "")
+    from .runtime_compat import python_source
+    source_text = python_source(source_text)
     reads_set = set()
     control_reads = set()
     writes = []
@@ -105,7 +109,7 @@ def analyze(source_text):
     string_names = set()
     effectful_calls = []
     try:
-        body = ast.parse(source_text).body
+        body = parse_python(source_text).body
     except Exception as error:
         return {
             "reads": [], "control_reads": [], "writes": [],
@@ -287,7 +291,7 @@ class _IRWriter(ast.NodeVisitor):
 
 def _typed_writes(source_text, local_names=(), local_owner=""):
     try:
-        tree = ast.parse(str(source_text or ""))
+        tree = parse_python(source_text)
     except Exception:
         return ()
     writer = _IRWriter(local_names, local_owner)
@@ -315,15 +319,17 @@ class _IRControlReader(ast.NodeVisitor):
         self.generic_visit(node)
 
 
-def analyze_ir(source_text, local_names=(), local_owner=""):
+def analyze_ir(source_text, local_names=(), local_owner="", call_resolver=None, initial_strings=()):
     """Build typed statement semantics from shared Python analysis."""
+    from .runtime_compat import python_source
+    source_text = python_source(source_text)
     analysis = analyze(source_text)
     reads, read_precision = statement_reads(source_text, local_names, local_owner)
     if read_precision == "unknown" and not reads:
         reads = (SymbolRef.unknown(),)
     controls = []
     try:
-        control_tree = ast.parse(str(source_text or ""))
+        control_tree = parse_python(source_text)
         control_reader = _IRControlReader(local_names, local_owner)
         control_reader.visit(control_tree)
         controls.extend(control_reader.reads)
@@ -334,44 +340,14 @@ def analyze_ir(source_text, local_names=(), local_owner=""):
     for item in controls:
         deduped_controls[repr(item.to_dict())] = item
     controls = tuple(sorted(deduped_controls.values(), key=lambda item: item.display()))
-    effects = list(_typed_writes(source_text, local_names, local_owner))
-    for write in analysis.get("writes", []):
-        # The AST writer covers ordinary assignments and additionally keeps
-        # persistent/attribute/subscript targets typed.  Do not duplicate the
-        # same analysis effect when it is already represented.
-        if effects:
-            continue
-        expression = parse_expression_ir(write.get("expr", ""), local_names, local_owner)
-        target = _typed_symbol(write.get("var", ""), local_names, local_owner)
-        precision = expression.precision if expression.precision != "exact" else target.precision
-        effects.append(EffectIR(
-            "assign", target, write.get("op", "set"), expression,
-            expression.reads, (), precision, "",
-            write.get("value_known", False), write.get("value"),
-        ))
-    unknown = analysis.get("unknown_effect")
-    typed_unknown_boundary = bool(unknown) and (
-        not effects
-        or bool(unknown.get("calls"))
-        or any(item not in ("Attribute", "Subscript", "AugAssign")
-               for item in (unknown.get("unsupported") or ()))
-    )
-    if unknown and typed_unknown_boundary:
-        def symbols(value):
-            if value == "*":
-                return (SymbolRef.unknown(),)
-            return tuple(_typed_symbol(name, local_names, local_owner)
-                         for name in (value or ()))
-        effects.append(EffectIR(
-            "unknown", None, "", parse_expression_ir(
-                unknown.get("source", ""), local_names, local_owner
-            ), symbols(unknown.get("may_read")), symbols(unknown.get("may_write")),
-            "unknown", unknown.get("reason", ""),
-        ))
+    from .ordered_python import program
+    ordered, effects, program_controls = program(source_text, local_names, local_owner, call_resolver, initial_strings)
+    controls = tuple({repr(item.to_dict()): item for item in controls + program_controls}.values())
     return {
         "reads": reads,
         "control_reads": controls,
         "effects": tuple(effects),
-        "precision": "unknown" if any(effect.kind == "unknown" for effect in effects)
+        "program": ordered,
+        "precision": "unknown" if any(effect.kind == "unknown" or effect.kind == "function_call" and effect.precision == "unknown" for effect in effects)
         else "partial" if any(effect.precision != "exact" for effect in effects) else "exact",
     }

@@ -1,0 +1,295 @@
+{
+  "id": "renpylens-tools.rpgmaker",
+  "name": "RPGM tools",
+  "version": "1.0.1",
+  "entrypoint": "plugin:Plugin",
+  "description": "Dialogue, movement and battle tools for RPG Maker MV/MZ.",
+  "usage": "Enable the plugin to start tools automatically with supported games. All features are selected by default; adjust them in plugin settings and use the in-game toolbar.",
+  "requires_host": ">=2.0.0",
+  "services": {
+    "requires": {
+      "settings": ">=1.0.0,<2.0.0",
+      "game.extensions": ">=1.0.0,<2.0.0"
+    },
+    "provides": {
+      "renpylens-tools.rpgmaker.control": {
+        "version": "1.0.0",
+        "methods": {
+          "status": {
+            "params": {
+              "type": "object",
+              "properties": {},
+              "required": [],
+              "additionalProperties": false
+            },
+            "result": {
+              "type": "object"
+            }
+          },
+          "configure": {
+            "params": {
+              "type": "object",
+              "properties": {
+                "game_id": {
+                  "type": "string"
+                },
+                "options": {
+                  "type": "object"
+                }
+              },
+              "required": [
+                "game_id",
+                "options"
+              ],
+              "additionalProperties": false
+            },
+            "result": {
+              "type": "object"
+            }
+          }
+        }
+      }
+    }
+  },
+  "subscribes": [
+    "settings.changed",
+    "session.selected",
+    "game.extensions.changed",
+    "game.extensions.event"
+  ],
+  "game_extensions": [
+    {
+      "id": "tools",
+      "engines": [
+        "rpgmaker_mv",
+        "rpgmaker_mz"
+      ],
+      "root": "game",
+      "entry": "main.js"
+    }
+  ],
+  "ui": {
+    "windows": [
+      {
+        "id": "settings",
+        "name": "RPGM tools",
+        "entry": "ui/index.html",
+        "capabilities": [
+          "services.call",
+          "events.subscribe"
+        ]
+      }
+    ],
+    "home_actions": [
+      {
+        "id": "tools",
+        "name": "RPGM tools",
+        "window": "settings",
+        "state": {"game_setting": "enabled"}
+      }
+    ],
+    "toolbar": [],
+    "shortcuts": [
+      {
+        "id": "dialogue_rollback",
+        "name": "dialogue rollback",
+        "command": "dialogue_rollback",
+        "keys": "Ctrl+Z",
+        "scope": "game"
+      },
+      {
+        "id": "save_anywhere",
+        "name": "save anywhere",
+        "command": "save_anywhere",
+        "keys": "Ctrl+S",
+        "scope": "game"
+      },
+      {
+        "id": "move_speed",
+        "name": "move speed",
+        "command": "move_speed",
+        "keys": "G",
+        "scope": "game"
+      },
+      {
+        "id": "through",
+        "name": "through",
+        "command": "through",
+        "keys": "H",
+        "scope": "game"
+      },
+      {
+        "id": "encounters",
+        "name": "encounters",
+        "command": "encounters",
+        "keys": "N",
+        "scope": "game"
+      },
+      {
+        "id": "battle_victory",
+        "name": "battle victory",
+        "command": "battle_victory",
+        "keys": "K",
+        "scope": "game"
+      }
+    ],
+    "settings": []
+  },
+  "locales": {
+    "zh_CN": {
+      "name": "RPGM工具",
+      "description": "为 RPG Maker MV/MZ 提供对话、移动和战斗工具。",
+      "usage": "启用插件后，工具随支持的游戏自动开启，功能默认全选。可在插件设置中调整，并在游戏内工具栏使用。",
+      "ui.home_actions.tools.name": "RPGM工具",
+      "ui.windows.settings.name": "RPGM工具",
+      "ui.shortcuts.dialogue_rollback.name": "对话回退",
+      "ui.shortcuts.save_anywhere.name": "强制保存",
+      "ui.shortcuts.move_speed.name": "高速移动",
+      "ui.shortcuts.through.name": "穿墙",
+      "ui.shortcuts.encounters.name": "随机遇敌",
+      "ui.shortcuts.battle_victory.name": "一键战胜/战败"
+    },
+    "en_US": {
+      "name": "RPGM tools",
+      "ui.home_actions.tools.name": "RPGM tools",
+      "ui.windows.settings.name": "RPGM tools",
+      "ui.shortcuts.dialogue_rollback.name": "Dialogue rollback",
+      "ui.shortcuts.save_anywhere.name": "Force save",
+      "ui.shortcuts.move_speed.name": "High speed",
+      "ui.shortcuts.through.name": "No clip",
+      "ui.shortcuts.encounters.name": "Random encounters",
+      "ui.shortcuts.battle_victory.name": "Battle outcome"
+    },
+    "zh_TW": {
+      "name": "RPGM工具",
+      "ui.home_actions.tools.name": "RPGM工具",
+      "ui.windows.settings.name": "RPGM工具",
+      "ui.shortcuts.dialogue_rollback.name": "對話回退",
+      "ui.shortcuts.save_anywhere.name": "強制儲存",
+      "ui.shortcuts.move_speed.name": "高速移動",
+      "ui.shortcuts.through.name": "穿牆",
+      "ui.shortcuts.encounters.name": "隨機遇敵",
+      "ui.shortcuts.battle_victory.name": "戰鬥結算"
+    },
+    "ja_JP": {
+      "name": "RPGMツール",
+      "ui.home_actions.tools.name": "RPGMツール",
+      "ui.windows.settings.name": "RPGMツール",
+      "ui.shortcuts.dialogue_rollback.name": "会話ロールバック",
+      "ui.shortcuts.save_anywhere.name": "強制セーブ",
+      "ui.shortcuts.move_speed.name": "高速移動",
+      "ui.shortcuts.through.name": "壁抜け",
+      "ui.shortcuts.encounters.name": "ランダム遭遇",
+      "ui.shortcuts.battle_victory.name": "戦闘結果"
+    },
+    "ko_KR": {
+      "name": "RPGM 도구",
+      "ui.home_actions.tools.name": "RPGM 도구",
+      "ui.windows.settings.name": "RPGM 도구",
+      "ui.shortcuts.dialogue_rollback.name": "대화 되돌리기",
+      "ui.shortcuts.save_anywhere.name": "강제 저장",
+      "ui.shortcuts.move_speed.name": "고속 이동",
+      "ui.shortcuts.through.name": "벽 통과",
+      "ui.shortcuts.encounters.name": "랜덤 전투",
+      "ui.shortcuts.battle_victory.name": "전투 결과"
+    },
+    "ru_RU": {
+      "name": "Инструменты RPGM",
+      "ui.home_actions.tools.name": "Инструменты RPGM",
+      "ui.windows.settings.name": "Инструменты RPGM",
+      "ui.shortcuts.dialogue_rollback.name": "Откат диалога",
+      "ui.shortcuts.save_anywhere.name": "Принудительное сохранение",
+      "ui.shortcuts.move_speed.name": "Быстрое движение",
+      "ui.shortcuts.through.name": "Сквозь стены",
+      "ui.shortcuts.encounters.name": "Случайные бои",
+      "ui.shortcuts.battle_victory.name": "Исход боя"
+    }
+  },
+  "commands": [
+    {
+      "id": "dialogue_rollback",
+      "name": "dialogue rollback"
+    },
+    {
+      "id": "save_anywhere",
+      "name": "save anywhere"
+    },
+    {
+      "id": "move_speed",
+      "name": "move speed"
+    },
+    {
+      "id": "through",
+      "name": "through"
+    },
+    {
+      "id": "encounters",
+      "name": "encounters"
+    },
+    {
+      "id": "battle_victory",
+      "name": "battle victory"
+    },
+    {
+      "id": "gallery",
+      "name": "temporary gallery"
+    }
+  ],
+  "game_settings_schema": {
+    "type": "object",
+    "properties": {
+      "enabled": {
+        "type": "boolean"
+      },
+      "features": {
+        "type": "object",
+        "properties": {
+          "textSpeed": {
+            "type": "boolean"
+          },
+          "messageOpacity": {
+            "type": "boolean"
+          },
+          "autoAdvance": {
+            "type": "boolean"
+          },
+          "dialogueRollback": {
+            "type": "boolean"
+          },
+          "saveAnywhere": {
+            "type": "boolean"
+          },
+          "gold": {
+            "type": "boolean"
+          },
+          "moveSpeed": {
+            "type": "boolean"
+          },
+          "through": {
+            "type": "boolean"
+          },
+          "encounters": {
+            "type": "boolean"
+          },
+          "battleVictory": {
+            "type": "boolean"
+          },
+          "textVisibility": {
+            "type": "boolean"
+          },
+          "gallery": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "hide_name": {
+        "type": "boolean"
+      },
+      "hide_dialogue": {
+        "type": "boolean"
+      }
+    },
+    "additionalProperties": false
+  }
+}

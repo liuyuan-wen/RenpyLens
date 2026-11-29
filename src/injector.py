@@ -4,6 +4,9 @@
 from __future__ import annotations
 
 import os
+import base64
+import json
+import hashlib
 import subprocess
 import shlex
 import tempfile
@@ -44,19 +47,41 @@ def _query_process_image_path(pid: int) -> str | None:
     return process_executable_path(pid) or None
 
 
-def is_game_running(exe_path: str) -> bool:
-    """Return whether the exact executable is already running."""
+def running_game_pids(exe_path: str) -> list[int]:
+    """Match an executable, including Ren'Py's bundled interpreter launchers."""
     if not exe_path:
-        return False
-
+        return []
     target_path = _normalize_path(exe_path)
     expected_name = os.path.basename(target_path).lower()
-    for entry in _iter_process_entries():
-        if entry.name.lower() != expected_name:
+    layout = find_renpy_layout(exe_path)
+    runtime_dir = os.path.join(layout.root_dir, "lib") if layout else None
+    names = {expected_name}
+    if layout:
+        names.update({"python", "pythonw", "python.exe", "pythonw.exe"})
+        if expected_name.endswith(".sh"):
+            names.add(expected_name[:-3])
+    entries = _iter_process_entries()
+    matched = set()
+    for entry in entries:
+        if entry.name.lower() not in names:
             continue
-        if _query_process_image_path(entry.pid) == target_path:
-            return True
-    return False
+        path = _query_process_image_path(entry.pid)
+        if path == target_path or (runtime_dir and path and _is_within_dir(path, runtime_dir)):
+            matched.add(entry.pid)
+    # A launcher and its interpreter are one game instance. Prefer the child
+    # containing Python, while retaining separate instances for explicit refusal.
+    parents = {entry.pid: entry.ppid for entry in entries}
+    ancestors = set()
+    for pid in matched:
+        seen = {pid}
+        while (pid := parents.get(pid)) and pid not in seen:
+            seen.add(pid)
+            ancestors.add(pid)
+    return sorted(matched - ancestors)
+
+
+def is_game_running(exe_path: str) -> bool:
+    return bool(running_game_pids(exe_path))
 
 
 class GameLaunchHandle:
@@ -157,6 +182,12 @@ def is_renpy_game(exe_path: str) -> bool:
     return find_renpy_layout(exe_path) is not None
 
 
+def _hook_source_fingerprint(content: str) -> str:
+    # The loaded callbacks depend on the loader as well as the source. A
+    # process using the old string-chunk loader must restart, not reconnect.
+    return hashlib.sha256(b'RenpyLens Hook loader base64-utf8-v1\0'+content.encode('utf-8')).hexdigest()
+
+
 def _render_hook_script(hook_rpy_path: str, socket_port: int, graph_id: str = "") -> str:
     with open(hook_rpy_path, "r", encoding="utf-8") as f:
         content = f.read()
@@ -172,19 +203,35 @@ def _render_hook_script(hook_rpy_path: str, socket_port: int, graph_id: str = ""
     # without being serialized. python hide also keeps loader locals out of
     # the store on older engines that do not support constant named stores.
     body = textwrap.dedent(body)
+    # Ren'Py rewrites private-looking names inside string literals. Splitting
+    # __name__ as '__na'/'me__' makes even a Python magic name look private.
+    # Base64 contains no underscores, so every chunk survives its lexer.
+    payload = base64.b64encode(body.encode('utf-8')).decode('ascii')
+    # Ren'Py 6.99 limits logical lines to 65536 characters. Separate append
+    # statements keep the ASCII payload below that limit; adjacent
+    # literals inside parentheses would still be a single logical line.
+    source_chunks = "".join(
+        "    _rl_source.append(u" + repr(payload[start:start + 4096]) + ")\n"
+        for start in range(0, len(payload), 4096)
+    )
     return header + (
         "init python hide:\n"
         "    import sys as _rl_sys\n"
         "    import types as _rl_types\n"
+        "    import base64 as _rl_base64\n"
         "    import renpy as _rl_renpy\n"
-        "    _rl_runtime = _rl_types.ModuleType(_rl_renpy.compat.pystr('_renpylens_hook'))\n"
+        "    _rl_runtime = _rl_types.ModuleType(\n"
+        "        b'_renpylens_hook' if _rl_sys.version_info[0] == 2 else '_renpylens_hook')\n"
         "    _rl_runtime.__dict__.update(\n"
         "        (k, v) for k, v in vars(_rl_renpy.minstore).items()\n"
         "        if not k.startswith('__')\n"
         "    )\n"
         "    _rl_runtime.config = _rl_renpy.config\n"
+        "    _rl_runtime._translator_hook_sha256 = " + repr(_hook_source_fingerprint(content)) + "\n"
         "    _rl_sys.modules['_renpylens_hook'] = _rl_runtime\n"
-        "    exec(u" + repr(body) + ", _rl_runtime.__dict__)\n"
+        "    _rl_source = []\n"
+        + source_chunks
+        + "    exec(_rl_base64.b64decode(u''.join(_rl_source)).decode('utf-8'), _rl_runtime.__dict__)\n"
     )
 
 
@@ -242,7 +289,24 @@ def _semantics_archive_owned(path: str) -> bool:
         return False
 
 
+def renpy_semantics_current(hook_rpy_path: str, game_dir: str) -> bool:
+    """Check the Python payload independently of a restored installation flag."""
+    from renpylens_semantics.native_prediction import semantics_source_sha256
+
+    source = _find_semantics_source(hook_rpy_path)
+    destination = os.path.join(game_dir, _SEMANTICS_ARCHIVE_NAME)
+    if source is None or not _semantics_archive_owned(destination):
+        return False
+    try:
+        expected = semantics_source_sha256(source)
+        return expected is not None and expected == semantics_source_sha256(destination)
+    except (OSError, ValueError, KeyError, zipfile.BadZipFile):
+        return False
+
+
 def _stage_semantics_archive(source_dir: str, game_dir: str) -> str:
+    from renpylens_semantics.native_prediction import semantics_source_files
+
     destination = os.path.join(game_dir, _SEMANTICS_ARCHIVE_NAME)
     if os.path.exists(destination) and not _semantics_archive_owned(destination):
         raise RuntimeError("existing semantic kernel archive is not owned by RenpyLens")
@@ -255,13 +319,8 @@ def _stage_semantics_archive(source_dir: str, game_dir: str) -> str:
     try:
         with zipfile.ZipFile(temporary_path, "w", zipfile.ZIP_DEFLATED) as archive:
             archive.writestr("__renpylens_manifest__.txt", _SEMANTICS_MARKER)
-            for root, _dirs, files in os.walk(source_dir):
-                for filename in sorted(files):
-                    if not filename.endswith(".py"):
-                        continue
-                    path = os.path.join(root, filename)
-                    relative = os.path.relpath(path, source_dir).replace(os.sep, "/")
-                    archive.write(path, "renpylens_semantics/" + relative)
+            for name, path in sorted(semantics_source_files(source_dir)):
+                archive.write(path, name)
         return temporary_path
     except Exception:
         try:
@@ -271,7 +330,8 @@ def _stage_semantics_archive(source_dir: str, game_dir: str) -> str:
         raise
 
 
-def inject_hook(exe_path: str, hook_rpy_path: str, socket_port: int, *, install_dir: str | None = None) -> tuple[bool, str]:
+def inject_hook(exe_path: str, hook_rpy_path: str, socket_port: int, *, install_dir: str | None = None,
+                guest_sources=()) -> tuple[bool, str]:
     """Render and inject the hook script into the target game's game/ folder."""
     if not os.path.isfile(exe_path):
         return False, f"Game file not found: {exe_path}"
@@ -305,6 +365,22 @@ def inject_hook(exe_path: str, hook_rpy_path: str, socket_port: int, *, install_
         staged_archive = _stage_semantics_archive(semantics_source, game_dir)
     except Exception as e:
         return False, f"Failed to stage Semantic Kernel: {e}"
+
+    guest_error = None
+    guest_capability = None
+    try:
+        from guest_plugins import install_guests
+        install_guests(guest_sources, game_dir)
+    except Exception as e:
+        guest_error = f"native-guest-deployment-failed: {e}"
+        guest_capability = getattr(e,'capability',None)
+        try:
+            with zipfile.ZipFile(staged_archive, 'a') as archive:
+                failure = {'errors':{'embedded':guest_error}} if guest_capability == 'embedded' else {'error':guest_error}
+                archive.writestr('__renpylens_guest_deployment__.json',json.dumps(failure))
+        except Exception as status_error:
+            os.remove(staged_archive)
+            return False, f"Failed to record native guest unavailability: {status_error}"
 
     dest_normalized = _normalize_path(dest)
     try:
@@ -347,6 +423,8 @@ def inject_hook(exe_path: str, hook_rpy_path: str, socket_port: int, *, install_
         return False, f"Failed to install Semantic Kernel: {e}"
 
     message = f"Injected to: {dest} (Semantic Kernel installed)"
+    if guest_error:
+        message += f"; {guest_capability or 'prediction'} unavailable: {guest_error}"
     if removed:
         message += f"; cleaned {len(removed)} residual Hook file(s): {', '.join(removed)}"
     return True, message
@@ -379,6 +457,13 @@ def remove_hook(exe_path: str, *, install_dir: str | None = None) -> tuple[bool,
             removed.append(_SEMANTICS_ARCHIVE_NAME)
         except Exception as e:
             return False, f"Failed to remove Semantic Kernel: {e}"
+
+    try:
+        from guest_plugins import remove_guests
+        if remove_guests(game_dir):
+            removed.append('_renpylens_native')
+    except Exception as e:
+        return False, f"Failed to remove native guest plugins (close the game and retry if loaded): {e}"
 
     if removed:
         return True, f"Removed: {', '.join(removed)}"

@@ -1,0 +1,54 @@
+{
+  "id": "example.http-translator",
+  "name": "HTTP translation developer template",
+  "version": "1.0.0",
+  "entrypoint": "plugin:Plugin",
+  "translators": [
+    {
+      "id": "http",
+      "name": "HTTP JSON translator"
+    }
+  ],
+  "settings": [
+    {
+      "id": "url",
+      "label": "Translation endpoint",
+      "type": "text",
+      "default": "http://127.0.0.1:8000/translate"
+    },
+    {
+      "id": "api_key",
+      "label": "API key",
+      "type": "password",
+      "default": ""
+    }
+  ],
+  "template": true,
+  "description": "A developer template for connecting your own HTTP translation service.",
+  "usage": "Provide a server implementing the SDK HTTP example contract, set its endpoint, then enable the plugin and select its engine on Home. RenpyLens does not include this server.",
+  "locales": {
+    "zh_TW": {
+      "name": "HTTP 翻譯引擎開發範本",
+      "description": "供開發者接入自行架設的 HTTP 翻譯服務。"
+    },
+    "ja_JP": {
+      "name": "HTTP 翻訳エンジンの開発テンプレート",
+      "description": "自分で用意した HTTP 翻訳サービスを接続します。"
+    },
+    "ko_KR": {
+      "name": "HTTP 번역 엔진 개발 템플릿",
+      "description": "직접 운영하는 HTTP 번역 서비스를 연결합니다."
+    },
+    "ru_RU": {
+      "name": "Шаблон HTTP-переводчика",
+      "description": "Подключает собственную службу перевода по HTTP."
+    },
+    "zh_CN": {
+      "name": "HTTP 翻译引擎开发模板",
+      "description": "供开发者接入自建 HTTP 翻译服务的代码模板。",
+      "usage": "需要自行提供符合示例协议的翻译服务，填写服务地址后启用，再到主页选择该引擎。RenpyLens 不提供这个服务。",
+      "settings.url.label": "翻译服务地址",
+      "settings.api_key.label": "访问密钥"
+    }
+  }
+}

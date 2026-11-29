@@ -1,45 +1,109 @@
 [![English](https://img.shields.io/badge/Language-English-4a9eff)](README.md)
 
-# <img src="assets/icon.png" width="48" align="absmiddle"/> RenpyLens
+# <img src="assets/app-icon.png" width="44" align="absmiddle"/> RenpyLens
 
-RenpyLens 是一款面向 Windows 和 macOS 的轻量级实时 AI 游戏翻译浮窗工具，支持 **Ren'Py** 和 **RPG Maker MV/MZ**。
+**RenpyLens** 是一款小白友好、拖入即玩的 AI 实时游戏翻译工具。无需复杂操作，拖入游戏即可借助大语言模型（LLM）将对白、人名和选项实时翻译成几乎任何语言。
 
-将游戏主程序拖入软件、选择翻译服务后，RenpyLens 会通过引擎原生桥接捕获对白、说话人和当前可见选项，并在可移动浮窗中显示译文，不会替换游戏原文。
+界面支持简体中文、繁体中文、英语、日语、韩语和俄语。
 
-## 💬 社区与支持
+[下载（Releases）](https://github.com/liuyuan-wen/RenpyLens/releases) · [快速上手](#quick-start) · [引擎支持](#engine-support) · [插件 SDK](docs/plugin-quickstart.zh-CN.md) · [社区与支持](#community)
 
-- **Discord：**[https://discord.gg/c4putqY5zs](https://discord.gg/c4putqY5zs)
-- **中文 QQ 交流群：**`1058127921`
-
-欢迎加入社区获取技术支持、反馈问题、了解版本动态和体验内测功能。
+<img src="assets/screenshots/readme/zh-hero.webp" alt="RenpyLens · AI 游戏伴侣" width="100%">
 
 ## ✨ 核心特性
 
-- **拖拽式操作：**将游戏 `.exe` 或 macOS `.app` 拖入 RenpyLens，即可安装翻译桥接并启动游戏。
-- **多游戏引擎：**支持提取 Ren'Py 与 RPG Maker MV/MZ 的对白、说话人和可见选项。
-- **灵活的 AI 服务：**
-  - **内置通道：**提供开箱即用的中国大陆与全球线路。
-  - **云端服务：**支持 OpenAI、Gemini、Anthropic Claude、DeepSeek、OpenRouter、Groq、MiniMax、硅基流动、月之暗面、xAI、阿里通义、火山引擎、智谱 AI 等。
-  - **Ollama：**支持本地离线模型。
-  - **自定义通道：**可添加任意 OpenAI 兼容 API 地址。
-- **实时翻译浮窗：**使用无边框、可移动、可调节尺寸的浮窗在游戏上方显示译文。
-- **RPGM工具：**可按游戏选择文字速度、对话框透明度、选项回退、强制保存、高速移动、穿墙、一键战胜/战败等。
-- **翻译工作台：**游戏过程中可查看和编辑最近出现的对白与选项。
-- **一键翻译整个游戏：**扫描受支持的游戏脚本并分批翻译，提供进度、频率限制和取消功能。
-- **翻译记忆：**通过 SQLite 与内存缓存减少重复请求并保留人工校对结果。
-- **多语言界面：**可直接在主界面切换六种界面语言。
+- **拖拽启动、窗口接入与安全卸载**：把游戏 `.exe` 拖进主页点启动即可使用，已运行的游戏可通过「选择游戏窗口接入」选中窗口；不用时可一键安全卸载 Hook。
+- **内置通道 + BYOK 灵活接入**：
+  - **内置通道**：提供中国大陆与全球线路，开箱即用。
+  - **BYOK 云端与本地模型**：支持 **OpenAI、Gemini、Anthropic Claude、DeepSeek、OpenRouter、Groq、MiniMax、硅基流动、月之暗面、xAI、阿里通义、火山引擎、智谱 AI**、本地离线 **Ollama** 以及任意 **OpenAI 兼容接口**。
+- **LLM 上下文翻译与本地缓存**：借助大模型理解上下文语气而不是生硬机翻，自动通过 SQLite 缓存译文并保留人工修改，减少重复请求。
 
-## 📸 运行效果
+![主页拖放区域与启动按钮](assets/screenshots/readme/zh-drop-dark.webp)
 
-<img src="assets/example.jpg" alt="RenpyLens 翻译浮窗" width="600">
+## 🖥️ 浮窗与内嵌显示
+
+**实时翻译浮窗**：实时显示译文，保留原作画面方便对照。浮窗无边框，可自由拖动、调整大小、字体和透明度。
+
+![实时翻译浮窗与游戏内原文对照效果](assets/screenshots/readme/zh-overlay.webp)
+
+**内嵌模式**：在浮窗工具栏切换到「内嵌模式」后，译文直接显示在游戏原有对话框中，不额外占用画面空间；开启字体适配可贴近原作字体风格，随时可切回浮窗。
+
+![内嵌模式效果，译文直接显示在游戏原有对话框中](assets/screenshots/readme/zh-embedded.webp)
+
+## 📖 上下文、角色管理与剧情预取
+
+- **剧情预取**：阅读当前句时后台提前准备后续译文，支持 Ren’Py 等游戏的分支预测，减少翻页等待。
+- **角色与人名表**：结合前文对话与角色设定保持人名、称呼和语气一致；支持自动收录角色与备注，也可在工作台手动修改译名、备注和译文。
+- **全文扫描与批量翻译**：扫描支持的游戏剧本后，可在工作台检索、批量翻译和人工校对，支持进度查看、速率限制与取消。
+
+![角色档案与工作台对白校对界面](assets/screenshots/readme/zh-characters.webp)
+
+## 📚 游戏库
+
+扫描本地目录后自动匹配封面和资料，把同一作品的不同版本归在一起，记录游玩时间、上次启动时间与阅读进度。
+
+![游戏库深色界面展示](assets/screenshots/readme/zh-library-dark.webp)
+
+<a id="quick-start"></a>
+
+## 🎮 快速上手
+
+1. **打开软件**：从 [Releases](https://github.com/liuyuan-wen/RenpyLens/releases) 下载 Windows 版本并运行 `RenpyLens.exe`（便携压缩包请先完整解压）。
+2. **拖入游戏**：把游戏拖到「主页」，选好源语言和目标语言，点击**装载 Hook 并启动游戏**（或使用**选择游戏窗口接入**）。
+3. **开始阅读**：进游戏后译文会出现在浮窗中（未显示时可点主页的**显示浮窗**），支持内嵌的游戏可在浮窗工具栏切换显示方式。
+
+> **模型建议：** 实时翻译更适合不会输出长篇思维链、或能够关闭思考的模型。如果服务商无法关闭这类输出，翻译延迟会增加，推理内容也可能混入译文。
+
+支持 Windows 10/11 x64（需要 [Microsoft Edge WebView2](https://developer.microsoft.com/en-us/microsoft-edge/webview2/)）；历史 macOS 构建可在 [Releases](https://github.com/liuyuan-wen/RenpyLens/releases) 中获取。
+
+<a id="engine-support"></a>
+
+## 🎯 引擎支持
+
+当前主要支持 **Ren’Py** 和 **RPG Maker（MV / MZ / VX Ace）**；**KiriKiri 2/Z、Unity、Godot、Artemis、CatSystem2** 等其他常见引擎已初步适配，仍在持续优化中。
+
+遇到暂未适配的游戏或图片里的文字时，可框选区域开启**持续屏幕 OCR**（支持本地与云端识别），画面文字变化时会自动识别翻译。
+
+## 🧩 一切皆插件
+
+RenpyLens 的界面、引擎适配、翻译通道、封面检索、OCR 与游戏内工具均基于同一套插件架构构建，内部功能与第三方插件使用相同的公开接口，无需修改软件本体即可自由扩展：
+
+- **自定义服务与数据源**：接入自己的 HTTP 翻译接口、组合多条翻译路线，或为游戏库新增封面检索源。
+- **联动实时对白**：订阅当前对白与译文事件，接入语音朗读（TTS）或记录工具。
+- **扩展工作台与界面**：添加文本导入导出、批量检查等命令，并用声明式控件、HTML 或 React 在主页、游戏库、工作台或独立窗口中挂载界面。
+- **游戏内工具与底层替换**：像随附的 **Ren’Py 工具**与 **RPGM 工具**（如隐藏原文、自动前进、修改金钱等）一样扩展游戏内交互，有需要时也可替换底层基础服务。
+
+在「插件 → 安装插件」中选择 ZIP 即可安装启用；点击「插件 → 开发文档」可获取独立离线开发包（含 Python / Web SDK、热重载调试工具与示例）。仅使用[插件例外](LICENSE-PLUGIN-EXCEPTION.md)涵盖公开接口的独立插件，可自由选择开源或闭源、免费或收费。
+
+[快速入门](docs/plugin-quickstart.zh-CN.md) · [示例说明](docs/plugin-examples.zh-CN.md) · [SDK 指南](docs/plugin-sdk-guide.zh-CN.md) · [API 参考](docs/plugin-api-reference.zh-CN.md) · [UI SDK](docs/plugin-ui.md) · [示例源码](assets/plugin_examples)
+
+## 📄 开源免费与会员
+
+软件本体基于 [GPLv3](LICENSE) 与 [RenpyLens 插件例外](LICENSE-PLUGIN-EXCEPTION.md) 开源，核心功能全部免费。会员用于支持项目维护，提供更高额度的内置通道以及四项官方扩展（高级剧情预取、自动角色收录、内嵌模式与字体适配，应用内提供一次性 3 天试用）。这些会员功能均仅以可选插件的形式提供——无需会员即可使用完整本体，也可在「插件」页面随时手动关闭它们。[会员页面](https://www-map.h53633179.nyat.app:58385/member) · [组件许可说明](docs/plugin-licensing.md)
+
+<a id="community"></a>
+
+## 💬 社区与支持
+
+[Discord](https://discord.gg/c4putqY5zs) · [问题反馈](https://github.com/liuyuan-wen/RenpyLens/issues) · QQ 交流群 `1058127921`
 
 ## 🆕 版本更新
 
-### v1.6.0 `最新`
+<details>
+<summary>展开 v2.0.0 至 v1.1.0 的更新记录</summary>
 
-- **macOS 支持：**新增游戏 `.app` 启动、全局快捷键、翻译浮窗和 `.app` 打包支持，并适配 macOS 界面布局。
-- **Ren'Py 翻译与预测：**改进对白与选项提取、文本变量替换，以及 Python 调用和自定义界面的剧情预测。
-- **启动体验：**改进重复启动处理、游戏进程跟踪和多语言布局，新增 Windows 和 macOS 启动、打包脚本。
+### v2.0.0
+
+- 全新桌面界面、游戏库、游戏详情与版本管理。
+- 扩展引擎适配，新增支持本地与云端识别的持续屏幕 OCR。
+- 重整翻译工作台、浮窗操作与翻译设置。
+- 新增插件管理、独立 SDK 和示例，Ren’Py 与 RPGM 工具作为可选插件提供。
+
+### v1.6.0
+
+- **macOS 支持**：新增游戏 `.app` 启动、全局快捷键、翻译浮窗和 `.app` 打包支持，并适配 macOS 界面布局。
+- **Ren'Py 翻译与预测**：改进对白与选项提取、文本变量替换，以及 Python 调用和自定义界面的剧情预测。
+- **启动体验**：改进重复启动处理、游戏进程跟踪和多语言布局，新增 Windows 和 macOS 启动、打包脚本。
 
 ### v1.5.0~v1.5.6
 
@@ -63,94 +127,4 @@ RenpyLens 是一款面向 Windows 和 macOS 的轻量级实时 AI 游戏翻译�
 - 新增说话人、斜体、字体和颜色定制及强制置顶浮窗。
 - 改进 OpenAI 兼容接口、运行时引擎切换、试用 API 状态和到期查询。
 
-## 🎮 使用方法
-
-1. **下载 RenpyLens**
-   - **Windows：**从仓库右侧的 **Releases** 页面下载 `RenpyLens_v1.6.0.exe`。
-   - **macOS：**Apple Silicon 下载 `RenpyLens_v1.6.0_macos_arm64.zip`，Intel 下载 `RenpyLens_v1.6.0_macos_x86_64.zip`，解压后打开 `RenpyLens_v1.6.0.app`。
-   - 也可以按照下方开发说明从源码运行。
-2. **选择翻译服务**
-   - 若希望快速体验，选择 **内置通道**，然后点击 **获取试用 API**。
-   - 若使用自己的服务，打开 **设置 → API 设置**，配置服务商、Ollama 或自定义 OpenAI 兼容通道。
-3. **选择游戏**
-   - 将 Ren'Py、RPG Maker MV/MZ 游戏的主程序 `.exe` 或 macOS `.app` 拖入软件窗口。
-   - 导入 RPG Maker MV/MZ 时，可在翻译引擎与模型右侧开启“RPGM工具”，并从旁边的菜单勾选所需功能。
-4. **安装 Hook 并启动**
-   - 点击 **装载 Hook 并开始游戏**，软件会自动安装相应桥接并启动游戏。
-   - Ren'Py 桥接安装在 `game/`；RPG Maker 桥接安装在 `js/plugins/`。
-5. **使用浮窗**
-   - 拖动浮窗可调整位置。
-   - 右击浮窗可打开显示设置、翻译编辑和工作台。
-6. **按需卸载 Hook**
-   - 点击 **卸载 Hook**，即可安全删除 RenpyLens 安装的桥接文件。
-
-> **模型建议：**实时翻译更适合不会输出长篇思维链或推理过程的模型。如果服务商无法关闭这类输出，翻译延迟可能增加，推理内容也可能混入译文。
-
-## 🛠️ 代码开发
-
-### 环境要求
-
-- 推荐 Windows 10 或更高版本，或使用 macOS
-- Python 3.10+
-
-### 克隆与安装
-
-```powershell
-git clone https://github.com/liuyuan-wen/RenpyLens.git
-cd RenpyLens
-
-python -m venv venv
-venv\Scripts\activate
-pip install -r requirements.txt
-```
-
-macOS 使用以下命令创建并激活环境：
-
-```bash
-python3 -m venv .venv
-source .venv/bin/activate
-python -m pip install -r requirements.txt
-```
-
-### 从源码运行
-
-```powershell
-python src/main.py
-```
-
-## 📦 打包 Windows 和 macOS 应用
-
-请在目标操作系统上打包。
-
-```powershell
-# 所选 Python 环境需要安装 PyInstaller。
-python build.py
-
-# 也可以指定 Python 解释器。
-python build.py --python "C:\path\to\venv\python.exe"
-```
-
-打包产物为 `RenpyLens_v1.6.0.exe`。如果项目根目录存在 `upx.exe`，打包脚本默认会使用它进行压缩。如果生成的程序被杀毒软件拦截或无法启动，可以使用以下命令禁用 UPX 后重新打包：
-
-```powershell
-python build.py --noupx
-```
-
-macOS 上运行 `python build.py` 会生成 `RenpyLens_v1.6.0.app`，不使用 UPX。GitHub Actions 的 **Build macOS** 工作流可分别构建并压缩 Apple Silicon 和 Intel 包。
-
-## 🧩 项目结构
-
-- **`src/main.py` 与 `src/settings_dialog.py`：**PyQt5 主界面和应用流程。
-- **`src/workbench.py`：**最近条目查看、人工校对和全游戏翻译状态。
-- **`src/updater.py`：**GitHub Release 检查、下载和 Windows 自动更新。
-- **`src/engine_adapters.py`：**游戏引擎识别、桥接安装及 RPG Maker 事件离线扫描。
-- **`src/injector.py`：**Ren'Py 识别、启动处理及 Hook 安全安装。
-- **`src/translator.py`：**翻译服务、连接池、批处理和限流处理。
-- **`src/hook_server.py`：**RenpyLens 与游戏桥接之间的本地通信。
-- **`src/cache.py`：**基于 SQLite 的翻译记忆。
-- **`assets/_translator_hook.rpy`：**Ren'Py 运行时桥接。
-- **`assets/RenpyLensBridge.js`：**RPG Maker MV/MZ 运行时桥接。
-
-## 📄 开源协议
-
-RenpyLens 使用 [GNU General Public License v3.0](LICENSE) 开源。
+</details>

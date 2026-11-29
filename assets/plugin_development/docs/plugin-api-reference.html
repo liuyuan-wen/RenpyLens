@@ -1,0 +1,2496 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:"><title>Public plugin API reference</title><style>:root{color-scheme:light dark;font:16px/1.75 system-ui,sans-serif;background:#f6f7fb;color:#242938}*{box-sizing:border-box}body{margin:0}a{color:#5653c7;text-underline-offset:.2em}header{display:flex;flex-wrap:wrap;gap:8px 22px;padding:18px 28px;border-bottom:1px solid #dddfea;background:white}header a{white-space:nowrap}article{max-width:920px;margin:auto;padding:28px 36px 80px}h1,h2,h3{line-height:1.4;scroll-margin-top:24px}h1{font-size:2rem}h2{margin-top:2.4em;border-bottom:1px solid #d8dbe8;padding-bottom:8px}pre{overflow:auto;padding:18px;border:1px solid #d8dbe8;border-radius:8px;background:#eceef7}code{font: .9em/1.6 ui-monospace,Consolas,monospace}p code,li code,td code{background:#e9eaf5;padding:2px 4px;border-radius:3px}table{border-collapse:collapse;width:100%;display:block;overflow:auto}th,td{border:1px solid #d8dbe8;padding:9px 13px;text-align:left}nav.contents{background:#eceef7;padding:18px 24px;border-radius:8px}nav.contents ul{columns:2;margin-bottom:0;padding-left:20px}blockquote{border-left:3px solid #7069dd;margin-left:0;padding-left:20px}img{max-width:100%}@media(max-width:650px){article{padding:20px}nav.contents ul{columns:1}header{padding:16px}}@media(prefers-color-scheme:dark){:root{background:#191c25;color:#e5e7f2}a{color:#b5adff}header{background:#222633;border-color:#383e50}h2,th,td,pre{border-color:#383e50}pre,nav.contents,p code,li code,td code{background:#252a3b}}</style></head><body><header><a href="plugin-sdk-guide.zh-CN.html">中文指南</a><a href="plugin-sdk-guide.html">English guide</a><a href="plugin-ui.html">UI SDK</a><a href="../index.en.html">Development kit</a></header><article><h1 id="section-1">Public plugin API reference</h1>
+<p>See the <a href="plugin-quickstart.html">quickstart</a>, <a href="plugin-examples.html">plugin examples</a> and <a href="plugin-sdk-guide.html">extension guide</a>.</p>
+<p><code>?</code> marks optional fields. The <a href="../protocol/services.json">plugin protocol</a> defines public types. Python and TypeScript types ship with the SDK.</p>
+<pre><code class="language-bash">python -m renpylens_sdk inspect --offline
+python -m renpylens_sdk inspect library.media.source
+python -m renpylens_sdk inspect --all
+</code></pre>
+<nav class="contents" aria-label="Contents"><strong>Contents</strong><ul><li><a href="#section-2">Business capabilities</a></li><li><a href="#section-21">Infrastructure replacement (advanced)</a></li><li><a href="#section-40">Official feature compatibility</a></li><li><a href="#section-47">Events</a></li><li><a href="#section-74">UI placements</a></li></ul></nav><h2 id="section-2">Business capabilities</h2>
+<h3 id="section-3">library — Game library operations</h3>
+<p>List, select, launch and manage saved games through the host.</p>
+<p>Context: <code>application</code>. Requests and handles belong to the plugin generation; fixed repositories also bind game/language.</p>
+<p>Contract: <code>1.0.0</code>; one. Declare in <code>services.requires</code> or <code>optional_requires</code>.</p>
+<p>Example: <a href="../examples/application-command/index.html">application-command</a>.</p>
+<table>
+<thead>
+<tr>
+<th>Method</th>
+<th>Parameters</th>
+<th>Result</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>games.media.list</code></td>
+<td><code>{ game_id: string }</code></td>
+<td><code>LibraryMedia</code></td>
+</tr>
+<tr>
+<td><code>games.media.refresh</code></td>
+<td><code>{ game_id: string, provider?: string, force?: boolean, automatic?: boolean }</code></td>
+<td><code>{ running: boolean }</code></td>
+</tr>
+<tr>
+<td><code>games.media.search</code></td>
+<td><code>{ game_id: string, provider: string, query: string }</code></td>
+<td><code>{ matches: MediaMatch[] }</code></td>
+</tr>
+<tr>
+<td><code>games.media.bind</code></td>
+<td><code>{ game_id: string, provider: string, external_id: string }</code></td>
+<td><code>{ bound: boolean }</code></td>
+</tr>
+<tr>
+<td><code>games.media.image</code></td>
+<td><code>{ game_id: string, candidate_id?: string, thumbnail?: boolean }</code></td>
+<td><code>MediaImage</code></td>
+</tr>
+<tr>
+<td><code>games.media.select</code></td>
+<td><code>{ game_id: string, candidate_id: string }</code></td>
+<td><code>{ found: boolean }</code></td>
+</tr>
+<tr>
+<td><code>games.list</code></td>
+<td><code>{  }</code></td>
+<td><code>SavedGame[]</code></td>
+</tr>
+<tr>
+<td><code>games.library</code></td>
+<td><code>{  }</code></td>
+<td><code>LibraryGame[]</code></td>
+</tr>
+<tr>
+<td><code>games.add</code></td>
+<td><code>{ paths: string[] }</code></td>
+<td><code>LibraryAddResult</code></td>
+</tr>
+<tr>
+<td><code>games.scan_start</code></td>
+<td><code>{ paths: string[] }</code></td>
+<td><code>LibraryScan</code></td>
+</tr>
+<tr>
+<td><code>games.scan_status</code></td>
+<td><code>{ scan_id: string }</code></td>
+<td><code>LibraryScan</code></td>
+</tr>
+<tr>
+<td><code>games.scan_cancel</code></td>
+<td><code>{ scan_id: string }</code></td>
+<td><code>LibraryScan</code></td>
+</tr>
+<tr>
+<td><code>games.rename</code></td>
+<td><code>{ game_id: string, title: string }</code></td>
+<td><code>{ game_id: string, title: string }</code></td>
+</tr>
+<tr>
+<td><code>games.activate</code></td>
+<td><code>{ game_id: string }</code></td>
+<td><code>Game</code></td>
+</tr>
+<tr>
+<td><code>games.launch</code></td>
+<td><code>{ game_id: string }</code></td>
+<td><code>{ running: boolean }</code></td>
+</tr>
+<tr>
+<td><code>games.cover</code></td>
+<td><code>{ game_id: string, width?: integer, height?: integer }</code></td>
+<td><code>{ data_url: string }</code></td>
+</tr>
+<tr>
+<td><code>games.set_cover</code></td>
+<td><code>{ game_id: string, path?: string }</code></td>
+<td><code>{ found: boolean }</code></td>
+</tr>
+<tr>
+<td><code>games.directory</code></td>
+<td><code>{ game_id: string }</code></td>
+<td><code>string</code></td>
+</tr>
+<tr>
+<td><code>games.delete</code></td>
+<td><code>{ game_id: string, delete_translations?: boolean, delete_manual?: boolean, delete_characters?: boolean, uninstall_hook?: boolean, remove_from_library?: boolean }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>games.delete_all</code></td>
+<td><code>{ delete_translations?: boolean, delete_manual?: boolean, delete_characters?: boolean, uninstall_hook?: boolean, remove_from_library?: boolean }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>games.works</code></td>
+<td><code>{  }</code></td>
+<td><code>LibraryWork[]</code></td>
+</tr>
+<tr>
+<td><code>games.details</code></td>
+<td><code>{ work_id: string, game_id: string, refresh_content?: boolean }</code></td>
+<td><code>GameDetails</code></td>
+</tr>
+<tr>
+<td><code>games.details.update</code></td>
+<td><code>{ work_id: string, fields: object }</code></td>
+<td><code>{ updated: boolean }</code></td>
+</tr>
+<tr>
+<td><code>games.versions.link</code></td>
+<td><code>{ work_id: string, game_ids: string[] }</code></td>
+<td><code>{ work_id: string }</code></td>
+</tr>
+<tr>
+<td><code>games.versions.unlink</code></td>
+<td><code>{ game_id: string }</code></td>
+<td><code>{ work_id: string }</code></td>
+</tr>
+<tr>
+<td><code>games.versions.update</code></td>
+<td><code>{ game_id: string, label: string }</code></td>
+<td><code>{ updated: boolean }</code></td>
+</tr>
+<tr>
+<td><code>games.playtime</code></td>
+<td><code>{ work_id: string, game_id: string, offset: integer, limit: integer }</code></td>
+<td><code>Playtime</code></td>
+</tr>
+<tr>
+<td><code>games.works.media</code></td>
+<td><code>{ work_id: string, game_id: string }</code></td>
+<td><code>LibraryMedia</code></td>
+</tr>
+<tr>
+<td><code>games.works.delete</code></td>
+<td><code>{ work_id: string, delete_translations: boolean, delete_manual: boolean, delete_characters?: boolean, uninstall_hook: boolean, remove_from_library: boolean }</code></td>
+<td><code>{ deleted: boolean }</code></td>
+</tr>
+<tr>
+<td><code>games.media.delete</code></td>
+<td><code>{ game_id: string, candidate_id: string }</code></td>
+<td><code>{ removed: boolean }</code></td>
+</tr>
+<tr>
+<td><code>games.media.providers</code></td>
+<td><code>{  }</code></td>
+<td><code>{ id: string, name: string }[]</code></td>
+</tr>
+<tr>
+<td><code>games.statistics</code></td>
+<td><code>{ work_id: string, game_id: string }</code></td>
+<td><code>{ playtime: Playtime, reading: ReadingProgress }</code></td>
+</tr>
+<tr>
+<td><code>games.media.reorder</code></td>
+<td><code>{ game_ids: string[] }</code></td>
+<td><code>null</code></td>
+</tr>
+</tbody></table>
+<h3 id="section-4">settings — Application settings workflow</h3>
+<p>Read shared provider settings and locale, or replace the settings workflow. Use plugin.config for your own settings.</p>
+<p>Context: <code>application</code>. Read committed application settings during your generation. Replacing the settings implementation requires restart; consuming it does not.</p>
+<p>Contract: <code>1.0.0</code>; one. Declare in <code>services.requires</code> or <code>optional_requires</code>.</p>
+<p>Example: <a href="../examples/settings-provider/index.html">settings-provider</a>.</p>
+<table>
+<thead>
+<tr>
+<th>Method</th>
+<th>Parameters</th>
+<th>Result</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>settings.get</code></td>
+<td><code>{  }</code></td>
+<td><code>SettingsSnapshot</code></td>
+</tr>
+<tr>
+<td><code>settings.patch</code></td>
+<td><code>{ fields: object, expected_revision?: integer / null }</code></td>
+<td><code>SettingsSnapshot</code></td>
+</tr>
+<tr>
+<td><code>locale.get</code></td>
+<td><code>{  }</code></td>
+<td><code>{ locale: string, messages: object }</code></td>
+</tr>
+</tbody></table>
+<h3 id="section-5">texts — Interactive text operations</h3>
+<p>Query and edit Workbench text; use store.texts for an explicitly fixed repository.</p>
+<p>Context: <code>game</code>. Requests and handles belong to the plugin generation; fixed repositories also bind game/language.</p>
+<p>Contract: <code>1.0.0</code>; one. Declare in <code>services.requires</code> or <code>optional_requires</code>.</p>
+<p>Example: <a href="../examples/text-roundtrip/index.html">text-roundtrip</a>.</p>
+<table>
+<thead>
+<tr>
+<th>Method</th>
+<th>Parameters</th>
+<th>Result</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>texts.query</code></td>
+<td><code>{ game_id: string, target_lang: string, offset?: integer, limit?: integer, search?: string, status?: all / missing / manual, entry_type?: interface / story, association?: all / linked / unlinked }</code></td>
+<td><code>TextPage</code></td>
+</tr>
+<tr>
+<td><code>texts.save</code></td>
+<td><code>{ game_id: string, target_lang: string, source: string, translation: string, expected_version: string, id?: string, expected_name_revision?: string }</code></td>
+<td><code>TextEntry</code></td>
+</tr>
+<tr>
+<td><code>texts.interface_name</code></td>
+<td><code>{ game_id: string, target_lang: string, id: string, expected_version: string, character_id: string, expected_name_revision?: string, prefer?: interface / name }</code></td>
+<td><code>TextEntry</code></td>
+</tr>
+<tr>
+<td><code>texts.move_to_names</code></td>
+<td><code>{ game_id: string, target_lang: string, id: string, expected_version: string }</code></td>
+<td><code>{ character_id: string }</code></td>
+</tr>
+<tr>
+<td><code>texts.scope</code></td>
+<td><code>{ game_id: string }</code></td>
+<td><code>Scope</code></td>
+</tr>
+<tr>
+<td><code>texts.clear</code></td>
+<td><code>{ include_manual?: boolean, include_names?: boolean }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>characters.list</code></td>
+<td><code>{ game_id: string }</code></td>
+<td><code>Character[]</code></td>
+</tr>
+<tr>
+<td><code>characters.update</code></td>
+<td><code>{ game_id: string, character_id: string, gender?: string, notes?: string / null, translated_name?: string / null, display_name?: string, new_character_id?: string, entity_type?: person / place / organization / object / term / unknown / null, manual_notes?: string, auto_notes?: string, aliases?: AliasMapping[], aliases_manual?: boolean, removed_aliases?: string[], expected_revision?: string }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>characters.add</code></td>
+<td><code>{ game_id: string, character_id: string, display_name: string, gender: string, notes: string / null, translated_name?: string / null, entity_type?: person / place / organization / object / term / unknown }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>texts.retranslate</code></td>
+<td><code>{ game_id: string, target_lang: string, source: string, expected_version: string, request_id?: string, id?: string, expected_name_revision?: string }</code></td>
+<td><code>TextEntry</code></td>
+</tr>
+<tr>
+<td><code>characters.delete</code></td>
+<td><code>{ game_id: string, character_id: string }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>texts.delete</code></td>
+<td><code>{ game_id: string, target_lang: string, id: string, expected_version: string }</code></td>
+<td><code>null</code></td>
+</tr>
+</tbody></table>
+<h3 id="section-6">translation — Available translation engines</h3>
+<p>Discover built-in and enabled external engines; execute batches through translation.batch.</p>
+<p>Context: <code>application</code>. Requests and handles belong to the plugin generation; fixed repositories also bind game/language.</p>
+<p>Contract: <code>1.0.0</code>; one. Declare in <code>services.requires</code> or <code>optional_requires</code>.</p>
+<table>
+<thead>
+<tr>
+<th>Method</th>
+<th>Parameters</th>
+<th>Result</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>translation.providers</code></td>
+<td><code>{  }</code></td>
+<td><code>Provider[]</code></td>
+</tr>
+<tr>
+<td><code>translation.retranslate</code></td>
+<td><code>{  }</code></td>
+<td><code>OcrState / null</code></td>
+</tr>
+<tr>
+<td><code>translation.models</code></td>
+<td><code>{ provider_id: string, fields?: object }</code></td>
+<td><code>string[]</code></td>
+</tr>
+<tr>
+<td><code>translation.test</code></td>
+<td><code>{ provider_id: string }</code></td>
+<td><code>{ translation: string, milliseconds: integer }</code></td>
+</tr>
+<tr>
+<td><code>translation.configure</code></td>
+<td><code>{ provider_id: string, fields: object }</code></td>
+<td><code>SettingsSnapshot</code></td>
+</tr>
+</tbody></table>
+<h3 id="section-7">workbench — Command text snapshots and writes</h3>
+<p>Backs context.texts and context.translations.apply in a captured command context.</p>
+<p>Context: <code>command</code>. Requests and handles belong to the plugin generation; fixed repositories also bind game/language.</p>
+<p>Contract: <code>1.0.0</code>; one. Declare in <code>services.requires</code> or <code>optional_requires</code>.</p>
+<p>Example: <a href="../examples/text-roundtrip/index.html">text-roundtrip</a>.</p>
+<table>
+<thead>
+<tr>
+<th>Method</th>
+<th>Parameters</th>
+<th>Result</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>changes.preview</code></td>
+<td><code>{ results: object[] }</code></td>
+<td><code>ChangePreview</code></td>
+</tr>
+<tr>
+<td><code>changes.commit</code></td>
+<td><code>{ preview_id: string, ids: string[], mode?: fill_missing / replace_machine }</code></td>
+<td><code>{ written: integer }</code></td>
+</tr>
+<tr>
+<td><code>scope</code></td>
+<td><code>{  }</code></td>
+<td><code>Scope</code></td>
+</tr>
+<tr>
+<td><code>invalidate</code></td>
+<td><code>{  }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>refresh</code></td>
+<td><code>{  }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>cancel_requests</code></td>
+<td><code>{  }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>preview</code></td>
+<td><code>{ params: object, owner: string[] / null }</code></td>
+<td><code>JSON</code></td>
+</tr>
+<tr>
+<td><code>commit</code></td>
+<td><code>{ params: object, owner: string[] / null }</code></td>
+<td><code>{ written: integer }</code></td>
+</tr>
+<tr>
+<td><code>failures.clear</code></td>
+<td><code>{ scope?: object, game_ids?: string[] }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>command.texts.open</code></td>
+<td><code>{ context: string, scope: current / cached / full }</code></td>
+<td><code>{ id: string, count: integer }</code></td>
+</tr>
+<tr>
+<td><code>command.texts.read</code></td>
+<td><code>{ context: string, snapshot: string, offset: integer, limit: integer }</code></td>
+<td><code>PluginTextEntry[]</code></td>
+</tr>
+<tr>
+<td><code>command.texts.close</code></td>
+<td><code>{ context: string, snapshot: string }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>command.translations.apply</code></td>
+<td><code>{ context: string, results: { id: string, source?: string, translation: string }[], mode: fill_missing / replace_machine }</code></td>
+<td><code>{ written: integer, skipped: integer, rejected: integer }</code></td>
+</tr>
+</tbody></table>
+<h3 id="section-8">ocr.recognition — Recognize images</h3>
+<p>Register recognition providers or call context.ocr.recognize with a bounded image resource.</p>
+<p>Context: <code>application</code>. Requests and handles belong to the plugin generation; fixed repositories also bind game/language.</p>
+<p>Contract: <code>1.0.0</code>; one. Declare in <code>services.requires</code> or <code>optional_requires</code>.</p>
+<table>
+<thead>
+<tr>
+<th>Method</th>
+<th>Parameters</th>
+<th>Result</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>recognize</code></td>
+<td><code>{ image: string, settings: object }</code></td>
+<td><code>{ raw: { id: string, source: string, polygon: number[][], order: integer, confidence?: number, translation?: string }[], blocks: { id: string, source: string, polygon: number[][], order: integer, confidence?: number, translation?: string }[] }</code></td>
+</tr>
+<tr>
+<td><code>models</code></td>
+<td><code>{ settings: object }</code></td>
+<td><code>string[]</code></td>
+</tr>
+</tbody></table>
+<h3 id="section-9">store.texts — Fixed game text repositories</h3>
+<p>Open a game/language repository, snapshot entries and commit with expected versions.</p>
+<p>Context: <code>game</code>. Repository and snapshot handles bind the plugin generation, game and language; the SDK releases them on stop.</p>
+<p>Contract: <code>1.4.0</code>; one. Declare in <code>services.requires</code> or <code>optional_requires</code>.</p>
+<table>
+<thead>
+<tr>
+<th>Method</th>
+<th>Parameters</th>
+<th>Result</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>texts.get</code></td>
+<td><code>{ repository: string, text: string }</code></td>
+<td><code>string / null</code></td>
+</tr>
+<tr>
+<td><code>texts.get_entry</code></td>
+<td><code>{ repository: string, text: string }</code></td>
+<td><code>RepositoryEntry / null</code></td>
+</tr>
+<tr>
+<td><code>texts.entry_version</code></td>
+<td><code>{ repository: string, text: string }</code></td>
+<td><code>string / null</code></td>
+</tr>
+<tr>
+<td><code>texts.has_translation_or_manual</code></td>
+<td><code>{ repository: string, text: string }</code></td>
+<td><code>boolean</code></td>
+</tr>
+<tr>
+<td><code>texts.is_empty</code></td>
+<td><code>{ repository: string }</code></td>
+<td><code>boolean</code></td>
+</tr>
+<tr>
+<td><code>texts.has_manual_translation</code></td>
+<td><code>{ repository: string, text: string }</code></td>
+<td><code>boolean</code></td>
+</tr>
+<tr>
+<td><code>texts.mark_seen</code></td>
+<td><code>{ repository: string, text: string, entry_type?: string, speaker?: string, character_id?: string, id?: string, fingerprint?: string, context?: object[], metadata?: object }</code></td>
+<td><code>RepositoryEntry / null</code></td>
+</tr>
+<tr>
+<td><code>texts.save_manual_translation</code></td>
+<td><code>{ repository: string, text: string, translation: string, entry_type?: string, speaker?: string, character_id?: string }</code></td>
+<td><code>RepositoryEntry / null</code></td>
+</tr>
+<tr>
+<td><code>texts.scope_token</code></td>
+<td><code>{ repository: string }</code></td>
+<td><code>JSON[]</code></td>
+</tr>
+<tr>
+<td><code>texts.list_recent_entries</code></td>
+<td><code>{ repository: string, limit?: integer }</code></td>
+<td><code>RepositoryEntry[]</code></td>
+</tr>
+<tr>
+<td><code>texts.clear</code></td>
+<td><code>{ repository: string, include_manual?: boolean, include_names?: boolean }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>texts.set_game</code></td>
+<td><code>{ repository: string, game_exe: string, game_id?: string / null, migrate_legacy?: boolean, game_title?: string, game_target?: object / null, launch_path?: string, preload?: boolean }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>texts.set_target_language</code></td>
+<td><code>{ repository: string, target_lang: string }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>texts.translation_context</code></td>
+<td><code>{ repository: string, game_id: string, items: JSON[] }</code></td>
+<td><code>CharacterContext[]</code></td>
+</tr>
+<tr>
+<td><code>texts.game_revision</code></td>
+<td><code>{ repository: string, game_id: string }</code></td>
+<td><code>integer</code></td>
+</tr>
+<tr>
+<td><code>texts.import_character_profiles</code></td>
+<td><code>{ repository: string, game_id: string, profiles: JSON[], revision: integer }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>texts.delete_game</code></td>
+<td><code>{ repository: string, game_id: string, delete_translations?: boolean, delete_manual?: boolean, delete_characters?: boolean, remove_from_library?: boolean }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>texts.delete_games</code></td>
+<td><code>{ repository: string, game_ids: JSON[], delete_translations?: boolean, delete_manual?: boolean, delete_characters?: boolean, remove_from_library?: boolean }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>texts.forget_game</code></td>
+<td><code>{ repository: string, game_id: string }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>texts.snapshot_entries</code></td>
+<td><code>{ repository: string, game_id: string, target_lang: string }</code></td>
+<td><code>RepositoryEntry[]</code></td>
+</tr>
+<tr>
+<td><code>texts.observe_sources</code></td>
+<td><code>{ repository: string, items: JSON[], scope: JSON[], preserve_metadata?: boolean }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>texts.commit_machine</code></td>
+<td><code>{ repository: string, items: JSON[], scope: JSON[], replace_machine?: boolean, replace_manual?: boolean, expected_versions?: object / null, strict_versions?: boolean, create_missing?: boolean, notify_accepted?: boolean, preserve_metadata?: boolean }</code></td>
+<td><code>string[]</code></td>
+</tr>
+<tr>
+<td><code>texts.query</code></td>
+<td><code>{ repository: string, game_id: string, target_lang: string, offset?: integer, limit?: integer, search?: string, status?: string, entry_type?: interface / story, association?: all / linked / unlinked }</code></td>
+<td><code>TextPage</code></td>
+</tr>
+<tr>
+<td><code>texts.lookup</code></td>
+<td><code>{ repository: string, game_id: string, target_lang: string, source?: string, id?: string, for_edit?: boolean }</code></td>
+<td><code>RepositoryEntry / null</code></td>
+</tr>
+<tr>
+<td><code>texts.save_edit</code></td>
+<td><code>{ repository: string, game_id: string, target_lang: string, source: string, translation: string, expected_version: string, id?: string, expected_name_revision?: string, machine?: boolean }</code></td>
+<td><code>TextEntry</code></td>
+</tr>
+<tr>
+<td><code>texts.set_interface_name</code></td>
+<td><code>{ repository: string, game_id: string, target_lang: string, id: string, expected_version: string, character_id: string, expected_name_revision?: string, prefer?: interface / name }</code></td>
+<td><code>TextEntry</code></td>
+</tr>
+<tr>
+<td><code>texts.move_to_names</code></td>
+<td><code>{ repository: string, game_id: string, target_lang: string, id: string, expected_version: string }</code></td>
+<td><code>TextEntry</code></td>
+</tr>
+<tr>
+<td><code>texts.register_interfaces</code></td>
+<td><code>{ repository: string, items: object[], scope: JSON[], collect_names: boolean }</code></td>
+<td><code>{ texts: boolean, names: boolean }</code></td>
+</tr>
+<tr>
+<td><code>texts.flush</code></td>
+<td><code>{ repository: string }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>characters.import_static</code></td>
+<td><code>{ repository: string, game_id: string, items: JSON[] }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>characters.observe</code></td>
+<td><code>{ repository: string, game_id: string, items: JSON[], current?: boolean }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>characters.list</code></td>
+<td><code>{ repository: string, game_id: string, target_lang?: string }</code></td>
+<td><code>Character[]</code></td>
+</tr>
+<tr>
+<td><code>characters.update</code></td>
+<td><code>{ repository: string, game_id: string, character_id: string, gender?: string, notes?: string / null, translated_name?: string / null, display_name?: string, new_character_id?: string, target_lang?: string, entity_type?: person / place / organization / object / term / unknown / null, manual_notes?: string, auto_notes?: string, aliases?: AliasMapping[], aliases_manual?: boolean, removed_aliases?: string[], expected_revision?: string }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>characters.delete</code></td>
+<td><code>{ repository: string, game_id: string, character_id: string }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>characters.add</code></td>
+<td><code>{ repository: string, game_id: string, character_id: string, display_name: string, gender: string, notes: string / null, translated_name?: string / null, target_lang?: string, entity_type?: person / place / organization / object / term / unknown }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>characters.render_profiles</code></td>
+<td><code>{ repository: string, game_id: string }</code></td>
+<td><code>object[]</code></td>
+</tr>
+<tr>
+<td><code>characters.context</code></td>
+<td><code>{ repository: string, game_id: string, items: JSON[] }</code></td>
+<td><code>CharacterContext[]</code></td>
+</tr>
+<tr>
+<td><code>open</code></td>
+<td><code>{ target_lang: string, parent?: string }</code></td>
+<td><code>{ repository: string }</code></td>
+</tr>
+<tr>
+<td><code>close</code></td>
+<td><code>{ repository: string }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>snapshot.open</code></td>
+<td><code>{ repository: string, game_id: string, target_lang: string }</code></td>
+<td><code>{ snapshot: string, count: integer }</code></td>
+</tr>
+<tr>
+<td><code>snapshot.read</code></td>
+<td><code>{ snapshot: string, offset: integer, limit: integer }</code></td>
+<td><code>RepositoryEntry[]</code></td>
+</tr>
+<tr>
+<td><code>snapshot.close</code></td>
+<td><code>{ snapshot: string }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>texts.invalidate</code></td>
+<td><code>{ repository: string }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>export.open</code></td>
+<td><code>{  }</code></td>
+<td><code>{ snapshot: string, collections: SnapshotCollection[] }</code></td>
+</tr>
+<tr>
+<td><code>export.read</code></td>
+<td><code>{ snapshot: string, collection: texts / characters, offset: integer, limit: integer }</code></td>
+<td><code>Domain_texts / Domain_characters[]</code></td>
+</tr>
+<tr>
+<td><code>export.close</code></td>
+<td><code>{ snapshot: string }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>import.begin</code></td>
+<td><code>{ collections: SnapshotCollection[] }</code></td>
+<td><code>{ transfer: string }</code></td>
+</tr>
+<tr>
+<td><code>import.write</code></td>
+<td><code>{ transfer: string, collection: texts / characters, rows: Domain_texts / Domain_characters[] }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>import.prepare</code></td>
+<td><code>{ transfer: string }</code></td>
+<td><code>{ verified: True }</code></td>
+</tr>
+<tr>
+<td><code>import.commit</code></td>
+<td><code>{ transfer: string }</code></td>
+<td><code>{ verified: True }</code></td>
+</tr>
+<tr>
+<td><code>import.abort</code></td>
+<td><code>{ transfer: string }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>inventory</code></td>
+<td><code>{  }</code></td>
+<td><code>string[]</code></td>
+</tr>
+<tr>
+<td><code>texts.delete_entry</code></td>
+<td><code>{ repository: string, game_id: string, target_lang: string, id: string, expected_version: string }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>texts.missing_entry_ids</code></td>
+<td><code>{ repository: string, identities: string[] }</code></td>
+<td><code>string[]</code></td>
+</tr>
+<tr>
+<td><code>texts.accept_machine</code></td>
+<td><code>{ repository: string, items: JSON[], scope: JSON[], replace_machine?: boolean, replace_manual?: boolean, expected_versions?: object / null, strict_versions?: boolean, create_missing?: boolean, notify_accepted?: boolean, preserve_metadata?: boolean }</code></td>
+<td><code>string[]</code></td>
+</tr>
+<tr>
+<td><code>texts.get_many</code></td>
+<td><code>{ repository: string, ids: string[] }</code></td>
+<td><code>object</code></td>
+</tr>
+</tbody></table>
+<h3 id="section-10">translation.batch — Compose translation engines</h3>
+<p>Open scoped clients; share cancellation, request priority and task budget across delegation.</p>
+<p>Context: <code>application</code>. Clients belong to the plugin generation; close them after use. Delegated calls share the originating task&#39;s cancellation and budget.</p>
+<p>Contract: <code>1.0.0</code>; one. Declare in <code>services.requires</code> or <code>optional_requires</code>.</p>
+<table>
+<thead>
+<tr>
+<th>Method</th>
+<th>Parameters</th>
+<th>Result</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>open</code></td>
+<td><code>{ provider_id: string, config: object, options: { priority: foreground / background, purpose: string, quota: { id: string, rpm: number } / null } }</code></td>
+<td><code>{ client: string }</code></td>
+</tr>
+<tr>
+<td><code>close</code></td>
+<td><code>{ client: string }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>priority</code></td>
+<td><code>{ waiting: boolean }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>translate_batch</code></td>
+<td><code>{ client: string, request: { entries: { source: string, character: object, id?: string, typography?: object, token_values?: object }[], source_lang: string / null, target_lang: string / null, game_title: string, history?: { source: string, translation?: string, character?: object }[], extract_names?: boolean, collect_name_translations?: boolean, histories?: { source: string, translation?: string, character?: object }[][] / null, entity_protocol?: legacy / source-v1 } }</code></td>
+<td><code>{ translations: string[], failures: object, pending: integer[], error: { code: string, message: string, details: object } / null, timing: object, quota: { requests: integer, plugin_requests: integer, splits: integer, recoveries: integer }, name_updates?: NameUpdate[], speaker_translations?: object, style_spans?: object }</code></td>
+</tr>
+</tbody></table>
+<h3 id="section-11">translation.presentation — Translation display mode</h3>
+<p>Query or switch the connected game&#39;s overlay and embedded translation modes.</p>
+<p>Context: <code>game</code>. The host owns the game connection and remembers a successful selection per game. Calls acknowledge game execution.</p>
+<p>Contract: <code>1.0.0</code>; one. Declare in <code>services.requires</code> or <code>optional_requires</code>.</p>
+<table>
+<thead>
+<tr>
+<th>Method</th>
+<th>Parameters</th>
+<th>Result</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>snapshot</code></td>
+<td><code>{  }</code></td>
+<td><code>{ game_id: string, mode: overlay / embedded, preferred_mode: overlay / embedded, available: boolean, switching: boolean, error: string, overlay_fallback?: boolean }</code></td>
+</tr>
+<tr>
+<td><code>set_mode</code></td>
+<td><code>{ mode: overlay / embedded }</code></td>
+<td><code>{ game_id: string, mode: overlay / embedded, preferred_mode: overlay / embedded, available: boolean, switching: boolean, error: string, overlay_fallback?: boolean }</code></td>
+</tr>
+</tbody></table>
+<h3 id="section-12">game.extensions — Connected game extensions</h3>
+<p>Load only manifest-declared game resources; handles belong to the plugin generation and game session.</p>
+<p>Context: <code>game</code>. Loaded resources belong to the plugin generation and connected game session; release them before stop or reload.</p>
+<p>Contract: <code>1.0.0</code>; one. Declare in <code>services.requires</code> or <code>optional_requires</code>.</p>
+<table>
+<thead>
+<tr>
+<th>Method</th>
+<th>Parameters</th>
+<th>Result</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>snapshot</code></td>
+<td><code>{  }</code></td>
+<td><code>{ game: Game / null, connection: disconnected / legacy / ready, session_id: string }</code></td>
+</tr>
+<tr>
+<td><code>load</code></td>
+<td><code>{ extension_id: string, game_id: string }</code></td>
+<td><code>{ handle: string }</code></td>
+</tr>
+<tr>
+<td><code>call</code></td>
+<td><code>{ handle: string, method: string, params: object }</code></td>
+<td><code>JSON</code></td>
+</tr>
+<tr>
+<td><code>unload</code></td>
+<td><code>{ handle: string }</code></td>
+<td><code>JSON</code></td>
+</tr>
+</tbody></table>
+<h3 id="section-13">plugin.config — Your plugin settings</h3>
+<p>Read defaults and saved fields, patch atomically, or use per-game settings and own shortcuts.</p>
+<p>Context: <code>application</code>. Requests and handles belong to the plugin generation; fixed repositories also bind game/language.</p>
+<p>Contract: <code>1.0.0</code>; one. Implicit SDK dependency.</p>
+<p>Example: <a href="../examples/application-command/index.html">application-command</a>.</p>
+<table>
+<thead>
+<tr>
+<th>Method</th>
+<th>Parameters</th>
+<th>Result</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>get</code></td>
+<td><code>{ game_id?: string }</code></td>
+<td><code>{ values: object, revision: integer }</code></td>
+</tr>
+<tr>
+<td><code>patch</code></td>
+<td><code>{ fields: object, game_id?: string, expected_revision?: integer }</code></td>
+<td><code>{ values: object, revision: integer }</code></td>
+</tr>
+<tr>
+<td><code>shortcuts</code></td>
+<td><code>{  }</code></td>
+<td><code>object</code></td>
+</tr>
+</tbody></table>
+<h3 id="section-14">plugin.session — Game and current-text state</h3>
+<p>Read game-library and current-session snapshots; semantic dialogue events use session.text.</p>
+<p>Context: <code>application</code>. Requests and handles belong to the plugin generation; fixed repositories also bind game/language.</p>
+<p>Contract: <code>1.0.0</code>; one. Implicit SDK dependency.</p>
+<p>Example: <a href="../examples/current-text/index.html">current-text</a>.</p>
+<table>
+<thead>
+<tr>
+<th>Method</th>
+<th>Parameters</th>
+<th>Result</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>snapshot</code></td>
+<td><code>{  }</code></td>
+<td><code>object</code></td>
+</tr>
+<tr>
+<td><code>games</code></td>
+<td><code>{  }</code></td>
+<td><code>object[]</code></td>
+</tr>
+</tbody></table>
+<h3 id="section-15">plugin.ui — Host interaction</h3>
+<p>Show native open/save dialogs; an empty path means the user cancelled.</p>
+<p>Context: <code>application</code>. Requests and handles belong to the plugin generation; fixed repositories also bind game/language.</p>
+<p>Contract: <code>1.0.0</code>; one. Implicit SDK dependency.</p>
+<p>Example: <a href="../examples/application-command/index.html">application-command</a>.</p>
+<table>
+<thead>
+<tr>
+<th>Method</th>
+<th>Parameters</th>
+<th>Result</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>choose_file</code></td>
+<td><code>{ save?: boolean, title?: string, filter?: string }</code></td>
+<td><code>string</code></td>
+</tr>
+</tbody></table>
+<h3 id="section-16">plugin.tasks — Independent command tasks</h3>
+<p>Start, inspect and cancel tasks owned by this plugin generation; one active command per plugin.</p>
+<p>Context: <code>application</code>. Requests and handles belong to the plugin generation; fixed repositories also bind game/language.</p>
+<p>Contract: <code>1.0.0</code>; one. Implicit SDK dependency.</p>
+<p>Example: <a href="../examples/application-command/index.html">application-command</a>.</p>
+<table>
+<thead>
+<tr>
+<th>Method</th>
+<th>Parameters</th>
+<th>Result</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>run</code></td>
+<td><code>{ command_id: string, inputs?: object, context?: PluginCommandContext }</code></td>
+<td><code>PluginTask</code></td>
+</tr>
+<tr>
+<td><code>get</code></td>
+<td><code>{ task_id: string }</code></td>
+<td><code>PluginTask</code></td>
+</tr>
+<tr>
+<td><code>cancel</code></td>
+<td><code>{ task_id: string }</code></td>
+<td><code>PluginTask</code></td>
+</tr>
+</tbody></table>
+<h3 id="section-17">capabilities — Public capability discovery</h3>
+<p>Read this catalog, running providers and their actual contract versions.</p>
+<p>Context: <code>application</code>. Requests and handles belong to the plugin generation; fixed repositories also bind game/language.</p>
+<p>Contract: <code>1.0.0</code>; one. Implicit SDK dependency.</p>
+<table>
+<thead>
+<tr>
+<th>Method</th>
+<th>Parameters</th>
+<th>Result</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>describe</code></td>
+<td><code>{  }</code></td>
+<td><code>object</code></td>
+</tr>
+</tbody></table>
+<h3 id="section-18">library.media.source — Artwork search providers</h3>
+<p>Many-provider contract used by VNDB, Steam and external sources in the same search UI.</p>
+<p>Context: <code>application</code>. Requests and handles belong to the plugin generation; fixed repositories also bind game/language.</p>
+<p>Contract: <code>1.0.0</code>; many. Declare in <code>services.requires</code> or <code>optional_requires</code>.</p>
+<p>Example: <a href="../examples/media-source/index.html">media-source</a>.</p>
+<table>
+<thead>
+<tr>
+<th>Method</th>
+<th>Parameters</th>
+<th>Result</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>info</code></td>
+<td><code>{  }</code></td>
+<td><code>{ id: string, name: string }</code></td>
+</tr>
+<tr>
+<td><code>search</code></td>
+<td><code>{ query: string, steam_id?: string }</code></td>
+<td><code>MediaMatch[]</code></td>
+</tr>
+<tr>
+<td><code>fetch</code></td>
+<td><code>{ external_id: string }</code></td>
+<td><code>{ match: MediaMatch, items: object[], linked_steam: string[] }</code></td>
+</tr>
+</tbody></table>
+<h3 id="section-19">translation.schedule — Connection cooldown state</h3>
+<p>Inspect cooldown by connection and credential identity; other connections remain independent.</p>
+<p>Context: <code>application</code>. Requests and handles belong to the plugin generation; fixed repositories also bind game/language.</p>
+<p>Contract: <code>1.0.0</code>; one. Declare in <code>services.requires</code> or <code>optional_requires</code>.</p>
+<table>
+<thead>
+<tr>
+<th>Method</th>
+<th>Parameters</th>
+<th>Result</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>status</code></td>
+<td><code>{ provider_id: string, config?: object }</code></td>
+<td><code>{ provider_id: string, retry_after: number, ready: boolean }</code></td>
+</tr>
+</tbody></table>
+<h3 id="section-20">fonts — Translation fonts</h3>
+<p>Manage target-language fonts, native previews and game font categories.</p>
+<p>Context: <code>application</code>. Resources are shared; game classifications are scoped to game_id.</p>
+<p>Contract: <code>1.0.0</code>; one. Declare in <code>services.requires</code> or <code>optional_requires</code>.</p>
+<table>
+<thead>
+<tr>
+<th>Method</th>
+<th>Parameters</th>
+<th>Result</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>fonts.catalog</code></td>
+<td><code>{ target_lang: string }</code></td>
+<td><code>FontCatalog</code></td>
+</tr>
+<tr>
+<td><code>fonts.download</code></td>
+<td><code>{ target_lang: string, category?: string }</code></td>
+<td><code>{ id: string }</code></td>
+</tr>
+<tr>
+<td><code>fonts.cancel</code></td>
+<td><code>{ id: string }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>fonts.status</code></td>
+<td><code>{  }</code></td>
+<td><code>FontDownload[]</code></td>
+</tr>
+<tr>
+<td><code>fonts.system</code></td>
+<td><code>{  }</code></td>
+<td><code>SystemFont[]</code></td>
+</tr>
+<tr>
+<td><code>fonts.check</code></td>
+<td><code>{ target_lang: string, family: string, style: string, category?: string }</code></td>
+<td><code>{ available: boolean, required: integer, missing: integer, examples: string, combined_missing?: integer, ready?: boolean }</code></td>
+</tr>
+<tr>
+<td><code>fonts.preview</code></td>
+<td><code>{ target_lang: string, category: string, text?: string, game_id?: string, font_id?: string, original?: boolean, family?: string, style?: string }</code></td>
+<td><code>FontPreview</code></td>
+</tr>
+<tr>
+<td><code>fonts.game_fonts</code></td>
+<td><code>{ game_id: string }</code></td>
+<td><code>GameFont[]</code></td>
+</tr>
+<tr>
+<td><code>fonts.classify</code></td>
+<td><code>{ game_id: string, id: string, category: string }</code></td>
+<td><code>GameFont</code></td>
+</tr>
+</tbody></table>
+<h2 id="section-21">Infrastructure replacement (advanced)</h2>
+<h3 id="section-22">application — Application composition</h3>
+<p>Replace the application workflow; a foundational service for advanced authors.</p>
+<p>Context: <code>advanced</code>. Requests and handles belong to the plugin generation; fixed repositories also bind game/language.</p>
+<p>Contract: <code>1.0.0</code>; one. Declare in <code>services.requires</code> or <code>optional_requires</code>.</p>
+<table>
+<thead>
+<tr>
+<th>Method</th>
+<th>Parameters</th>
+<th>Result</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>state.get</code></td>
+<td><code>{  }</code></td>
+<td><code>InitialState</code></td>
+</tr>
+<tr>
+<td><code>updates.check</code></td>
+<td><code>{  }</code></td>
+<td><code>UpdateInfo</code></td>
+</tr>
+<tr>
+<td><code>instance.prepare</code></td>
+<td><code>{ view?: object }</code></td>
+<td><code>{ closed: boolean }</code></td>
+</tr>
+<tr>
+<td><code>session.restore</code></td>
+<td><code>{  }</code></td>
+<td><code>WorkbenchView / null</code></td>
+</tr>
+<tr>
+<td><code>diagnostics.snapshot</code></td>
+<td><code>{  }</code></td>
+<td><code>object</code></td>
+</tr>
+</tbody></table>
+<h3 id="section-23">tasks — Legacy Workbench tasks</h3>
+<p>Compatibility workflow with one Workbench task slot. New commands use plugin.tasks.</p>
+<p>Context: <code>game</code>. Requests and handles belong to the plugin generation; fixed repositories also bind game/language.</p>
+<p>Contract: <code>1.0.0</code>; one. Declare in <code>services.requires</code> or <code>optional_requires</code>.</p>
+<table>
+<thead>
+<tr>
+<th>Method</th>
+<th>Parameters</th>
+<th>Result</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>tasks.start</code></td>
+<td><code>{ kind: scan / translate_cached / full_translate / retry_failed / plugin, options?: object }</code></td>
+<td><code>Task</code></td>
+</tr>
+<tr>
+<td><code>tasks.get</code></td>
+<td><code>{  }</code></td>
+<td><code>Task</code></td>
+</tr>
+<tr>
+<td><code>tasks.cancel</code></td>
+<td><code>{  }</code></td>
+<td><code>Task</code></td>
+</tr>
+<tr>
+<td><code>tasks.failures</code></td>
+<td><code>{  }</code></td>
+<td><code>{ scope: Scope, count: integer }</code></td>
+</tr>
+<tr>
+<td><code>plugin_call</code></td>
+<td><code>{ method: tasks.get / tasks.cancel / tasks.results, params: object, plugin_id: string, panel_id: string }</code></td>
+<td><code>JSON</code></td>
+</tr>
+</tbody></table>
+<h3 id="section-24">plugins — Plugin window and page transport</h3>
+<p>Capability-scoped Web transport and UI grants; normally handled by the Web SDK.</p>
+<p>Context: <code>advanced</code>. Requests and handles belong to the plugin generation; fixed repositories also bind game/language.</p>
+<p>Contract: <code>1.0.0</code>; one. Declare in <code>services.requires</code> or <code>optional_requires</code>.</p>
+<table>
+<thead>
+<tr>
+<th>Method</th>
+<th>Parameters</th>
+<th>Result</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>plugins.web_call</code></td>
+<td><code>{ plugin_id: string, panel_id: string, method: string, params: object, instance?: string, context?: PluginCommandContext, generation?: integer }</code></td>
+<td><code>JSON</code></td>
+</tr>
+<tr>
+<td><code>plugins.examples</code></td>
+<td><code>{  }</code></td>
+<td><code>PluginExample[]</code></td>
+</tr>
+<tr>
+<td><code>plugins.install_example</code></td>
+<td><code>{ plugin_id: string }</code></td>
+<td><code>Plugin[]</code></td>
+</tr>
+<tr>
+<td><code>plugins.page_open</code></td>
+<td><code>{ plugin_id: string, page_id: string, context?: PluginCommandContext }</code></td>
+<td><code>{ instance: string, path: string, entry: string }</code></td>
+</tr>
+<tr>
+<td><code>plugins.page_close</code></td>
+<td><code>{ instance: string }</code></td>
+<td><code>null</code></td>
+</tr>
+</tbody></table>
+<h3 id="section-25">overlay — Overlay implementation</h3>
+<p>Replace native overlay rendering and controls.</p>
+<p>Context: <code>advanced</code>. Requests and handles belong to the plugin generation; fixed repositories also bind game/language.</p>
+<p>Contract: <code>1.0.0</code>; one. Declare in <code>services.requires</code> or <code>optional_requires</code>.</p>
+<table>
+<thead>
+<tr>
+<th>Method</th>
+<th>Parameters</th>
+<th>Result</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>overlay.toggle</code></td>
+<td><code>{  }</code></td>
+<td><code>{ available: boolean, visible: boolean }</code></td>
+</tr>
+<tr>
+<td><code>overlay.reset</code></td>
+<td><code>{ settings?: boolean }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>overlay.shortcut</code></td>
+<td><code>{ action?: toggle_overlay / toggle_overlay_passthrough }</code></td>
+<td><code>ShortcutResult</code></td>
+</tr>
+<tr>
+<td><code>overlay.interaction</code></td>
+<td><code>{ passthrough: boolean }</code></td>
+<td><code>OverlayInteraction</code></td>
+</tr>
+<tr>
+<td><code>shortcuts.invoke</code></td>
+<td><code>{ action: string }</code></td>
+<td><code>ShortcutResult</code></td>
+</tr>
+<tr>
+<td><code>snapshot</code></td>
+<td><code>{  }</code></td>
+<td><code>{ available: boolean, visible: boolean, passthrough: boolean }</code></td>
+</tr>
+<tr>
+<td><code>ensure</code></td>
+<td><code>{  }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>show</code></td>
+<td><code>{  }</code></td>
+<td><code>object</code></td>
+</tr>
+<tr>
+<td><code>sync_game</code></td>
+<td><code>{  }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>flush</code></td>
+<td><code>{  }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>notify</code></td>
+<td><code>{ method: string, params: object }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>command</code></td>
+<td><code>{ method: string, params: object }</code></td>
+<td><code>JSON</code></td>
+</tr>
+</tbody></table>
+<h3 id="section-26">ocr — OCR workflow implementation</h3>
+<p>Replace screen capture and live OCR workflow; use ocr.recognition to recognize an image.</p>
+<p>Context: <code>advanced</code>. Requests and handles belong to the plugin generation; fixed repositories also bind game/language.</p>
+<p>Contract: <code>1.0.0</code>; one. Declare in <code>services.requires</code> or <code>optional_requires</code>.</p>
+<table>
+<thead>
+<tr>
+<th>Method</th>
+<th>Parameters</th>
+<th>Result</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>ocr.status</code></td>
+<td><code>{  }</code></td>
+<td><code>OcrState</code></td>
+</tr>
+<tr>
+<td><code>ocr.start</code></td>
+<td><code>{ automatic?: boolean }</code></td>
+<td><code>OcrState</code></td>
+</tr>
+<tr>
+<td><code>ocr.control</code></td>
+<td><code>{ action: stop / pause / resume / reselect / retranslate / capture_current / refresh / toggle_pause / start_auto / adjust_region / cancel_selection }</code></td>
+<td><code>OcrState</code></td>
+</tr>
+<tr>
+<td><code>ocr.models</code></td>
+<td><code>{ cancel?: boolean, verify?: boolean }</code></td>
+<td><code>OcrState</code></td>
+</tr>
+<tr>
+<td><code>ocr.preview.input</code></td>
+<td><code>{ source: capture / file }</code></td>
+<td><code>OcrPreview</code></td>
+</tr>
+<tr>
+<td><code>ocr.preview.status</code></td>
+<td><code>{ include_images?: boolean }</code></td>
+<td><code>OcrPreview</code></td>
+</tr>
+<tr>
+<td><code>ocr.preview.process</code></td>
+<td><code>{  }</code></td>
+<td><code>OcrPreview</code></td>
+</tr>
+<tr>
+<td><code>ocr.preview.recognize</code></td>
+<td><code>{  }</code></td>
+<td><code>OcrPreview</code></td>
+</tr>
+<tr>
+<td><code>ocr.preview.translate</code></td>
+<td><code>{  }</code></td>
+<td><code>OcrPreview</code></td>
+</tr>
+<tr>
+<td><code>ocr.preview.cancel</code></td>
+<td><code>{  }</code></td>
+<td><code>OcrPreview</code></td>
+</tr>
+<tr>
+<td><code>ocr.preview.clear</code></td>
+<td><code>{  }</code></td>
+<td><code>OcrPreview</code></td>
+</tr>
+<tr>
+<td><code>ocr.vision_models</code></td>
+<td><code>{  }</code></td>
+<td><code>string[]</code></td>
+</tr>
+<tr>
+<td><code>update_entry</code></td>
+<td><code>{ entry: JSON }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>region</code></td>
+<td><code>object</code></td>
+<td><code>JSON</code></td>
+</tr>
+<tr>
+<td><code>capture_error</code></td>
+<td><code>object</code></td>
+<td><code>JSON</code></td>
+</tr>
+<tr>
+<td><code>frame</code></td>
+<td><code>object</code></td>
+<td><code>JSON</code></td>
+</tr>
+<tr>
+<td><code>invalidate_frame</code></td>
+<td><code>object</code></td>
+<td><code>JSON</code></td>
+</tr>
+<tr>
+<td><code>ocr.result</code></td>
+<td><code>{ include_image?: boolean }</code></td>
+<td><code>OcrResult</code></td>
+</tr>
+</tbody></table>
+<h3 id="section-27">storage.database — Database implementation</h3>
+<p>Foundational storage replacement; ordinary plugins should use repository clients.</p>
+<p>Context: <code>advanced</code>. Foundational replacement; enabling, disabling or replacing requires application restart.</p>
+<p>Contract: <code>1.0.0</code>; one. Declare in <code>services.requires</code> or <code>optional_requires</code>.</p>
+<table>
+<thead>
+<tr>
+<th>Method</th>
+<th>Parameters</th>
+<th>Result</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>open</code></td>
+<td><code>{  }</code></td>
+<td><code>{ connection: string }</code></td>
+</tr>
+<tr>
+<td><code>execute</code></td>
+<td><code>{ connection: string, statement: string, parameters: JSON[], many: boolean }</code></td>
+<td><code>{ cursor: string, rowcount: integer, lastrowid: integer / null, columns: string[] }</code></td>
+</tr>
+<tr>
+<td><code>fetch</code></td>
+<td><code>{ connection: string, cursor: string, limit: integer }</code></td>
+<td><code>{ rows: string / integer / number / null / boolean[][], done: boolean }</code></td>
+</tr>
+<tr>
+<td><code>backup</code></td>
+<td><code>{ connection: string, suffix: string }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>commit</code></td>
+<td><code>{ connection: string }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>rollback</code></td>
+<td><code>{ connection: string }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>close</code></td>
+<td><code>{ connection: string }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>snapshot.open</code></td>
+<td><code>{  }</code></td>
+<td><code>{ snapshot: string, tables: object[], schema: string[] }</code></td>
+</tr>
+<tr>
+<td><code>snapshot.read</code></td>
+<td><code>{ snapshot: string, table: string, offset: integer, limit: integer }</code></td>
+<td><code>JSON[][]</code></td>
+</tr>
+<tr>
+<td><code>snapshot.close</code></td>
+<td><code>{ snapshot: string }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>import.begin</code></td>
+<td><code>{ tables: object[], schema: string[] }</code></td>
+<td><code>{ transfer: string }</code></td>
+</tr>
+<tr>
+<td><code>import.write</code></td>
+<td><code>{ transfer: string, table: string, rows: JSON[][] }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>import.commit</code></td>
+<td><code>{ transfer: string }</code></td>
+<td><code>{ verified: boolean }</code></td>
+</tr>
+<tr>
+<td><code>import.abort</code></td>
+<td><code>{ transfer: string }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>cursor.close</code></td>
+<td><code>{ connection: string, cursor: string }</code></td>
+<td><code>null</code></td>
+</tr>
+</tbody></table>
+<h3 id="section-28">kernel.resources — Generation-owned resources</h3>
+<p>Host resource ownership and release notifications; SDK clients manage handles.</p>
+<p>Context: <code>advanced</code>. Requests and handles belong to the plugin generation; fixed repositories also bind game/language.</p>
+<p>Contract: <code>1.0.0</code>; one. Declare in <code>services.requires</code> or <code>optional_requires</code>.</p>
+<table>
+<thead>
+<tr>
+<th>Method</th>
+<th>Parameters</th>
+<th>Result</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>create</code></td>
+<td><code>{ service: string, data: string }</code></td>
+<td><code>{ handle: string }</code></td>
+</tr>
+<tr>
+<td><code>read</code></td>
+<td><code>{ handle: string }</code></td>
+<td><code>{ data: string }</code></td>
+</tr>
+<tr>
+<td><code>release</code></td>
+<td><code>{ handle: string }</code></td>
+<td><code>null</code></td>
+</tr>
+</tbody></table>
+<h3 id="section-29">store.library — Library persistence implementation</h3>
+<p>Replace game-library persistence; media providers use library.media.source instead.</p>
+<p>Context: <code>advanced</code>. Foundational replacement; enabling, disabling or replacing requires application restart.</p>
+<p>Contract: <code>1.0.0</code>; one. Declare in <code>services.requires</code> or <code>optional_requires</code>.</p>
+<table>
+<thead>
+<tr>
+<th>Method</th>
+<th>Parameters</th>
+<th>Result</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>library.list</code></td>
+<td><code>{  }</code></td>
+<td><code>LibraryGame[]</code></td>
+</tr>
+<tr>
+<td><code>library.scan</code></td>
+<td><code>{ paths: JSON[] }</code></td>
+<td><code>{ games: LibraryScanGame[], errors: LibraryImportError[] }</code></td>
+</tr>
+<tr>
+<td><code>library.add</code></td>
+<td><code>{ paths: JSON[] }</code></td>
+<td><code>LibraryAddResult</code></td>
+</tr>
+<tr>
+<td><code>library.launch_path</code></td>
+<td><code>{ game_id: string }</code></td>
+<td><code>string</code></td>
+</tr>
+<tr>
+<td><code>library.rename</code></td>
+<td><code>{ game_id: string, title: string }</code></td>
+<td><code>{ game_id: string, title: string }</code></td>
+</tr>
+<tr>
+<td><code>library.directory</code></td>
+<td><code>{ game_id: string }</code></td>
+<td><code>string</code></td>
+</tr>
+<tr>
+<td><code>library.record_launch</code></td>
+<td><code>{ game_id: string }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>library.cover</code></td>
+<td><code>{ game_id: string, width?: integer, height?: integer }</code></td>
+<td><code>{ data_url: string }</code></td>
+</tr>
+<tr>
+<td><code>library.set_cover</code></td>
+<td><code>{ game_id: string, path: string }</code></td>
+<td><code>{ found: boolean }</code></td>
+</tr>
+<tr>
+<td><code>library.forget_cover</code></td>
+<td><code>{ game_id: string }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>details.sync</code></td>
+<td><code>{ game_ids?: string[] }</code></td>
+<td><code>LibraryGame[]</code></td>
+</tr>
+<tr>
+<td><code>details.work_for</code></td>
+<td><code>{ game_id: string }</code></td>
+<td><code>string</code></td>
+</tr>
+<tr>
+<td><code>details.notify</code></td>
+<td><code>{ work_id: string, game_id?: string, favorite?: JSON, version_label?: string, change?: metadata / media / records }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>details.versions</code></td>
+<td><code>{ work_id: string }</code></td>
+<td><code>LibraryVersion[]</code></td>
+</tr>
+<tr>
+<td><code>details.list</code></td>
+<td><code>{  }</code></td>
+<td><code>LibraryWork[]</code></td>
+</tr>
+<tr>
+<td><code>details.details</code></td>
+<td><code>{ work_id: string, game_id?: string, refresh_content?: boolean }</code></td>
+<td><code>GameDetails</code></td>
+</tr>
+<tr>
+<td><code>details.update</code></td>
+<td><code>{ work_id: string, fields: object }</code></td>
+<td><code>{ updated: boolean }</code></td>
+</tr>
+<tr>
+<td><code>details.version_update</code></td>
+<td><code>{ game_id: string, label: string }</code></td>
+<td><code>{ updated: boolean }</code></td>
+</tr>
+<tr>
+<td><code>details.link</code></td>
+<td><code>{ work_id: string, game_ids: JSON[], automatic?: boolean }</code></td>
+<td><code>{ work_id: string }</code></td>
+</tr>
+<tr>
+<td><code>details.unlink</code></td>
+<td><code>{ game_id: string }</code></td>
+<td><code>{ work_id: string }</code></td>
+</tr>
+<tr>
+<td><code>details.suggestions</code></td>
+<td><code>{ work_id: string }</code></td>
+<td><code>{ work_id: string, title: string }[]</code></td>
+</tr>
+<tr>
+<td><code>details.media_changed</code></td>
+<td><code>{ game_id: string }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>details.pin_cover</code></td>
+<td><code>{ game_id: string, candidate_id?: string }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>details.media_referenced</code></td>
+<td><code>{ game_id: string }</code></td>
+<td><code>boolean</code></td>
+</tr>
+<tr>
+<td><code>details.media_list</code></td>
+<td><code>{ work_id: string, game_id: string }</code></td>
+<td><code>LibraryMedia</code></td>
+</tr>
+<tr>
+<td><code>details.removed</code></td>
+<td><code>{ game_ids: JSON[] }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>details.delete</code></td>
+<td><code>{ work_id: string }</code></td>
+<td><code>string[]</code></td>
+</tr>
+<tr>
+<td><code>details.playtime</code></td>
+<td><code>{ work_id: string, game_id?: string, offset?: integer, limit?: integer }</code></td>
+<td><code>Playtime</code></td>
+</tr>
+<tr>
+<td><code>details.reading</code></td>
+<td><code>{ work_id: string, game_id: string }</code></td>
+<td><code>ReadingProgress</code></td>
+</tr>
+<tr>
+<td><code>media.state</code></td>
+<td><code>{ game_id: string }</code></td>
+<td><code>{ bindings: object, sources: object, selected_id: string, manual?: boolean }</code></td>
+</tr>
+<tr>
+<td><code>media.notify_changed</code></td>
+<td><code>{ game_id: string }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>media.list</code></td>
+<td><code>{ game_id: string }</code></td>
+<td><code>LibraryMedia</code></td>
+</tr>
+<tr>
+<td><code>media.import_current</code></td>
+<td><code>{ game_id: string, manual?: JSON }</code></td>
+<td><code>object / null</code></td>
+</tr>
+<tr>
+<td><code>media.refresh</code></td>
+<td><code>{ game_id: string, provider?: string, force?: boolean, automatic?: boolean, priority?: boolean }</code></td>
+<td><code>{ running: boolean }</code></td>
+</tr>
+<tr>
+<td><code>media.search</code></td>
+<td><code>{ game_id: string, provider: string, query: string }</code></td>
+<td><code>{ matches: MediaMatch[] }</code></td>
+</tr>
+<tr>
+<td><code>media.bind</code></td>
+<td><code>{ game_id: string, provider: string, identifier: string }</code></td>
+<td><code>{ bound: boolean }</code></td>
+</tr>
+<tr>
+<td><code>media.image</code></td>
+<td><code>{ game_id: string, candidate_id?: string, thumbnail?: boolean }</code></td>
+<td><code>MediaImage</code></td>
+</tr>
+<tr>
+<td><code>media.select</code></td>
+<td><code>{ game_id: string, candidate_id: string, manual?: boolean, replace?: boolean }</code></td>
+<td><code>{ found: boolean }</code></td>
+</tr>
+<tr>
+<td><code>media.restore</code></td>
+<td><code>{ game_id: string }</code></td>
+<td><code>{ found: boolean }</code></td>
+</tr>
+<tr>
+<td><code>media.submit</code></td>
+<td><code>{ game_id: string, plugin_id: string, candidates: JSON[] }</code></td>
+<td><code>{ ids: string[], submitted: integer }</code></td>
+</tr>
+<tr>
+<td><code>media.forget</code></td>
+<td><code>{ game_id: string }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>media.close</code></td>
+<td><code>{  }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>export.open</code></td>
+<td><code>{  }</code></td>
+<td><code>{ snapshot: string, collections: SnapshotCollection[] }</code></td>
+</tr>
+<tr>
+<td><code>export.read</code></td>
+<td><code>{ snapshot: string, collection: games / works / versions / media / media_state, offset: integer, limit: integer }</code></td>
+<td><code>Domain_games / Domain_works / Domain_versions / Domain_media / Domain_media_state[]</code></td>
+</tr>
+<tr>
+<td><code>export.close</code></td>
+<td><code>{ snapshot: string }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>import.begin</code></td>
+<td><code>{ collections: SnapshotCollection[] }</code></td>
+<td><code>{ transfer: string }</code></td>
+</tr>
+<tr>
+<td><code>import.write</code></td>
+<td><code>{ transfer: string, collection: games / works / versions / media / media_state, rows: Domain_games / Domain_works / Domain_versions / Domain_media / Domain_media_state[] }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>import.prepare</code></td>
+<td><code>{ transfer: string }</code></td>
+<td><code>{ verified: True }</code></td>
+</tr>
+<tr>
+<td><code>import.commit</code></td>
+<td><code>{ transfer: string }</code></td>
+<td><code>{ verified: True }</code></td>
+</tr>
+<tr>
+<td><code>import.abort</code></td>
+<td><code>{ transfer: string }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>metadata.register_game</code></td>
+<td><code>{ game_exe: string, game_id: string, game_title?: string, game_target?: object / null, launch_path?: string }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>metadata.list_saved_games</code></td>
+<td><code>{ with_targets?: boolean }</code></td>
+<td><code>JSON[]</code></td>
+</tr>
+<tr>
+<td><code>metadata.get_game_target</code></td>
+<td><code>{ game_id: string }</code></td>
+<td><code>object / null</code></td>
+</tr>
+<tr>
+<td><code>metadata.get_game_title</code></td>
+<td><code>{ game_id: string }</code></td>
+<td><code>string</code></td>
+</tr>
+<tr>
+<td><code>metadata.delete_games</code></td>
+<td><code>{ game_ids: string[], delete_all: boolean }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>details.remove_media</code></td>
+<td><code>{ game_id: string, candidate_id: string }</code></td>
+<td><code>{ removed: boolean }</code></td>
+</tr>
+<tr>
+<td><code>media.providers_list</code></td>
+<td><code>{  }</code></td>
+<td><code>{ id: string, name: string }[]</code></td>
+</tr>
+<tr>
+<td><code>details.statistics</code></td>
+<td><code>{ work_id: string, game_id: string }</code></td>
+<td><code>{ playtime: Playtime, reading: ReadingProgress }</code></td>
+</tr>
+<tr>
+<td><code>media.reorder</code></td>
+<td><code>{ game_ids: string[] }</code></td>
+<td><code>null</code></td>
+</tr>
+</tbody></table>
+<h3 id="section-30">store.records — Record persistence implementation</h3>
+<p>Replace reading and session record persistence.</p>
+<p>Context: <code>advanced</code>. Foundational replacement; enabling, disabling or replacing requires application restart.</p>
+<p>Contract: <code>1.0.0</code>; one. Declare in <code>services.requires</code> or <code>optional_requires</code>.</p>
+<table>
+<thead>
+<tr>
+<th>Method</th>
+<th>Parameters</th>
+<th>Result</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>playtime.start</code></td>
+<td><code>{ game_id: string, version: string }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>playtime.tick</code></td>
+<td><code>{  }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>playtime.stop</code></td>
+<td><code>{ account?: boolean }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>reading.flush</code></td>
+<td><code>{  }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>reading.invalidate</code></td>
+<td><code>{ game_id?: string }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>reading.receive</code></td>
+<td><code>{ game_id: string, message: object }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>export.open</code></td>
+<td><code>{  }</code></td>
+<td><code>{ snapshot: string, collections: SnapshotCollection[] }</code></td>
+</tr>
+<tr>
+<td><code>export.read</code></td>
+<td><code>{ snapshot: string, collection: play_sessions / play_days / reading_state / reading_blocks / reading_seen, offset: integer, limit: integer }</code></td>
+<td><code>Domain_play_sessions / Domain_play_days / Domain_reading_state / Domain_reading_blocks / Domain_reading_seen[]</code></td>
+</tr>
+<tr>
+<td><code>export.close</code></td>
+<td><code>{ snapshot: string }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>import.begin</code></td>
+<td><code>{ collections: SnapshotCollection[] }</code></td>
+<td><code>{ transfer: string }</code></td>
+</tr>
+<tr>
+<td><code>import.write</code></td>
+<td><code>{ transfer: string, collection: play_sessions / play_days / reading_state / reading_blocks / reading_seen, rows: Domain_play_sessions / Domain_play_days / Domain_reading_state / Domain_reading_blocks / Domain_reading_seen[] }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>import.prepare</code></td>
+<td><code>{ transfer: string }</code></td>
+<td><code>{ verified: True }</code></td>
+</tr>
+<tr>
+<td><code>import.commit</code></td>
+<td><code>{ transfer: string }</code></td>
+<td><code>{ verified: True }</code></td>
+</tr>
+<tr>
+<td><code>import.abort</code></td>
+<td><code>{ transfer: string }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>records.playtime_summary</code></td>
+<td><code>{ game_ids: string[] }</code></td>
+<td><code>{ game_id: string, total_seconds: number, last_at: number }[]</code></td>
+</tr>
+<tr>
+<td><code>records.playtime</code></td>
+<td><code>{ versions: { game_id: string, removed: boolean, engine?: string }[], game_id: string, offset: integer, limit: integer }</code></td>
+<td><code>Playtime</code></td>
+</tr>
+<tr>
+<td><code>records.reading</code></td>
+<td><code>{ versions: { game_id: string, removed: boolean, engine?: string }[], game_id: string }</code></td>
+<td><code>ReadingProgress</code></td>
+</tr>
+<tr>
+<td><code>records.delete</code></td>
+<td><code>{ game_ids: string[] }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>records.recover</code></td>
+<td><code>{  }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>records.mark_stale</code></td>
+<td><code>{ game_id: string }</code></td>
+<td><code>null</code></td>
+</tr>
+</tbody></table>
+<h3 id="section-31">engines — Engine workflow implementation</h3>
+<p>Host engine discovery, injection, launch and transport selection.</p>
+<p>Context: <code>advanced</code>. Requests and handles belong to the plugin generation; fixed repositories also bind game/language.</p>
+<p>Contract: <code>1.0.0</code>; one. Declare in <code>services.requires</code> or <code>optional_requires</code>.</p>
+<table>
+<thead>
+<tr>
+<th>Method</th>
+<th>Parameters</th>
+<th>Result</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>list</code></td>
+<td><code>{  }</code></td>
+<td><code>string[]</code></td>
+</tr>
+<tr>
+<td><code>describe</code></td>
+<td><code>{ engine: string }</code></td>
+<td><code>EngineDescriptor</code></td>
+</tr>
+<tr>
+<td><code>detect</code></td>
+<td><code>{ path: string }</code></td>
+<td><code>Game / null</code></td>
+</tr>
+<tr>
+<td><code>install</code></td>
+<td><code>{ target: Game, options: object }</code></td>
+<td><code>JSON[]</code></td>
+</tr>
+<tr>
+<td><code>uninstall</code></td>
+<td><code>{ target: Game }</code></td>
+<td><code>JSON[]</code></td>
+</tr>
+<tr>
+<td><code>environment</code></td>
+<td><code>{ target: Game }</code></td>
+<td><code>object / null</code></td>
+</tr>
+<tr>
+<td><code>characters</code></td>
+<td><code>{ target: Game }</code></td>
+<td><code>object[]</code></td>
+</tr>
+<tr>
+<td><code>scan</code></td>
+<td><code>{ target: Game }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>bridge.create</code></td>
+<td><code>{ target: Game, session_id: string, prefetch_count: integer }</code></td>
+<td><code>{ handle: string }</code></td>
+</tr>
+<tr>
+<td><code>process</code></td>
+<td><code>{ handle: string, operation: start / status / prefetch / close / presentation, values: object }</code></td>
+<td><code>{ pid: integer, exit_code: integer / null, connected: boolean } / null</code></td>
+</tr>
+<tr>
+<td><code>attach</code></td>
+<td><code>{ target: Game, options: object, pid: integer / null }</code></td>
+<td><code>{ handle: string } / null</code></td>
+</tr>
+<tr>
+<td><code>lookahead</code></td>
+<td><code>{ target: Game, count: integer, message: object }</code></td>
+<td><code>object[]</code></td>
+</tr>
+</tbody></table>
+<h3 id="section-32">kernel.storage_ready — Storage startup barrier</h3>
+<p>Kernel activation barrier after persistent storage is ready.</p>
+<p>Context: <code>advanced</code>. Requests and handles belong to the plugin generation; fixed repositories also bind game/language.</p>
+<p>Contract: <code>1.0.0</code>; one. Declare in <code>services.requires</code> or <code>optional_requires</code>.</p>
+<table>
+<thead>
+<tr>
+<th>Method</th>
+<th>Parameters</th>
+<th>Result</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>ready</code></td>
+<td><code>{  }</code></td>
+<td><code>boolean</code></td>
+</tr>
+</tbody></table>
+<h3 id="section-33">session — Session lifecycle implementation</h3>
+<p>Replace selected-game session orchestration; observe via plugin.session and events.</p>
+<p>Context: <code>advanced</code>. Foundational replacement; enabling, disabling or replacing requires application restart.</p>
+<p>Contract: <code>1.0.0</code>; one. Declare in <code>services.requires</code> or <code>optional_requires</code>.</p>
+<table>
+<thead>
+<tr>
+<th>Method</th>
+<th>Parameters</th>
+<th>Result</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>snapshot</code></td>
+<td><code>{  }</code></td>
+<td><code>{ target: Game / null, executable: string / null, launch: GameLaunch / null, installed: boolean, config_dirty: boolean, session_id: string, graph_id: string, running: boolean, restored_running: boolean, process: { pid: integer, exit_code: integer / null, connected: boolean } / null, bridge: { pid: integer, exit_code: integer / null, connected: boolean } / null }</code></td>
+</tr>
+<tr>
+<td><code>patch</code></td>
+<td><code>{ fields: { target?: Game / null, executable?: string / null, launch?: GameLaunch / null, installed?: boolean, config_dirty?: boolean, session_id?: string, graph_id?: string, running?: boolean, restored_running?: boolean } }</code></td>
+<td><code>{ target: JSON, executable: JSON, launch: JSON, installed: boolean, config_dirty: boolean, session_id: string, graph_id: string, running: boolean, restored_running: boolean, process: { pid: integer, exit_code: JSON, connected: boolean } / null, bridge: { pid: integer, exit_code: JSON, connected: boolean } / null }</code></td>
+</tr>
+<tr>
+<td><code>prefetch</code></td>
+<td><code>{ operation: configure / sync }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>restart_server</code></td>
+<td><code>{ port: integer }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>start_bridge</code></td>
+<td><code>{ attach: boolean, pid: integer / null }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>close_bridge</code></td>
+<td><code>{  }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>track_playtime</code></td>
+<td><code>{  }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>check_uninstall_target</code></td>
+<td><code>{ target: Game }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>uninstall_target</code></td>
+<td><code>{ target: Game }</code></td>
+<td><code>JSON[]</code></td>
+</tr>
+<tr>
+<td><code>is_running</code></td>
+<td><code>{ executable: string }</code></td>
+<td><code>boolean</code></td>
+</tr>
+<tr>
+<td><code>expected_session</code></td>
+<td><code>{ session_id: string }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>games.select</code></td>
+<td><code>{ path: string }</code></td>
+<td><code>Game</code></td>
+</tr>
+<tr>
+<td><code>games.start</code></td>
+<td><code>{  }</code></td>
+<td><code>{ running: boolean }</code></td>
+</tr>
+<tr>
+<td><code>games.disconnect</code></td>
+<td><code>{ keep_selected?: boolean }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>games.pick_window</code></td>
+<td><code>{  }</code></td>
+<td><code>{ pid: integer }</code></td>
+</tr>
+<tr>
+<td><code>games.cancel_window_pick</code></td>
+<td><code>{  }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>games.attach</code></td>
+<td><code>{ pid: integer }</code></td>
+<td><code>{ running: boolean }</code></td>
+</tr>
+<tr>
+<td><code>games.install_bridge</code></td>
+<td><code>{  }</code></td>
+<td><code>{ message: string }</code></td>
+</tr>
+<tr>
+<td><code>games.uninstall_bridge</code></td>
+<td><code>{  }</code></td>
+<td><code>{ message: string }</code></td>
+</tr>
+<tr>
+<td><code>control</code></td>
+<td><code>{ command: string, payload: object }</code></td>
+<td><code>JSON[]</code></td>
+</tr>
+</tbody></table>
+<h3 id="section-34">translation.live — Live translation implementation</h3>
+<p>Replace the live translation pipeline, prefetch and overlay updates.</p>
+<p>Context: <code>advanced</code>. Foundational replacement; enabling, disabling or replacing requires application restart.</p>
+<p>Contract: <code>1.2.0</code>; one. Declare in <code>services.requires</code> or <code>optional_requires</code>.</p>
+<table>
+<thead>
+<tr>
+<th>Method</th>
+<th>Parameters</th>
+<th>Result</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>speaker_translations</code></td>
+<td><code>{ items: { who: string, character_id: string }[] }</code></td>
+<td><code>string[]</code></td>
+</tr>
+<tr>
+<td><code>visible_translations</code></td>
+<td><code>{  }</code></td>
+<td><code>object</code></td>
+</tr>
+<tr>
+<td><code>interfaces</code></td>
+<td><code>{ game_id: string, sources: string[] }</code></td>
+<td><code>object</code></td>
+</tr>
+<tr>
+<td><code>snapshot</code></td>
+<td><code>{  }</code></td>
+<td><code>{ last_displayed_data: object, formatted_overlay_runs: JSON[], screen_text_active: boolean, text_generation: integer, hook_session_ready: boolean, hook_runtime_ready: boolean, hook_prefetch_control: boolean, foreground_pending: boolean, current_entry_id: string, diagnostics?: object, hook_control_session: string }</code></td>
+</tr>
+<tr>
+<td><code>patch</code></td>
+<td><code>{ fields: { last_displayed_data?: object, formatted_overlay_runs?: JSON[], screen_text_active?: boolean, text_generation?: integer, hook_session_ready?: boolean, hook_runtime_ready?: boolean, hook_prefetch_control?: boolean, foreground_pending?: boolean, hook_control_session?: string } }</code></td>
+<td><code>{ last_displayed_data: object, formatted_overlay_runs: JSON[], screen_text_active: boolean, text_generation: integer, hook_session_ready: boolean, hook_runtime_ready: boolean, hook_prefetch_control: boolean, foreground_pending: boolean, current_entry_id: string, diagnostics?: object, hook_control_session: string }</code></td>
+</tr>
+<tr>
+<td><code>reset</code></td>
+<td><code>{ runtime: boolean }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>control</code></td>
+<td><code>{ command: string, payload: object }</code></td>
+<td><code>JSON[]</code></td>
+</tr>
+<tr>
+<td><code>message</code></td>
+<td><code>{ message: object }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>text</code></td>
+<td><code>{ args: JSON[] }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>text_event</code></td>
+<td><code>{ event: object }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>foreground</code></td>
+<td><code>{ acquire: boolean }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>rebuild</code></td>
+<td><code>{  }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>retranslate</code></td>
+<td><code>{  }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>refresh</code></td>
+<td><code>{  }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>shortcuts</code></td>
+<td><code>{  }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>ready</code></td>
+<td><code>{  }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>interfaces_typed</code></td>
+<td><code>{ game_id: string, entries: TypedInterfaceEntry[], cached_only?: boolean, visible?: boolean }</code></td>
+<td><code>object</code></td>
+</tr>
+</tbody></table>
+<h3 id="section-35">engines.adapter — Engine adapters</h3>
+<p>Contribute native engine discovery, extraction and transport behavior.</p>
+<p>Context: <code>advanced</code>. Requests and handles belong to the plugin generation; fixed repositories also bind game/language.</p>
+<p>Contract: <code>1.0.0</code>; many. Declare in <code>services.requires</code> or <code>optional_requires</code>.</p>
+<table>
+<thead>
+<tr>
+<th>Method</th>
+<th>Parameters</th>
+<th>Result</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>list</code></td>
+<td><code>{  }</code></td>
+<td><code>string[]</code></td>
+</tr>
+<tr>
+<td><code>describe</code></td>
+<td><code>{ engine: string }</code></td>
+<td><code>EngineDescriptor</code></td>
+</tr>
+<tr>
+<td><code>detect</code></td>
+<td><code>{ path: string }</code></td>
+<td><code>Game / null</code></td>
+</tr>
+<tr>
+<td><code>install</code></td>
+<td><code>{ target: Game, options: object }</code></td>
+<td><code>JSON[]</code></td>
+</tr>
+<tr>
+<td><code>uninstall</code></td>
+<td><code>{ target: Game }</code></td>
+<td><code>JSON[]</code></td>
+</tr>
+<tr>
+<td><code>environment</code></td>
+<td><code>{ target: Game }</code></td>
+<td><code>object / null</code></td>
+</tr>
+<tr>
+<td><code>characters</code></td>
+<td><code>{ target: Game }</code></td>
+<td><code>object[]</code></td>
+</tr>
+<tr>
+<td><code>scan</code></td>
+<td><code>{ target: Game }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>bridge.create</code></td>
+<td><code>{ target: Game, session_id: string, prefetch_count: integer }</code></td>
+<td><code>{ handle: string }</code></td>
+</tr>
+<tr>
+<td><code>process</code></td>
+<td><code>{ handle: string, operation: start / status / prefetch / close / presentation, values: object }</code></td>
+<td><code>{ pid: integer, exit_code: integer / null, connected: boolean } / null</code></td>
+</tr>
+<tr>
+<td><code>attach</code></td>
+<td><code>{ target: Game, options: object, pid: integer / null }</code></td>
+<td><code>{ handle: string } / null</code></td>
+</tr>
+<tr>
+<td><code>lookahead</code></td>
+<td><code>{ target: Game, count: integer, message: object }</code></td>
+<td><code>object[]</code></td>
+</tr>
+</tbody></table>
+<h3 id="section-36">kernel.data_ready — Data startup barrier</h3>
+<p>Kernel barrier after data stores are ready.</p>
+<p>Context: <code>advanced</code>. Foundational replacement; enabling, disabling or replacing requires application restart.</p>
+<p>Contract: <code>1.0.0</code>; one. Declare in <code>services.requires</code> or <code>optional_requires</code>.</p>
+<table>
+<thead>
+<tr>
+<th>Method</th>
+<th>Parameters</th>
+<th>Result</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>ready</code></td>
+<td><code>{  }</code></td>
+<td><code>boolean</code></td>
+</tr>
+</tbody></table>
+<h3 id="section-37">kernel.configuration — Configuration persistence implementation</h3>
+<p>Revisioned whole-application storage. Ordinary plugins use plugin.config.</p>
+<p>Context: <code>advanced</code>. Foundational replacement; enabling, disabling or replacing requires application restart.</p>
+<p>Contract: <code>1.0.0</code>; one. Declare in <code>services.requires</code> or <code>optional_requires</code>.</p>
+<p>Example: <a href="../examples/settings-provider/index.html">settings-provider</a>.</p>
+<table>
+<thead>
+<tr>
+<th>Method</th>
+<th>Parameters</th>
+<th>Result</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>snapshot</code></td>
+<td><code>{  }</code></td>
+<td><code>ConfigurationSnapshot</code></td>
+</tr>
+<tr>
+<td><code>commit</code></td>
+<td><code>{ fields: object, expected_revision: integer }</code></td>
+<td><code>ConfigurationSnapshot</code></td>
+</tr>
+</tbody></table>
+<h3 id="section-38">renpy.tools — Optional Ren’Py tools contract</h3>
+<p>Optional compatibility API supplied by the external Ren’Py tools plugin.</p>
+<p>Context: <code>game</code>. Requests and handles belong to the plugin generation; fixed repositories also bind game/language.</p>
+<p>Contract: <code>1.0.0</code>; one. Declare in <code>services.requires</code> or <code>optional_requires</code>.</p>
+<table>
+<thead>
+<tr>
+<th>Method</th>
+<th>Parameters</th>
+<th>Result</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>renpy.tools.status</code></td>
+<td><code>{ game_id: string }</code></td>
+<td><code>RenpyToolsStatus</code></td>
+</tr>
+<tr>
+<td><code>renpy.tools.gallery</code></td>
+<td><code>{ game_id: string, enabled: boolean }</code></td>
+<td><code>RenpyToolsStatus</code></td>
+</tr>
+<tr>
+<td><code>renpy.tools.opacity</code></td>
+<td><code>{ game_id: string, value: integer }</code></td>
+<td><code>RenpyToolsStatus</code></td>
+</tr>
+</tbody></table>
+<h3 id="section-39">engines.fes.capture — Current FES button capture</h3>
+<p>Always-on binary facts for current story, system and unknown buttons; no future dialogue or simulated variables.</p>
+<p>Context: <code>advanced</code>. Stateless requests belong to the caller generation; validate resource revision and current session before and after the call.</p>
+<p>Contract: <code>1.0.0</code>; one. Declare in <code>services.requires</code> or <code>optional_requires</code>.</p>
+<table>
+<thead>
+<tr>
+<th>Method</th>
+<th>Parameters</th>
+<th>Result</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>classify</code></td>
+<td><code>{ revision: string, script: { macros: object, labels: object, subcommands: string[][] }, buttons: { button: string, object_index: integer }[], variables: object, local_variables: object }</code></td>
+<td><code>{ revision: string, buttons: { button: string, object_index: integer, classification: story / system / unknown, stop_reason: string }[] }</code></td>
+</tr>
+</tbody></table>
+<h2 id="section-40">Official feature compatibility</h2>
+<h3 id="section-41">Built-in channel</h3>
+<p>Use the public <code>translation</code> service to select an available channel. Keep other configured channels available when the built-in channel is unavailable.</p>
+<h3 id="section-42">Membership features</h3>
+<p>The host manages official feature access. Use reported availability to enable feature controls. Basic translation and third-party plugins do not require official membership.</p>
+<h3 id="section-43">Advanced story prefetching</h3>
+<p>Prefetch may be unavailable. Subscribe to <code>session.text</code> for visible dialogue and keep speculative text out of reading history.</p>
+<h3 id="section-44">Automatic character collection</h3>
+<p>Saved names and manual profiles remain available when automatic collection is unavailable. Preserve the request flags and typed updates when forwarding translations.</p>
+<h3 id="section-45">Font adaptation</h3>
+<p>Use the public <code>fonts</code> service for fonts and previews. Keep the selected font when adaptation is unavailable.</p>
+<h3 id="section-46">Embedded mode</h3>
+<p>Use the public <code>translation.presentation</code> service to read the active mode and availability. Keep the overlay available when embedded mode is unavailable.</p>
+<h2 id="section-47">Events</h2>
+<h3 id="section-48">engines.packet — Raw engine packet</h3>
+<p>Transport packet for engine adapters; current-dialogue consumers should subscribe to session.text.</p>
+<p>Subscription ends with the plugin generation.</p>
+<p><code>{ handle: string, packet: object }</code></p>
+<h3 id="section-49">settings.changed — Application settings committed</h3>
+<p>Committed shared settings revision; own settings clients use plugin.config.changed.</p>
+<p>Subscription ends with the plugin generation.</p>
+<p><code>{ fields: object, revision: integer }</code></p>
+<h3 id="section-50">session.selected — Selected game changed</h3>
+<p>Observe a new selection; explicit command/repository targets remain fixed.</p>
+<p>Subscription ends with the plugin generation.</p>
+<p><code>{ game_id: string }</code></p>
+<h3 id="section-51">session.status — Session status</h3>
+<p>Game connection/status transition from session orchestration.</p>
+<p>Subscription ends with the plugin generation.</p>
+<p><code>{ key: string, params: object }</code></p>
+<h3 id="section-52">session.message — Validated game message</h3>
+<p>Game protocol message, including background data; not necessarily the visible dialogue.</p>
+<p>Subscription ends with the plugin generation.</p>
+<p><code>{ message: object }</code></p>
+<h3 id="section-53">workflow.task — Workbench task progress</h3>
+<p>Legacy Workbench task updates; independent plugin tasks use plugin.task.changed.</p>
+<p>Subscription ends with the plugin generation.</p>
+<p><code>{ active: boolean }</code></p>
+<h3 id="section-54">session.invalidating — Game session invalidating</h3>
+<p>Release game-session resources before the transport changes.</p>
+<p>Subscription ends with the plugin generation.</p>
+<p><code>{  }</code></p>
+<h3 id="section-55">session.exited — Game exited</h3>
+<p>The previous game session is no longer active.</p>
+<p>Subscription ends with the plugin generation.</p>
+<p><code>{  }</code></p>
+<h3 id="section-56">session.overlay — Session overlay state</h3>
+<p>Overlay visibility and interaction state for the active session.</p>
+<p>Subscription ends with the plugin generation.</p>
+<p><code>{  }</code></p>
+<h3 id="section-57">session.overlay_context — Overlay game context</h3>
+<p>Current game context supplied to the native overlay.</p>
+<p>Subscription ends with the plugin generation.</p>
+<p><code>{  }</code></p>
+<h3 id="section-58">translation.texts — Stored translation entries changed</h3>
+<p>Text state changed. Optional invalidate_ui identifies successful replacements or removals in the listed game/language scopes.</p>
+<p>Subscription ends with the plugin generation.</p>
+<p><code>{ invalidate_ui?: { game_ids: string[], target_lang: string / null } }</code></p>
+<h3 id="section-59">overlay.content — Overlay content</h3>
+<p>Native overlay render content.</p>
+<p>Subscription ends with the plugin generation.</p>
+<p><code>{ content: object, scope: string[] }</code></p>
+<h3 id="section-60">overlay.disconnected — Overlay process disconnected</h3>
+<p>The native overlay process ended or lost its host connection.</p>
+<p>Subscription ends with the plugin generation.</p>
+<p><code>{  }</code></p>
+<h3 id="section-61">ocr.texts — OCR recognized text</h3>
+<p>Recognized screen text from the OCR workflow.</p>
+<p>Subscription ends with the plugin generation.</p>
+<p><code>{  }</code></p>
+<h3 id="section-62">ocr.state — OCR workflow state</h3>
+<p>Capture/recognition session state, progress and errors.</p>
+<p>Subscription ends with the plugin generation.</p>
+<p><code>{ active: boolean, owns_pane: boolean }</code></p>
+<h3 id="section-63">engines.adapter.packet — Engine adapter output</h3>
+<p>Normalized packet from an engine adapter to the shared session pipeline.</p>
+<p>Subscription ends with the plugin generation.</p>
+<p><code>{ handle: string, packet: object }</code></p>
+<h3 id="section-64">records.changed — Reading records changed</h3>
+<p>Session and reading records were persisted; refresh related views.</p>
+<p>Subscription ends with the plugin generation.</p>
+<p><code>{ game_id: string }</code></p>
+<h3 id="section-65">game.extensions.changed — Game extension connection changed</h3>
+<p>Reconcile manifest-declared extensions when a compatible Hook becomes ready.</p>
+<p>Subscription ends with the plugin generation.</p>
+<p><code>{ game: Game / null, connection: disconnected / legacy / ready, session_id: string }</code></p>
+<h3 id="section-66">game.extensions.event — Game extension event</h3>
+<p>Host-validated events owned by a plugin generation and game session.</p>
+<p>Subscription ends with the plugin generation.</p>
+<p><code>{ plugin_id: string, handle: string, name: string, payload: object }</code></p>
+<h3 id="section-67">services.providers_changed — Available providers changed</h3>
+<p>Discover again after activation, failure, stopping or reload; optional consumers continue running.</p>
+<p>Subscription ends with the plugin generation.</p>
+<p><code>{ service: string, providers: string[] }</code></p>
+<h3 id="section-68">plugin.config.changed — Plugin settings changed</h3>
+<p>Owner ID, optional game ID and revision only. Read your values with context.config.subscribe; secrets are not broadcast.</p>
+<p>Subscription ends with the plugin generation.</p>
+<p><code>{ plugin_id: string, game_id: string, revision: integer }</code></p>
+<p>Example: <a href="../examples/application-command/index.html">application-command</a>.</p>
+<h3 id="section-69">session.text — Current visible dialogue</h3>
+<p>game_id/session_id identify the session; display_id changes on each game display. sequence orders updates. state=pending/partial/complete/failed/cleared; reason=display/update/refresh/clear. origin identifies game/cache/translation/stream/refresh. Prefetch never emits here.</p>
+<p>Subscription ends with the plugin generation.</p>
+<p><code>{ game_id: string, session_id: string, display_id: string, sequence: integer, source: string, translation: string, speaker: string, kind: dialogue / screen, state: pending / partial / complete / failed / cleared, reason: advance / update / refresh / clear, choices: string[], target_lang: string, origin?: game / cache / translation / stream / refresh }</code></p>
+<p>Example: <a href="../examples/current-text/index.html">current-text</a>.</p>
+<h3 id="section-70">translation.presentation.changed — Translation display mode changed</h3>
+<p>Actual and preferred modes, runtime availability, switching state and the latest error for the selected game.</p>
+<p>Subscription ends with the plugin generation. Re-read snapshot when attaching a view.</p>
+<p><code>{ game_id: string, mode: overlay / embedded, preferred_mode: overlay / embedded, available: boolean, switching: boolean, error: string, overlay_fallback?: boolean }</code></p>
+<h3 id="section-71">plugin.task.changed — Plugin task changed</h3>
+<p>Task state and progress carry plugin ownership; tasks expire when their plugin generation stops.</p>
+<p>Subscription ends with the plugin generation.</p>
+<p><code>{ plugin_id: string, task: object }</code></p>
+<p>Example: <a href="../examples/application-command/index.html">application-command</a>.</p>
+<h3 id="section-72">overlay.connection — Overlay connection changed</h3>
+<p>Native overlay connection state, without display content.</p>
+<p>Subscription ends with the plugin generation.</p>
+<p><code>{ connected: boolean }</code></p>
+<h3 id="section-73">fonts.changed — Translation fonts changed</h3>
+<p>Font resources, game classifications or preview readiness changed.</p>
+<p>Subscription ends with the plugin generation.</p>
+<p><code>{ game_id: string }</code></p>
+<h2 id="section-74">UI placements</h2>
+<table>
+<thead>
+<tr>
+<th>Placement</th>
+<th>Context</th>
+<th>Purpose</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>home</code></td>
+<td>application</td>
+<td>Application actions or panels; a game is optional unless required by the referenced command.</td>
+</tr>
+<tr>
+<td><code>library.game</code></td>
+<td>game</td>
+<td>Actions for the selected library installation, with its game ID captured on invocation.</td>
+</tr>
+<tr>
+<td><code>library.details</code></td>
+<td>game</td>
+<td>Actions and panels for the installation currently shown in game details.</td>
+</tr>
+<tr>
+<td><code>workbench</code></td>
+<td>game</td>
+<td>Game-level processing beside the Workbench; legacy toolbar actions are adapted here.</td>
+</tr>
+<tr>
+<td><code>texts</code></td>
+<td>text</td>
+<td>Actions for the captured selection of original texts and its game/language.</td>
+</tr>
+<tr>
+<td><code>translation.services</code></td>
+<td>application</td>
+<td>Provider configuration actions and panels next to the existing translation services.</td>
+</tr>
+<tr>
+<td><code>settings</code></td>
+<td>application</td>
+<td>Application-wide settings actions and panels, without requiring a game.</td>
+</tr>
+</tbody></table>
+<p>Actions reference declared commands/windows; sections reference declared panels. Game/text actions require their context. All contributions disappear when the plugin stops.</p>
+</article></body></html>

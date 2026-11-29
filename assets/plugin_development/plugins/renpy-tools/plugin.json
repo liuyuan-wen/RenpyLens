@@ -1,0 +1,171 @@
+{
+  "id": "renpylens-tools.renpy",
+  "name": "Ren’Py tools",
+  "version": "1.0.1",
+  "entrypoint": "plugin:Plugin",
+  "description": "Unlock galleries, adjust dialogue opacity and auto-advance dialogue.",
+  "usage": "Enable the plugin to start tools automatically with supported games. All features are selected by default; adjust them in plugin settings and use the in-game toolbar.",
+  "requires_host": ">=2.0.0",
+  "services": {
+    "requires": {
+      "settings": ">=1.0.0,<2.0.0",
+      "game.extensions": ">=1.0.0,<2.0.0"
+    },
+    "provides": {
+      "renpylens-tools.renpy.control": {
+        "version": "1.0.0",
+        "methods": {
+          "status": {
+            "params": {
+              "type": "object",
+              "properties": {},
+              "required": [],
+              "additionalProperties": false
+            },
+            "result": {
+              "type": "object"
+            }
+          },
+          "configure": {
+            "params": {
+              "type": "object",
+              "properties": {
+                "game_id": {
+                  "type": "string"
+                },
+                "options": {
+                  "type": "object"
+                }
+              },
+              "required": [
+                "game_id",
+                "options"
+              ],
+              "additionalProperties": false
+            },
+            "result": {
+              "type": "object"
+            }
+          }
+        }
+      },
+      "renpy.tools": {}
+    }
+  },
+  "subscribes": [
+    "settings.changed",
+    "session.selected",
+    "game.extensions.changed",
+    "game.extensions.event"
+  ],
+  "game_extensions": [
+    {
+      "id": "tools",
+      "engines": [
+        "renpy"
+      ],
+      "root": "game",
+      "entry": "main.py"
+    }
+  ],
+  "ui": {
+    "windows": [
+      {
+        "id": "settings",
+        "name": "Ren’Py tools",
+        "entry": "ui/index.html",
+        "capabilities": [
+          "services.call",
+          "events.subscribe"
+        ]
+      }
+    ],
+    "home_actions": [
+      {
+        "id": "tools",
+        "name": "Ren’Py tools",
+        "window": "settings",
+        "state": {"game_setting": "enabled"}
+      }
+    ],
+    "toolbar": [],
+    "settings": []
+  },
+  "locales": {
+    "zh_CN": {
+      "name": "Ren’Py 工具",
+      "description": "临时解锁画廊、调整对话框透明度、自动前进。",
+      "usage": "启用插件后，工具随支持的游戏自动开启，功能默认全选。可在插件设置中调整，并在游戏内工具栏使用。",
+      "ui.home_actions.tools.name": "Ren’Py 工具",
+      "ui.windows.settings.name": "Ren’Py 工具"
+    },
+    "en_US": {
+      "name": "Ren’Py Tools",
+      "ui.home_actions.tools.name": "Ren’Py Tools",
+      "ui.windows.settings.name": "Ren’Py Tools"
+    },
+    "zh_TW": {
+      "name": "Ren’Py 工具",
+      "ui.home_actions.tools.name": "Ren’Py 工具",
+      "ui.windows.settings.name": "Ren’Py 工具"
+    },
+    "ja_JP": {
+      "name": "Ren’Py ツール",
+      "ui.home_actions.tools.name": "Ren’Py ツール",
+      "ui.windows.settings.name": "Ren’Py ツール"
+    },
+    "ko_KR": {
+      "name": "Ren’Py 도구",
+      "ui.home_actions.tools.name": "Ren’Py 도구",
+      "ui.windows.settings.name": "Ren’Py 도구"
+    },
+    "ru_RU": {
+      "name": "Инструменты Ren’Py",
+      "ui.home_actions.tools.name": "Инструменты Ren’Py",
+      "ui.windows.settings.name": "Инструменты Ren’Py"
+    }
+  },
+  "game_settings_schema": {
+    "type": "object",
+    "properties": {
+      "enabled": {
+        "type": "boolean"
+      },
+      "features": {
+        "type": "object",
+        "properties": {
+          "gallery": {
+            "type": "boolean"
+          },
+          "dialogue_opacity": {
+            "type": "boolean"
+          },
+          "auto_advance": {
+            "type": "boolean"
+          },
+          "text_visibility": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "dialogue_opacity": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 100
+      },
+      "auto_advance_speed": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 100
+      },
+      "hide_name": {
+        "type": "boolean"
+      },
+      "hide_dialogue": {
+        "type": "boolean"
+      }
+    },
+    "additionalProperties": false
+  }
+}

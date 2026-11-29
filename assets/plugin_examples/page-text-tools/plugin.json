@@ -1,0 +1,30 @@
+{
+  "version": "1.0.0",
+  "entrypoint": "plugin:Plugin",
+  "id": "example.page-text-tools",
+  "name": "Text tools",
+  "commands": [
+    {
+      "id": "run",
+      "name": "Clean machine translations"
+    }
+  ],
+  "ui": {
+    "pages": [
+      {
+        "id": "main",
+        "name": "Text tools",
+        "entry": "panel/index.html",
+        "capabilities": [
+          "commands.run",
+          "texts.read"
+        ]
+      }
+    ]
+  },
+  "services": {
+    "requires": {
+      "workbench": ">=1.0.0"
+    }
+  }
+}

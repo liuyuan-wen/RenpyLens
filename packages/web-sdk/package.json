@@ -1,0 +1,54 @@
+{
+  "name": "@renpylens/web-sdk",
+  "version": "1.0.0",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "default": "./index.js"
+    },
+    "./react": "./react.tsx",
+    "./panel": "./panel.tsx",
+    "./mock": "./mock.js",
+    "./schema": "./schema.d.ts",
+    "./theme.css": "./theme.css",
+    "./controls.css": "./controls.css",
+    "./tokens.css": "./tokens.css",
+    "./frame": {
+      "types": "./frame.d.ts",
+      "default": "./frame.js"
+    },
+    "./registry": "./registry.ts",
+    "./services": "./services.ts"
+  },
+  "types": "./index.d.ts",
+  "files": [
+    "*.js",
+    "*.d.ts",
+    "*.tsx",
+    "*.css",
+    "runtime",
+    "*.ts",
+    "LICENSE-PLUGIN-EXCEPTION.md"
+  ],
+  "peerDependencies": {
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0"
+  },
+  "peerDependenciesMeta": {
+    "react": {
+      "optional": true
+    },
+    "react-dom": {
+      "optional": true
+    }
+  },
+  "dependencies": {
+    "@renpylens/ui": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/react": "^19.2.2",
+    "@types/react-dom": "^19.2.2"
+  },
+  "license": "SEE LICENSE IN LICENSE-PLUGIN-EXCEPTION.md"
+}

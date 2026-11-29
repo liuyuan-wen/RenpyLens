@@ -1,0 +1,16 @@
+{
+  "settings": [],
+  "commands": [],
+  "panel": {
+    "id": "texts",
+    "name": "React text browser",
+    "capabilities": [
+      "texts.read"
+    ],
+    "content": [
+      {
+        "type": "texts"
+      }
+    ]
+  }
+}

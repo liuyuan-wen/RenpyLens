@@ -1,0 +1,55 @@
+{
+  "title": "RPGM tools",
+  "service": "renpylens-tools.rpgmaker.control",
+  "kind": "rpgmaker",
+  "features": [
+    {
+      "id": "textVisibility",
+      "label": "tools.hide_original"
+    },
+    {
+      "id": "gallery",
+      "label": "main.rpgmaker_tool_gallery"
+    },
+    {
+      "id": "textSpeed",
+      "label": "main.rpgmaker_tool_textSpeed"
+    },
+    {
+      "id": "messageOpacity",
+      "label": "main.rpgmaker_tool_messageOpacity"
+    },
+    {
+      "id": "autoAdvance",
+      "label": "main.rpgmaker_tool_autoAdvance"
+    },
+    {
+      "id": "dialogueRollback",
+      "label": "main.rpgmaker_tool_dialogueRollback"
+    },
+    {
+      "id": "saveAnywhere",
+      "label": "main.rpgmaker_tool_saveAnywhere"
+    },
+    {
+      "id": "gold",
+      "label": "main.rpgmaker_tool_gold"
+    },
+    {
+      "id": "moveSpeed",
+      "label": "main.rpgmaker_tool_moveSpeed"
+    },
+    {
+      "id": "through",
+      "label": "main.rpgmaker_tool_through"
+    },
+    {
+      "id": "encounters",
+      "label": "main.rpgmaker_tool_encounters"
+    },
+    {
+      "id": "battleVictory",
+      "label": "main.rpgmaker_tool_battleVictory"
+    }
+  ]
+}

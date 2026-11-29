@@ -1,0 +1,21 @@
+{
+  "id": "example.media-source",
+  "version": "1.0.0",
+  "entrypoint": "plugin:Plugin",
+  "requires_host": ">=2.0.0,<3.0.0",
+  "name": "HTTP artwork source",
+  "description": "Add a media API to the existing library search.",
+  "settings": [
+    {
+      "id": "endpoint",
+      "label": "Media API",
+      "type": "text",
+      "default": "https://example.test/media"
+    }
+  ],
+  "services": {
+    "provides": {
+      "library.media.source": {}
+    }
+  }
+}

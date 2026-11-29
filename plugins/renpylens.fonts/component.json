@@ -1,0 +1,49 @@
+{
+  "id": "renpylens.fonts",
+  "entrypoint": "builtin_plugins.fonts:activate",
+  "provides": [
+    "fonts"
+  ],
+  "requires": [
+    "settings",
+    "session"
+  ],
+  "subscribes": [
+    "session.message",
+    "settings.changed",
+    "session.invalidating",
+    "session.exited",
+    "services.providers_changed"
+  ],
+  "events": {
+    "fonts.changed": {
+      "type": "object",
+      "properties": {
+        "game_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "game_id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "optional_requires": [
+    "fonts.adaptation",
+    "overlay"
+  ],
+  "related_to": "renpylens.overlay",
+  "category": "core",
+  "name": "Font service",
+  "optional": true,
+  "locales": {
+    "zh_CN": {
+      "name": "字体服务",
+      "description": "管理字体、预设和资源。"
+    }
+  },
+  "modules": [
+    "fonts"
+  ]
+}

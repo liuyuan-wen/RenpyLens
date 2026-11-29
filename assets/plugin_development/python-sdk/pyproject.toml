@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=77.0.3"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "renpylens-sdk"
+version = "1.0.0"
+description = "Public Python plugin SDK for RenpyLens"
+requires-python = ">=3.11"
+license = "LicenseRef-RenpyLens-GPL-3.0-Plugin-Exception"
+license-files = ["LICENSE", "LICENSE-PLUGIN-EXCEPTION.md"]
+dependencies = ["httpx>=0.27"]
+
+[tool.setuptools]
+packages = ["renpylens_sdk"]
+package-dir = {renpylens_sdk = "."}
+
+[tool.setuptools.package-data]
+renpylens_sdk = ["py.typed", "*.json", "templates/**/*"]

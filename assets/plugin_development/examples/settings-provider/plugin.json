@@ -1,0 +1,12 @@
+{
+  "id": "example.settings-provider",
+  "name": "Settings service example",
+  "version": "1.0.0",
+  "entrypoint": "plugin:Plugin",
+  "description": "Replace settings through the kernel configuration protocol.",
+  "usage": "Enable, bind the settings service, and restart. This minimal example provides English localization metadata.",
+  "services": {
+    "provides": {"settings": {}},
+    "requires": {"kernel.configuration": ">=1.0.0,<2.0.0"}
+  }
+}

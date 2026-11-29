@@ -1,0 +1,27 @@
+{
+  "version": "1.0.0",
+  "entrypoint": "plugin:Plugin",
+  "id": "example.provider-aggregator",
+  "name": "Provider aggregator",
+  "translators": [
+    {
+      "id": "main",
+      "name": "Provider aggregator"
+    }
+  ],
+  "settings": [
+    {
+      "id": "providers",
+      "label": "Provider IDs, separated by commas",
+      "type": "text",
+      "default": "openai"
+    }
+  ],
+  "services": {
+    "requires": {
+      "translation": ">=1.0.0,<2.0.0",
+      "settings": ">=1.0.0,<2.0.0",
+      "translation.batch": ">=1.0.0,<2.0.0"
+    }
+  }
+}

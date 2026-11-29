@@ -1,0 +1,139 @@
+{
+  "version": 1,
+  "snapshot_date": "2026-11-03",
+  "definition": "CLDR primary exemplars, uppercase, ASCII letters and digits, common punctuation; GB2312 Han for zh, Big5 Han for zh_Hant, EUC-JP Han for ja, all modern Hangul syllables for ko. This is a fixed common-character repertoire, not all Unicode.",
+  "languages": {
+    "zh": {
+      "file": "zh.txt",
+      "count": 6861,
+      "sha256": "e49c677433b624eefe39c7e096b874969dbddb8d0bb989b11060d4b2fd90d5c7",
+      "cldr_snapshot_sha256": "95a7bf986c594389498b7c9243e255d3c466ab27df7efed8be11e9a1fccfa6ec"
+    },
+    "zh_Hant": {
+      "file": "zh_Hant.txt",
+      "count": 13162,
+      "sha256": "7f87239da5f2d1166260eb8ab476030f1f96c9ea0395be2dc914e99e9a5c6a15",
+      "cldr_snapshot_sha256": "3be346c61c1960ceeb03cd199749fcaa93eaf0338469a76ed2cdec6b1728242c"
+    },
+    "en": {
+      "file": "en.txt",
+      "count": 81,
+      "sha256": "dd21f7f4e7a7e52ad8f0ede2d5bd350bdfc6b2259ee7564b15a0e11e9e8cbee7",
+      "cldr_snapshot_sha256": "f8cbf26964d0e349fc96d9e5a56292edcbaab25c8e64177ca4f111773dfb79cf"
+    },
+    "ja": {
+      "file": "ja.txt",
+      "count": 6629,
+      "sha256": "19c512da6a2fc61ca361f082444383708e18a26bb76a6b6db542251eb96055f7",
+      "cldr_snapshot_sha256": "d42a5c7327f6708cb9f13384ae2b7638ccaeafc17dc80a0a56dfe1491bc21c54"
+    },
+    "ko": {
+      "file": "ko.txt",
+      "count": 11253,
+      "sha256": "82c4968977013bf0e29b5e8cbdda39fc28bc0453dc1c179afdea4c1d2c114f02",
+      "cldr_snapshot_sha256": "b30f1aef13eca1c0067f5155736676cdcdea37b5a1f8e236aaebbf6d18dca8fd"
+    },
+    "fr": {
+      "file": "fr.txt",
+      "count": 113,
+      "sha256": "718cced7d4e93f0190c71a345945516faedc7f1757ba38c6378dfe57b6682845",
+      "cldr_snapshot_sha256": "7aa6b2f783d3223fb7e8fd1b4e0f3782d9731f2f91f829e93747e20ac7b3c268"
+    },
+    "de": {
+      "file": "de.txt",
+      "count": 89,
+      "sha256": "cd66cbf870909b0324b0fe461cbab091341d8c44c67ba55eb9875e665eb54908",
+      "cldr_snapshot_sha256": "e5289a46e85cd2384660eeac0f1665a9aa90299f4e6c2864ec138402c0fff632"
+    },
+    "es": {
+      "file": "es.txt",
+      "count": 95,
+      "sha256": "3791a85c413246730100c03e86eea3d73291b91eb4359e986281e19c1c61df02",
+      "cldr_snapshot_sha256": "85eb95dea0f020b13f7f615b09c86ebe568d71fd71f59c3720e23a65b9cddf50"
+    },
+    "pt": {
+      "file": "pt.txt",
+      "count": 105,
+      "sha256": "15ad2b1477b4284a2b9ef6e804b4b02f593c356833b979d9c72f328ea355809f",
+      "cldr_snapshot_sha256": "f5511280d86e4382116882525ae0c88c906dd6fe0cbc892122f768f2fafd46ec"
+    },
+    "ru": {
+      "file": "ru.txt",
+      "count": 147,
+      "sha256": "f8d11a954f200e2f71b259e5d735dd2ea6ee5defd83aaccb53d410572dacd0e5",
+      "cldr_snapshot_sha256": "560c49327a1ccf53fe680be779718b7a67cc304ca0044c9d8a7a571d90e05502"
+    },
+    "it": {
+      "file": "it.txt",
+      "count": 93,
+      "sha256": "a21b93d119634f18a0f2e305534212c999e7d9a3096f998c5bc14e242fad2f0e",
+      "cldr_snapshot_sha256": "a9e8612bd4b80477de74bfac9ad2e86f1d73cf7d4c4bec1b365debb6469cbde8"
+    },
+    "th": {
+      "file": "th.txt",
+      "count": 154,
+      "sha256": "4fae597a1accdf82329e24bd8c954fbf894b085d53fa4d237e19b29d5155c7de",
+      "cldr_snapshot_sha256": "49a0b84341deb39d47bdf0973e50d2f9a042191e0887d11e7dc2637d3c065fb0"
+    },
+    "vi": {
+      "file": "vi.txt",
+      "count": 215,
+      "sha256": "5cd1f2f4eeb5bcf1c683002fb71cf8e5977bcab8c74ef12882a455a16c7366b1",
+      "cldr_snapshot_sha256": "ef90f48b85b056cd3b8867a393b3aa37f29d8ce258431b7bd224ab2ae2ab68a3"
+    },
+    "id": {
+      "file": "id.txt",
+      "count": 81,
+      "sha256": "dd21f7f4e7a7e52ad8f0ede2d5bd350bdfc6b2259ee7564b15a0e11e9e8cbee7",
+      "cldr_snapshot_sha256": "3ca7ab10ff06007266cb1800627cce7a4af171e5c12268153f5197ae239ce27a"
+    },
+    "ar": {
+      "file": "ar.txt",
+      "count": 139,
+      "sha256": "dc56b775ff4181b5ee2353600c9e913f630b55b3a115545a9cab1566e42e9932",
+      "cldr_snapshot_sha256": "68258620324e96ce3c219598c7676db3f1e97cd45a8dbf21250c8df8822be94c"
+    },
+    "tr": {
+      "file": "tr.txt",
+      "count": 93,
+      "sha256": "1e4e7fea2806bbd1e8f70459791866bb529b5857bc67d0211640530d3a2498dc",
+      "cldr_snapshot_sha256": "5193729c7cc9e12034f8ad405ca1a58f5c558f44f1e9ce8c7246b65dfda30ad4"
+    },
+    "pl": {
+      "file": "pl.txt",
+      "count": 99,
+      "sha256": "b512147749e08434d015036fc51eba334f31d6a22200da8535db9e8100592f17",
+      "cldr_snapshot_sha256": "544d6f4bca919d0442ec9cfb285f1bdbe45e151941d18f057088b38feaad78d1"
+    },
+    "uk": {
+      "file": "uk.txt",
+      "count": 148,
+      "sha256": "b04d02dfb4cbf574b1bf9afcd6e1c83ddffa642566f547fc7e7470d3c9a1e0e4",
+      "cldr_snapshot_sha256": "2505f6305981b3b899f5d328e083f119adeb2fa06ba62462222ee96aab81f23b"
+    },
+    "cs": {
+      "file": "cs.txt",
+      "count": 111,
+      "sha256": "0f032017913a9b71f3310915e1789fe3519b8f8038164794da7898cae2357fd4",
+      "cldr_snapshot_sha256": "8fb797e1e43178100a9cf539e68fbbe78a71e10bd64e823c70563f0e2102a727"
+    },
+    "hu": {
+      "file": "hu.txt",
+      "count": 99,
+      "sha256": "a8b7ba4f57117b3184008901e82acf274e5ed72af64b8c2183771e6a8514e9a8",
+      "cldr_snapshot_sha256": "e2c07de3d94de8331d8024fd1fa06cd98eb7c5206c88ddb5f2b669e91c48349b"
+    },
+    "nl": {
+      "file": "nl.txt",
+      "count": 102,
+      "sha256": "01cb54b26c326d4b2a84a56e452cc09e7d0021341825a0ff9f7c6cf055098127",
+      "cldr_snapshot_sha256": "d423c9f9a880650153fc548bc8cbbc575c3478dd16b208d467ee30d0d0d52332"
+    },
+    "sv": {
+      "file": "sv.txt",
+      "count": 91,
+      "sha256": "d1e5f9277653b6435f45f09bc6ca3b6c9133d094747435ff9c15db06d094073a",
+      "cldr_snapshot_sha256": "e5eff098ff812aa897b67394132ae1319b923dc3cab5bb41f2d6f44552ba35d0"
+    }
+  }
+}

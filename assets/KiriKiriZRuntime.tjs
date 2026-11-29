@@ -1,0 +1,66 @@
+// KAG3's main conductor dispatches resolved tags in native display order.
+class RenpyLensZConductor {
+    var conductor = void, original = void, wrapper = void, events = [];
+    var originalRestore = void, restoreWrapper = void;
+    var keys = ['tagname','text','caption','layer','page','visible','eol'];
+    var tags = ['current','position','layopt','ch','r','link','endlink','button','glink','p','l','s','er','cm','ct'];
+
+    function observe(owner,tag) {
+        var position=owner.curLine,storage=owner.curStorage;
+        var result=(original incontextof owner)(tag);
+        // -5 and -3 requeue the same tag before it has been consumed.
+        if(result!=-5 && result!=-3 && tag!==void && tags.find(tag.tagname)>=0) {
+            var quote=global.__renpylens_display.quote, fields=[];
+            for(var i=0;i<keys.count;i++) {
+                var name=keys[i];
+                if(tag[name]!==void) fields.add(quote(name)+':'+quote(tag[name]));
+            }
+            var window=owner.owner, context='';
+            if(window.currentNum!==void && window.currentPage!==void && window.current!==void) {
+                context=',"layer":'+quote('message'+window.currentNum)+',"page":'+
+                    quote(window.currentPage?'back':'fore')+',"visible":'+(window.current.visible?'true':'false');
+            }
+            events.add('{"type":"kag_z_tag","position":'+int position+',"storage":'+quote(storage)+
+                context+',"tag":{'+fields.join(',')+'}}');
+        }
+        return result;
+    }
+
+    function restore(owner, state) {
+        events.add('{"type":"kag_z_reset"}');
+        return (originalRestore incontextof owner)(state);
+    }
+
+    function poll() {
+        var current=typeof global.kag=='undefined' ? void : global.kag.mainConductor;
+        if(current!==conductor) {
+            var replaced=conductor!==void;
+            close();
+            if(replaced) events.add('{"type":"kag_z_reset"}');
+            if(current!==void && typeof current.onTag!='undefined') {
+                conductor=current;original=current.onTag;
+                conductor.onTag=function(tag){return global.__renpylens_z_conductor.observe(this,tag);};
+                wrapper=conductor.onTag;
+                if(typeof current.restore!='undefined') {
+                    originalRestore=current.restore;
+                    conductor.restore=function(state){return global.__renpylens_z_conductor.restore(this,state);};
+                    restoreWrapper=conductor.restore;
+                }
+                events.add('{"type":"kag_z_ready"}');
+            }
+        }
+        var packets=events.join(',');events=[];
+        return packets;
+    }
+
+    function close() {
+        if(conductor!==void && (conductor isvalid)) {
+            if(conductor.onTag===wrapper) conductor.onTag=original;
+            if(restoreWrapper!==void && conductor.restore===restoreWrapper) conductor.restore=originalRestore;
+        }
+        conductor=void;original=void;wrapper=void;events=[];
+        originalRestore=void;restoreWrapper=void;
+    }
+}
+if(typeof global.__renpylens_z_conductor!='undefined') global.__renpylens_z_conductor.close();
+global.__renpylens_z_conductor=new RenpyLensZConductor();

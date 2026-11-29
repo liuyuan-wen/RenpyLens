@@ -57,7 +57,7 @@ class EventOrderTracker(object):
             return False
         message_type = str(message.get("type") or "")
         if message_type in (
-                "current", "branch_prefetch", "menu_selected", "route_invalidated"):
+                "current", "prefetch", "branch_prefetch", "menu_selected", "route_invalidated"):
             if state_version < 0:
                 return False
         if self.session_id and session_id != self.session_id:
@@ -66,10 +66,10 @@ class EventOrderTracker(object):
             return False
         if event_seq >= 0 and self.event_seq >= 0 and event_seq <= self.event_seq:
             # A later prediction must not hide current text from the same
-            # state. Do not reorder either stream across a route control event
+            # state. Do not reorder these streams across a route control event
             # or an already accepted event of its own type.
             if not (
-                message_type in ("current", "branch_prefetch")
+                message_type in ("current", "prefetch", "branch_prefetch")
                 and state_version == self.state_version
                 and event_seq > self._ordered_event_seq
                 and event_seq > self._text_event_seqs.get(message_type, -1)
@@ -82,7 +82,7 @@ class EventOrderTracker(object):
         if graph_id:
             self.graph_id = graph_id
         self.event_seq = max(self.event_seq, event_seq)
-        if message_type in ("current", "branch_prefetch"):
+        if message_type in ("current", "prefetch", "branch_prefetch"):
             self._text_event_seqs[message_type] = event_seq
         else:
             self._ordered_event_seq = event_seq

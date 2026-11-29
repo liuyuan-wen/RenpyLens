@@ -1,15 +1,17 @@
 """Platform defaults shared by storage and desktop presentation."""
 
-import os
 import sys
+from pathlib import Path
+
+
+def resource_path(*parts: str) -> Path:
+    root = Path(sys._MEIPASS) if getattr(sys,'frozen',False) else Path(__file__).resolve().parents[1]
+    return root.joinpath(*parts)
 
 
 def application_data_dir() -> str:
-    if sys.platform == "win32":
-        return os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), "RenpyLens")
-    if sys.platform == "darwin":
-        return os.path.expanduser("~/Library/Application Support/RenpyLens")
-    return os.path.expanduser("~/.renpylens")
+    from profile_migration import prepare_profile
+    return str(prepare_profile())
 
 
 DEFAULT_FONT_FAMILY = "PingFang SC" if sys.platform == "darwin" else "Microsoft YaHei"

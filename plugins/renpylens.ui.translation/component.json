@@ -1,0 +1,27 @@
+{
+  "id": "renpylens.ui.translation",
+  "requires": [
+    "translation"
+  ],
+  "contributions": {
+    "pages": [
+      {
+        "id": "translation",
+        "renderer": "translation"
+      },
+      {
+        "id": "services",
+        "renderer": "services"
+      }
+    ]
+  },
+  "category": "core",
+  "name": "Translation settings pages",
+  "optional": true,
+  "locales": {
+    "zh_CN": {
+      "name": "翻译与服务设置页面",
+      "description": "调整翻译选项和服务提供者。"
+    }
+  }
+}

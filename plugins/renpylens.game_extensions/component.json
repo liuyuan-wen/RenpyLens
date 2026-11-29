@@ -1,0 +1,85 @@
+{
+  "id": "renpylens.game_extensions",
+  "entrypoint": "builtin_plugins.game_extensions:activate",
+  "provides": [
+    "game.extensions"
+  ],
+  "requires": [
+    "session"
+  ],
+  "subscribes": [
+    "session.message",
+    "session.invalidating",
+    "session.exited"
+  ],
+  "events": {
+    "game.extensions.changed": {
+      "type": "object",
+      "properties": {
+        "game": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Game"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "connection": {
+          "enum": [
+            "disconnected",
+            "legacy",
+            "ready"
+          ]
+        },
+        "session_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "game",
+        "connection",
+        "session_id"
+      ],
+      "additionalProperties": false
+    },
+    "game.extensions.event": {
+      "type": "object",
+      "properties": {
+        "plugin_id": {
+          "type": "string"
+        },
+        "handle": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "payload": {
+          "type": "object"
+        }
+      },
+      "required": [
+        "plugin_id",
+        "handle",
+        "name",
+        "payload"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "category": "core",
+  "name": "Game extension service",
+  "optional": true,
+  "locales": {
+    "zh_CN": {
+      "name": "游戏扩展服务",
+      "description": "为支持的游戏加载工具和攻略插件。"
+    }
+  },
+  "modules": [
+    "game_extensions",
+    "extension_session"
+  ]
+}

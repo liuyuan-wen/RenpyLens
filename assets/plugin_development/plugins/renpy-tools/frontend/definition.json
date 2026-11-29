@@ -1,0 +1,25 @@
+{
+  "title": "Ren’Py tools",
+  "service": "renpylens-tools.renpy.control",
+  "kind": "renpy",
+  "features": [
+    {
+      "id": "text_visibility",
+      "label": "tools.hide_original"
+    },
+    {
+      "id": "gallery",
+      "label": "renpy_tools.gallery",
+      "hint": "renpy_tools.gallery_control_hint"
+    },
+    {
+      "id": "dialogue_opacity",
+      "label": "renpy_tools.opacity",
+      "hint": "renpy_tools.opacity_control_hint"
+    },
+    {
+      "id": "auto_advance",
+      "label": "renpy_tools.auto_advance"
+    }
+  ]
+}

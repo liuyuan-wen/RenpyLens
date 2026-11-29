@@ -1,0 +1,23 @@
+{
+  "plugin_id": "renpylens-channel.builtin",
+  "python": "3.12.12",
+  "platform": "windows-x64",
+  "cython": "3.2.4",
+  "source_sha256": "47ef2858004888edb412c415aa3c79b6e343a5975d762e0a79604310aaf1ac42",
+  "binary_sha256": "01f861dbeba7e5cc11f73266b05043f0d4f0e1580689a91d7e592829a5025e67",
+  "binary": "rl_builtin_channel.cp312-win_amd64.pyd",
+  "source_inputs": {
+    "rl_builtin_channel.pyx": "9c55095bd704378a25b82ba3a92aca84b94dd665224b762bb4b2ee528b1754e2",
+    "rl_builtin_channel.py": "87f073013ac90b055fa96663f63dc71398f6b99904356c03e400eb19d5a0c835"
+  },
+  "development_profile": {
+    "kind": "production-features-v1",
+    "endpoint": "https://www-map.h53633179.nyat.app:58385/get_feature_entitlements",
+    "public_key_sha256": "047aa1825480a5b1f32132f8a366d9341e32b740efc14185a5bd326ba6a1de0c"
+  },
+  "authoring_inputs": {
+    "native_plugins/builtin-channel/plugin.json": "44fb3a6820e3bcb7215b0a1e783a7cdb29cf148f469a305ab7feaff4896f0d0e",
+    "native_plugins/builtin-channel/rl_builtin_channel.py": "87f073013ac90b055fa96663f63dc71398f6b99904356c03e400eb19d5a0c835",
+    "native_plugins/builtin-channel/rl_builtin_channel.pyx": "aeb43dd969322f32c65b2abf7515d3e902c20af1cb48411a4ba3479024033c9b"
+  }
+}

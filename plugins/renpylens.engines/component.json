@@ -1,0 +1,44 @@
+{
+  "id": "renpylens.engines",
+  "entrypoint": "builtin_plugins.engine_broker:activate",
+  "provides": [
+    "engines"
+  ],
+  "requires": [
+    "engines.adapter"
+  ],
+  "subscribes": [
+    "engines.adapter.packet",
+    "kernel.scope_stopped"
+  ],
+  "events": {
+    "engines.packet": {
+      "type": "object",
+      "properties": {
+        "handle": {
+          "type": "string"
+        },
+        "packet": {
+          "type": "object"
+        }
+      },
+      "required": [
+        "handle",
+        "packet"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "category": "core",
+  "name": "Game connection service",
+  "optional": false,
+  "locales": {
+    "zh_CN": {
+      "name": "游戏连接服务",
+      "description": "管理游戏连接并转发对白。"
+    }
+  },
+  "modules": [
+    "engine_broker"
+  ]
+}

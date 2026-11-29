@@ -1,0 +1,98 @@
+{
+  "plugin_id": "renpylens-prefetch.nwjs-guest",
+  "version": "1.0.0",
+  "binary": "rl_nw_prefetch.node",
+  "binary_sha256": "4354fd47e99bcb2d03c686bbb731f8fb845cf3817e090de67f5d3b7b205141a2",
+  "source_sha256": "c5df6018a4ff011f9a902aa3c1444735dded95c5364567454004673f62af1f50",
+  "runtime": {
+    "kind": "nwjs-guest"
+  },
+  "compat": {
+    "platform": "win32",
+    "arch": "x64",
+    "guest_contract": 1,
+    "binding": "napi",
+    "napi_min": 1
+  },
+  "build_runtime": {
+    "nw": "0.48.1",
+    "node": "14.9.0",
+    "v8": "8.5.210.20",
+    "modules": "83",
+    "platform": "win32",
+    "arch": "x64"
+  },
+  "handshake": {
+    "contract": "renpylens.nwjs-guest",
+    "contract_version": 1,
+    "capability": "prefetch",
+    "plugin_id": "renpylens-prefetch.nwjs-guest",
+    "version": "1.0.0",
+    "compat": {
+      "platform": "win32",
+      "arch": "x64",
+      "guest_contract": 1,
+      "binding": "napi",
+      "napi_min": 1
+    },
+    "source_sha256": "c5df6018a4ff011f9a902aa3c1444735dded95c5364567454004673f62af1f50",
+    "binding": "napi1",
+    "stage": "native-policy",
+    "build_id": "f20c8605627a84ffe4b6c268fad849f2ef8261d1dbdc15b8f1e4117c7520d0f2"
+  },
+  "compiler": {
+    "version": "0.15.2",
+    "sha256": "d408dd38eed3e5204af841bcebf70502a4dbbb8399a3a3262be55059370bc018"
+  },
+  "inputs": {
+    "native_plugins\\nwjs-guests\\core.h": "10d0259abd132ada1cefbb4679d99152a5ba64ba61469e42d19d11fe988023e5",
+    "native_plugins\\nwjs-guests\\core.cc": "946622a74be310ebb93b92210b00e1bd27c09a395f72fa6100afc88e32461730",
+    "native_plugins\\nwjs-guests\\binding_v8.cc": "7e807e6d352a6d94da0e2b6a392d4170390d2f4ccd696a97b3e52c43df1a812f",
+    "native_plugins\\nwjs-guests\\binding_napi.c": "74ffdcef96e08a1914ca8798ccdb1c6f56a711dc08ff211e66959506522a83aa",
+    "native_plugins\\nwjs-guests\\js_v8.h": "928071b0884a2732916fb7860d90f965a571960e54ed50de2dfd6adabb35ac98",
+    "native_plugins\\nwjs-guests\\js_napi.h": "82dd1f76ba71fd5988cf0109caed866966f7a7c3b2f3924ca709878e37200570",
+    "native_plugins\\nwjs-guests\\delay_hook.c": "d114fa31857a1c04988be0b7e6d0183b719c9fee360c0d41d03fa002daf365d0",
+    ".codex\\tools\\nwjs-build\\include\\nlohmann\\json.hpp": "aaf127c04cb31c406e5b04a63f1ae89369fccde6d8fa7cdda1ed4f32dfc5de63",
+    "scripts\\build_nwjs_guests.py": "da3f20358b60b85599f145e91d468b1c9de212b1325306e45dbb025b4c14fd9a",
+    ".codex\\tools\\nwjs-build\\0.48.1\\node-x64.lib": "975cebcbbc23b23a4b17ea4f2e7272695fa0b15e5b30c0908ad57206cbf57682",
+    ".codex\\tools\\nwjs-build\\0.48.1\\nw-headers-v0.48.1.tar.gz": "19085520c0570b17c35e7947da536d6ac7f40e1e98268627e94d7b77beba1982"
+  },
+  "commands": [
+    [
+      "E:\\RenpyLens\\.codex\\tools\\native-build\\ziglang\\zig.exe",
+      "cc",
+      "-target",
+      "x86_64-windows-gnu",
+      "-c",
+      "E:\\RenpyLens\\native_plugins\\nwjs-guests\\binding_napi.c",
+      "-I",
+      "E:\\RenpyLens\\.codex\\tools\\nwjs-build\\0.48.1\\node\\src",
+      "-DBUILDING_NODE_EXTENSION",
+      "-DRL_PREFETCH=1",
+      "-O2",
+      "-o",
+      "E:\\RenpyLens\\outputs\\prefetch-three-fixes\\nw-final\\windows-x64-napi1\\prefetch\\binding.o"
+    ],
+    [
+      "E:\\RenpyLens\\.codex\\tools\\native-build\\ziglang\\zig.exe",
+      "c++",
+      "-target",
+      "x86_64-windows-gnu",
+      "-shared",
+      "E:\\RenpyLens\\outputs\\prefetch-three-fixes\\nw-final\\windows-x64-napi1\\prefetch\\binding.o",
+      "E:\\RenpyLens\\native_plugins\\nwjs-guests\\core.cc",
+      "E:\\RenpyLens\\.codex\\tools\\nwjs-build\\0.48.1\\node-x64.lib",
+      "-I",
+      "E:\\RenpyLens\\outputs\\prefetch-three-fixes\\nw-final\\windows-x64-napi1\\prefetch",
+      "-I",
+      "E:\\RenpyLens\\.codex\\tools\\nwjs-build\\include",
+      "-DBUILDING_NODE_EXTENSION",
+      "-DRL_PREFETCH=1",
+      "-O2",
+      "-o",
+      "E:\\RenpyLens\\outputs\\prefetch-three-fixes\\nw-final\\windows-x64-napi1\\prefetch\\rl_nw_prefetch.node"
+    ]
+  ],
+  "crt": "normal GNU CRT/libc++",
+  "abi_boundary": "C only; no STL, exceptions or allocator ownership across V8 shim"
+}

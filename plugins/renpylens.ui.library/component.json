@@ -1,0 +1,23 @@
+{
+  "id": "renpylens.ui.library",
+  "requires": [
+    "library"
+  ],
+  "contributions": {
+    "pages": [
+      {
+        "id": "library",
+        "renderer": "library"
+      }
+    ]
+  },
+  "category": "core",
+  "name": "Game library page",
+  "optional": true,
+  "locales": {
+    "zh_CN": {
+      "name": "游戏库页面",
+      "description": "浏览游戏、封面和游玩记录。"
+    }
+  }
+}

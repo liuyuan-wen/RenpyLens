@@ -1,0 +1,4 @@
+# Install into an isolated tools directory; these are not runtime dependencies.
+Cython==3.2.4
+pefile==2024.8.26
+ziglang==0.15.2

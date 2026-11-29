@@ -1,0 +1,15 @@
+httpx>=0.24,<1
+certifi>=2026.10.18
+packaging>=26,<27
+Babel>=2.17,<3
+fontTools>=4.60,<5
+psutil>=6.0,<8
+pydantic>=2.12,<3
+Pillow>=13,<14
+av>=16,<20
+frida>=17.2,<18
+pefile>=2024.8.26
+pycryptodome>=3.21,<4
+rapidocr==3.10.0
+onnxruntime==1.23.2
+opencv-python-headless==4.11.0.86

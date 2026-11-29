@@ -1,0 +1,22 @@
+{
+  "id": "renpylens.media.vndb",
+  "name": "VNDB artwork",
+  "entrypoint": "builtin_plugins.media_vndb:vndb",
+  "provides": [
+    "library.media.source"
+  ],
+  "requires": [],
+  "restart_required": false,
+  "category": "library",
+  "management_group": "basic",
+  "optional": true,
+  "locales": {
+    "zh_CN": {
+      "name": "VNDB 封面来源",
+      "description": "从 VNDB 获取游戏封面与资料。"
+    }
+  },
+  "modules": [
+    "media_vndb"
+  ]
+}

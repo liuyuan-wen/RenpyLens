@@ -3,6 +3,75 @@
 import os
 import sys
 
+if sys.platform == "win32":
+    from ctypes.wintypes import MSG
+
+
+def is_left_mouse_activation(event_type, message):
+    """Inspect the Windows pre-click activation message, before Qt focuses."""
+    if sys.platform != "win32" or event_type != b"windows_generic_MSG":
+        return False
+    msg = MSG.from_address(int(message))
+    # WM_MOUSEACTIVATE carries the initiating mouse message in HIWORD(lParam).
+    return msg.message == 0x0021 and ((msg.lParam >> 16) & 0xffff) == 0x0201
+
+
+def prepare_native_window(widget):
+    """Create platform handles used by interaction before the first drag."""
+    widget.winId()
+    if sys.platform == "win32":
+        # These imports load native cursor/window bindings. Doing it while the
+        # overlay is appearing avoids a one-time pause in the first drag.
+        import win32con  # noqa: F401
+        import win32gui  # noqa: F401
+
+
+def main_taskbar_window(pid):
+    if sys.platform != "win32":
+        return None
+    import win32gui
+    import win32process
+
+    matches = []
+
+    def find(handle, _):
+        if (win32gui.GetClassName(handle) == "Tauri Window"
+                and win32gui.GetWindowText(handle) == "RenpyLens"
+                and win32process.GetWindowThreadProcessId(handle)[1] == pid):
+            matches.append(handle)
+        return True
+
+    win32gui.EnumWindows(find, None)
+    return matches[0] if len(matches) == 1 else None
+
+
+def taskbar_window_visible(handle):
+    import win32gui
+
+    return bool(win32gui.IsWindowVisible(handle)) and not win32gui.IsIconic(handle)
+
+
+def set_input_passthrough(widget, enabled):
+    """Change only input handling; preserve geometry, opacity and topmost state."""
+    if os.environ.get('QT_QPA_PLATFORM', '').casefold() == 'offscreen':
+        return
+    if sys.platform == 'win32':
+        import win32con
+        import win32gui
+        handle = int(widget.winId())
+        flags = win32gui.GetWindowLong(handle, win32con.GWL_EXSTYLE)
+        mask = win32con.WS_EX_TRANSPARENT
+        win32gui.SetWindowLong(handle, win32con.GWL_EXSTYLE,
+                              flags | mask if enabled else flags & ~mask)
+    elif sys.platform == 'darwin':
+        import objc
+        view = objc.objc_object(c_void_p=int(widget.winId()))
+        view.window().setIgnoresMouseEvents_(enabled)
+    else:
+        from PyQt5.QtCore import Qt
+        widget.winId()
+        widget.windowHandle().setFlag(Qt.WindowTransparentForInput, enabled)
+
 
 if sys.platform == "darwin":
     from Foundation import NSObject
@@ -55,32 +124,88 @@ def configure_pointer_tracking(widget):
         widget._native_pointer_trackers = trackers
 
 
-def enforce_topmost(widget):
-    if os.environ.get("QT_QPA_PLATFORM", "").casefold() == "offscreen":
+def configure_overlay_behavior(widget):
+    """Keep the macOS panel available across spaces at the ordinary floating level.
+
+    Qt's WindowStaysOnTopHint handles normal stacking. Do not repeatedly raise
+    the window: screenshot tools and other floating windows must stay usable.
+    """
+    if sys.platform != "darwin" or os.environ.get("QT_QPA_PLATFORM", "").casefold() == "offscreen":
         return
-    if sys.platform == "win32":
+    import objc
+    from AppKit import (
+        NSFloatingWindowLevel, NSWindowCollectionBehaviorCanJoinAllSpaces,
+        NSWindowCollectionBehaviorFullScreenAuxiliary,
+        NSWindowCollectionBehaviorCanJoinAllApplications,
+        NSWindowStyleMaskNonactivatingPanel,
+    )
+
+    view = objc.objc_object(c_void_p=int(widget.winId()))
+    window = view.window()
+    window.setHidesOnDeactivate_(False)
+    window.setStyleMask_(window.styleMask() | NSWindowStyleMaskNonactivatingPanel)
+    window.setCollectionBehavior_(
+        NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorFullScreenAuxiliary
+        | NSWindowCollectionBehaviorCanJoinAllApplications
+    )
+    window.setLevel_(NSFloatingWindowLevel)
+
+
+class GameOverlayStacking:
+    """Repair stacking relative to the foreground game without topping other tools."""
+
+    def __init__(self):
+        self.executable = ''
+        self.pid = 0
+        self._foreground = None
+        self._is_game = False
+
+    def set_game(self, executable, pid):
+        executable = os.path.normcase(os.path.abspath(executable)) if executable else ''
+        if (executable, pid) != (self.executable, self.pid):
+            self.executable, self.pid = executable, pid
+            self._foreground = None
+
+    @property
+    def enabled(self):
+        return sys.platform == 'win32' and bool(self.executable or self.pid)
+
+    def keep_above_game(self, handles):
+        if not self.enabled or os.environ.get('QT_QPA_PLATFORM', '').casefold() == 'offscreen':
+            return
         import win32con
         import win32gui
+        import win32process
+        from process_runtime import process_ancestry, process_executable_path
 
-        win32gui.SetWindowPos(
-            int(widget.winId()), win32con.HWND_TOPMOST, 0, 0, 0, 0,
-            win32con.SWP_NOMOVE | win32con.SWP_NOSIZE | win32con.SWP_NOACTIVATE,
-        )
-    elif sys.platform == "darwin":
-        import objc
-        from AppKit import (
-            NSFloatingWindowLevel, NSWindowCollectionBehaviorCanJoinAllSpaces,
-            NSWindowCollectionBehaviorFullScreenAuxiliary,
-            NSWindowCollectionBehaviorCanJoinAllApplications,
-            NSWindowStyleMaskNonactivatingPanel,
-        )
-
-        view = objc.objc_object(c_void_p=int(widget.winId()))
-        window = view.window()
-        window.setHidesOnDeactivate_(False)
-        window.setStyleMask_(window.styleMask() | NSWindowStyleMaskNonactivatingPanel)
-        window.setCollectionBehavior_(
-            NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorFullScreenAuxiliary
-            | NSWindowCollectionBehaviorCanJoinAllApplications
-        )
-        window.setLevel_(NSFloatingWindowLevel)
+        try:
+            game = win32gui.GetForegroundWindow()
+            if not game:
+                return
+            _, pid = win32process.GetWindowThreadProcessId(game)
+            if self._foreground != (game, pid):
+                self._foreground = (game, pid)
+                self._is_game = bool(
+                    (self.pid and (pid == self.pid or self.pid in process_ancestry(pid))) or
+                    (self.executable and process_executable_path(pid) == self.executable))
+            if not self._is_game:
+                return
+            anchor = game
+            for handle in handles:
+                previous = win32gui.GetWindow(anchor, win32con.GW_HWNDPREV)
+                current = previous
+                while current and current != handle:
+                    current = win32gui.GetWindow(current, win32con.GW_HWNDPREV)
+                if not current:
+                    # Insert immediately above the game/previous overlay, below
+                    # any screenshot or utility window which is already above it.
+                    if win32gui.GetForegroundWindow() != game:
+                        return
+                    win32gui.SetWindowPos(
+                        handle, previous or win32con.HWND_TOPMOST, 0, 0, 0, 0,
+                        win32con.SWP_NOMOVE | win32con.SWP_NOSIZE |
+                        win32con.SWP_NOACTIVATE | win32con.SWP_NOOWNERZORDER)
+                anchor = handle
+        except win32gui.error:
+            # Foreground windows can disappear between these native queries.
+            return

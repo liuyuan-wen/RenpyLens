@@ -1,0 +1,45 @@
+{
+  "id": "example.media-candidates",
+  "name": "Gallery candidate submission",
+  "version": "1.0.0",
+  "entrypoint": "plugin:Plugin",
+  "description": "Submit an HTTPS image to the current game's cover gallery.",
+  "usage": "Select a game in Workbench and run Submit image. Choose the submitted image in Cover and gallery.",
+  "commands": [
+    {
+      "id": "submit",
+      "name": "Submit image",
+      "inputs": [
+        {
+          "id": "url",
+          "label": "HTTPS image URL",
+          "type": "text",
+          "required": true
+        }
+      ]
+    }
+  ],
+  "locales": {
+    "zh_TW": {
+      "name": "提交圖庫候選",
+      "description": "將 HTTPS 圖片加入目前遊戲的封面候選。"
+    },
+    "ja_JP": {
+      "name": "カバー画像の候補追加",
+      "description": "HTTPS の画像を現在のゲームのカバー候補に追加します。"
+    },
+    "ko_KR": {
+      "name": "표지 이미지 후보 추가",
+      "description": "HTTPS 이미지를 현재 게임의 표지 후보에 추가합니다."
+    },
+    "ru_RU": {
+      "name": "Добавление варианта обложки",
+      "description": "Добавляет изображение по HTTPS в галерею обложек текущей игры."
+    },
+    "zh_CN": {
+      "name": "提交图库候选",
+      "description": "向当前游戏的封面图库提交 HTTPS 图片。",
+      "usage": "在工作台选择游戏后执行“Submit image”，再到“封面与图库”选择图片。"
+    }
+  }
+}

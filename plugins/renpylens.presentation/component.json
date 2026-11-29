@@ -1,0 +1,81 @@
+{
+  "id": "renpylens.presentation",
+  "entrypoint": "builtin_plugins.presentation:activate",
+  "provides": [
+    "translation.presentation",
+    "presentation.host"
+  ],
+  "requires": [
+    "settings",
+    "session",
+    "translation.live",
+    "translation.batch",
+    "store.texts"
+  ],
+  "subscribes": [
+    "settings.changed",
+    "session.message",
+    "session.invalidating",
+    "session.exited",
+    "translation.display",
+    "translation.texts",
+    "fonts.changed",
+    "services.providers_changed"
+  ],
+  "events": {
+    "translation.presentation.changed": {
+      "type": "object",
+      "properties": {
+        "game_id": {
+          "type": "string"
+        },
+        "mode": {
+          "enum": [
+            "overlay",
+            "embedded"
+          ]
+        },
+        "preferred_mode": {
+          "enum": [
+            "overlay",
+            "embedded"
+          ]
+        },
+        "available": {
+          "type": "boolean"
+        },
+        "switching": {
+          "type": "boolean"
+        },
+        "error": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "game_id",
+        "mode",
+        "preferred_mode",
+        "available",
+        "switching",
+        "error"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "optional_requires": [
+    "presentation.embedded",
+    "fonts.adaptation"
+  ],
+  "category": "core",
+  "name": "Translation presentation",
+  "optional": false,
+  "locales": {
+    "zh_CN": {
+      "name": "译文显示服务",
+      "description": "在浮窗和内嵌显示之间分发译文。"
+    }
+  },
+  "modules": [
+    "presentation"
+  ]
+}

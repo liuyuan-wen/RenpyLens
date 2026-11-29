@@ -1,0 +1,23 @@
+{
+  "id": "renpylens.ui.home",
+  "requires": [
+    "application"
+  ],
+  "contributions": {
+    "pages": [
+      {
+        "id": "home",
+        "renderer": "home"
+      }
+    ]
+  },
+  "category": "core",
+  "name": "Home page",
+  "optional": true,
+  "locales": {
+    "zh_CN": {
+      "name": "主页",
+      "description": "提供当前游戏和常用操作的入口。"
+    }
+  }
+}

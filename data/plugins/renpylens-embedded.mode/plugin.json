@@ -1,0 +1,71 @@
+{
+  "id": "renpylens-embedded.mode",
+  "name": "Embedded Mode",
+  "version": "1.0.0",
+  "description": "Reversible game text, prepared pages and mode coordination.",
+  "entrypoint": "rl_embedded_mode:Plugin",
+  "services": {
+    "provides": {
+      "presentation.embedded": {}
+    },
+    "requires": {
+      "presentation.host": ">=1.2.0,<2.0.0",
+      "membership.features": ">=1.0.0,<2.0.0"
+    },
+    "optional_requires": {
+      "settings": ">=1.0.0,<2.0.0"
+    }
+  },
+  "platforms": [
+    "windows-x64"
+  ],
+  "runtime": {
+    "kind": "python",
+    "python_abi": "cp312"
+  },
+  "usage": "Use the mode button on the overlay toolbar in a supported game. The choice is saved per game.",
+  "locales": {
+    "en_US": {
+      "name": "Embedded Mode",
+      "description": "Display translations inside the game and switch back to the overlay when needed.",
+      "usage": "Use the mode button on the overlay toolbar in a supported game. The choice is saved per game."
+    },
+    "zh_CN": {
+      "name": "内嵌模式",
+      "description": "在游戏画面内显示译文，并可随时切换回浮窗。",
+      "usage": "连接支持的游戏后，点击浮窗工具栏的模式按钮切换；按游戏记住选择。"
+    },
+    "zh_TW": {
+      "name": "內嵌模式",
+      "description": "在遊戲畫面內顯示譯文，並可隨時切換回浮窗。",
+      "usage": "連接支援的遊戲後，點擊浮窗工具列的模式按鈕切換；依遊戲記住選擇。"
+    },
+    "ja_JP": {
+      "name": "ゲーム内表示モード",
+      "description": "ゲーム内に訳文を表示し、必要に応じてオーバーレイに切り替えます。",
+      "usage": "対応ゲームに接続し、オーバーレイのモードボタンで切り替えます。選択はゲームごとに保存されます。"
+    },
+    "ko_KR": {
+      "name": "게임 내 표시 모드",
+      "description": "게임 화면에 번역을 표시하고 필요할 때 오버레이로 전환합니다.",
+      "usage": "지원 게임 연결 후 오버레이 도구 모음의 모드 버튼으로 전환하세요. 선택은 게임별로 저장됩니다."
+    },
+    "ru_RU": {
+      "name": "Встроенный режим",
+      "description": "Показывает перевод внутри игры с возможностью вернуться к оверлею.",
+      "usage": "В поддерживаемой игре используйте кнопку режима на панели оверлея. Выбор сохраняется для каждой игры."
+    }
+  },
+  "native_guests": [
+    {
+      "service": "presentation.embedded",
+      "kind": "renpy-guest",
+      "root": "native/renpy"
+    },
+    {
+      "service": "presentation.embedded",
+      "kind": "nwjs-guest",
+      "root": "native/nwjs"
+    }
+  ]
+}

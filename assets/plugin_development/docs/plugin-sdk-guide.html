@@ -1,0 +1,822 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:"><title>RenpyLens Plugin SDK Guide</title><style>:root{color-scheme:light dark;font:16px/1.75 system-ui,sans-serif;background:#f6f7fb;color:#242938}*{box-sizing:border-box}body{margin:0}a{color:#5653c7;text-underline-offset:.2em}header{display:flex;flex-wrap:wrap;gap:8px 22px;padding:18px 28px;border-bottom:1px solid #dddfea;background:white}header a{white-space:nowrap}article{max-width:920px;margin:auto;padding:28px 36px 80px}h1,h2,h3{line-height:1.4;scroll-margin-top:24px}h1{font-size:2rem}h2{margin-top:2.4em;border-bottom:1px solid #d8dbe8;padding-bottom:8px}pre{overflow:auto;padding:18px;border:1px solid #d8dbe8;border-radius:8px;background:#eceef7}code{font: .9em/1.6 ui-monospace,Consolas,monospace}p code,li code,td code{background:#e9eaf5;padding:2px 4px;border-radius:3px}table{border-collapse:collapse;width:100%;display:block;overflow:auto}th,td{border:1px solid #d8dbe8;padding:9px 13px;text-align:left}nav.contents{background:#eceef7;padding:18px 24px;border-radius:8px}nav.contents ul{columns:2;margin-bottom:0;padding-left:20px}blockquote{border-left:3px solid #7069dd;margin-left:0;padding-left:20px}img{max-width:100%}@media(max-width:650px){article{padding:20px}nav.contents ul{columns:1}header{padding:16px}}@media(prefers-color-scheme:dark){:root{background:#191c25;color:#e5e7f2}a{color:#b5adff}header{background:#222633;border-color:#383e50}h2,th,td,pre{border-color:#383e50}pre,nav.contents,p code,li code,td code{background:#252a3b}}</style></head><body><header><a href="plugin-sdk-guide.zh-CN.html">中文指南</a><a href="plugin-sdk-guide.html">English guide</a><a href="plugin-ui.html">UI SDK</a><a href="../index.en.html">Development kit</a></header><article><h1 id="section-1">RenpyLens Plugin SDK Guide</h1>
+<p><a href="plugin-sdk-guide.zh-CN.html">简体中文</a> · <a href="plugin-ui.html">Plugin UI SDK</a></p>
+<p>New authors should start with the <a href="plugin-quickstart.html">quickstart</a>: two files,
+loading, editing, reloading and packaging. These guides, SDKs, examples and
+protocol definitions ship with the application; Development docs opens a local copy.</p>
+<p>RenpyLens plugins can add translation engines, Workbench commands, host-rendered
+pages, and separate Web windows. All launchers use the same service contracts and public SDK defined in this guide.</p>
+<p>Choose a runnable starting point from the <a href="plugin-examples.html">plugin examples</a>.</p>
+<nav class="contents" aria-label="Contents"><strong>Contents</strong><ul><li><a href="#section-2">Choose the public extension point</a></li><li><a href="#section-3">Contexts, tasks and UI placements</a></li><li><a href="#section-4">Own configuration without copying application settings</a></li><li><a href="#section-5">Optional providers and translation composition</a></li><li><a href="#section-6">Current dialogue and display identity</a></li><li><a href="#section-7">Overlay and embedded translation</a></li><li><a href="#section-8">Test and attach from your own directory</a></li><li><a href="#section-9">Develop with the standalone SDK</a></li><li><a href="#section-12">Game extensions and Home buttons</a></li><li><a href="#section-13">Dialogue context in translation requests</a></li><li><a href="#section-14">Translation typography and fonts</a></li><li><a href="#section-15">Automatic proper names</a></li><li><a href="#section-16">Process texts in a page or command</a></li><li><a href="#section-17">Translate and save protected results</a></li><li><a href="#section-18">Recognize an image</a></li><li><a href="#section-19">Subscribe and run background work</a></li><li><a href="#section-20">Cancel and observe service requests</a></li><li><a href="#section-21">Runtime and public services</a></li><li><a href="#section-23">Plugin layout</a></li><li><a href="#section-24">Translation engines</a></li><li><a href="#section-25">Workbench commands</a></li><li><a href="#section-26">Plugin context</a></li><li><a href="#section-28">Settings and command inputs</a></li><li><a href="#section-29">Declarative UI</a></li><li><a href="#section-30">Custom Web windows</a></li><li><a href="#section-31">Lifecycle and compatibility</a></li><li><a href="#section-32">Test, package, and distribute</a></li></ul></nav><h2 id="section-2">Choose the public extension point</h2>
+<p>Use the <a href="plugin-api-reference.html">generated API reference</a> or <code>python -m renpylens_sdk inspect --offline</code> before choosing a service. Online <code>inspect</code> also lists actual providers and versions. Business services come first; <code>--all</code> includes foundational replacements.</p>
+<table>
+<thead>
+<tr>
+<th>Need</th>
+<th>Public entry</th>
+<th>Starting point</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Application action with no selected game</td>
+<td>application command + ui.actions</td>
+<td><a href="../examples/application-command/index.html">application-command</a></td>
+</tr>
+<tr>
+<td>Add a cover-search website</td>
+<td>library.media.source, multiplicity many</td>
+<td><a href="../examples/media-source/index.html">media-source</a></td>
+</tr>
+<tr>
+<td>Route texts to different engines</td>
+<td>context.translations + fixed text repository</td>
+<td><a href="#protected-translation">Provider selection and protected writes</a></td>
+</tr>
+<tr>
+<td>Observe visible dialogue, e.g. for TTS</td>
+<td>context.session + session.text</td>
+<td><a href="../examples/current-text/index.html">current-text</a></td>
+</tr>
+<tr>
+<td>Custom translator API</td>
+<td>translators + translate_batch</td>
+<td><a href="../examples/http-translator/index.html">http-translator</a></td>
+</tr>
+<tr>
+<td>Add native/game integration</td>
+<td>scoped host service, then SDK client</td>
+<td>game.extensions and the two tools in plugins/</td>
+</tr>
+</tbody></table>
+<p>Add ordinary behavior through existing contracts and UI contributions. Extend a host service when native windows, filesystem ownership or game transport is required. Keep business policy in plugins. Infrastructure replacement is for changing an entire implementation and may require restart.</p>
+<h2 id="section-3">Contexts, tasks and UI placements</h2>
+<p>A command&#39;s <code>scope</code> is <code>application</code>, <code>game</code>, <code>text</code> or <code>workbench</code>. Application commands work without a game. Game/text actions capture their game, language and selected source texts when triggered, before an input dialog opens. They cannot write into a newly focused game. Missing scope preserves legacy Workbench selection and cancellation semantics. Explicit <code>context.texts.open(game_id, language)</code> repositories also keep their target.</p>
+<p><code>context.tasks.run(command_id, game_id=..., target_lang=..., sources=...)</code> returns a handle with <code>id</code>, <code>snapshot()</code>, <code>cancel()</code> and <code>wait()</code>. Its task state/progress/result are independent of Workbench and other plugins. Each plugin retains serial execution: return from the callback that starts a command before waiting for that same plugin to execute it. Do not wait for a new command from inside its own active command. For long subscriptions, use <code>context.spawn</code>, check cancellation, and register releases with <code>defer</code>. Stop/reload cancels and drains owned work; late results cannot write.</p>
+<p>Use <code>context.ui.choose_file(save=False, title=&#39;Choose input&#39;, filter=&#39;*.txt&#39;)</code> for a native dialog; cancellation returns an empty path. <code>context.progress(done,total,message)</code> reports to the invoking task. No direct native RPC is needed.</p>
+<p>Declare generic actions and sections, referencing commands, windows or panels already in the manifest:</p>
+<pre><code class="language-json">{
+  &quot;ui&quot;: {
+    &quot;actions&quot;: [{&quot;id&quot;:&quot;inspect&quot;, &quot;name&quot;:&quot;Inspect&quot;, &quot;placement&quot;:&quot;library.game&quot;, &quot;command&quot;:&quot;inspect&quot;}],
+    &quot;sections&quot;: [{&quot;id&quot;:&quot;details&quot;, &quot;placement&quot;:&quot;library.details&quot;, &quot;panel&quot;:&quot;details&quot;}]
+  }
+}
+</code></pre>
+<p>Placements are <code>home</code>, <code>library.game</code>, <code>library.details</code>, <code>workbench</code>, <code>texts</code>, <code>translation.services</code> and <code>settings</code>. Actions needing missing game/text context are hidden. Sections reuse declarative controls or isolated HTML resources. Old toolbar/home_actions and panel declarations adapt into this rendering path; pages do not identify individual plugins. A stopped/failed plugin loses its actions, panels and windows.</p>
+<h2 id="section-4">Own configuration without copying application settings</h2>
+<p><code>context.config.get()</code> reads defaults plus saved fields. <code>patch({&#39;field&#39;:value})</code> changes only declared fields, using the same commit and password storage path as settings forms. <code>update(transform)</code> retries revision conflicts; return the fields to patch. <code>subscribe(callback)</code> reads your new values after a committed change.</p>
+<pre><code class="language-python">values = context.config.get()
+context.config.patch({&#39;label&#39;: &#39;My label&#39;})  # label is declared in settings
+per_game = context.config.for_game(context.game_id)
+per_game.patch({&#39;enabled&#39;: True})
+stop_listening = per_game.subscribe(lambda values: context.log(&#39;Game settings changed&#39;))
+</code></pre>
+<p>Declare <code>game_settings_schema</code> for business validation of per-game JSON. Patches merge fields and keep other plugins/games intact. Own configuration, session, UI, tasks and capabilities clients are implicit host services. <code>context.settings</code> remains the invocation snapshot for compatibility. <code>context.config.shortcuts()</code> reads this plugin&#39;s declared shortcut bindings, preserving an explicitly cleared key. Ren’Py/RPGM tools use these clients.</p>
+<h2 id="section-5">Optional providers and translation composition</h2>
+<p>Declare <code>services.requires</code> for strong dependencies. Use <code>services.optional_requires</code> with a version range for optional sources. <code>context.require(name).providers()</code> returns compatible, running provider plugin IDs; <code>.call(method, params, provider=id)</code> targets one. Subscribe to <code>services.providers_changed</code> to discover again after activation, failure, stopping or reload. Losing an optional provider does not stop the consumer; catch unavailable/failed calls. Strong dependencies continue to block activation or stop dependents when their source fails. This is the same registry and lifecycle used by built-in modules.</p>
+<p>VNDB, Steam and external artwork sources implement <code>library.media.source</code> (<code>info</code>, <code>search</code>, <code>fetch</code>). New providers appear in the existing media search. Persist your source&#39;s own external ID; return candidates through the canonical media types. The media-source example includes mocked HTTP and a test.</p>
+<p>Use <code>context.translations.providers()</code>, <code>.open(provider_id)</code> and <code>.status(provider_id)</code> for composition; declare <code>translation</code>, <code>translation.batch</code>, <code>translation.schedule</code> and <code>settings</code> as used. Provider connection settings are read by the SDK. The host isolates cooldown by connection/credential identity; models using the same connection/key share necessary limits. Delegated calls inherit cancellation, priority, deadline and task budget. The original task&#39;s total quota still applies across routes. Errors remain <code>ServiceError</code> with <code>code</code>, <code>message</code>, <code>details</code> (including retry_after/pause), and batch results preserve valid siblings and per-item failures. Call status before retrying a cooled route. Policy such as route order, file translation and long-sentence filtering belongs to the plugin.</p>
+<h2 id="section-6">Current dialogue and display identity</h2>
+<p>Use <code>context.session.snapshot()</code> for scope/current text and <code>games()</code> for saved games. Declare <code>session.text</code> in <code>subscribes</code> and use <code>context.session.subscribe_text(callback)</code>.</p>
+<p>Events include game_id, session_id, display_id, sequence, source, translation, speaker, choices, target_lang, kind, state, reason and origin. A new game display gets a new display_id even when source text repeats. Stream fragments update the same display; cached results can immediately be complete. <code>reason=refresh</code> redraws the same instance, and <code>state=cleared</code> removes it. <code>origin</code> distinguishes game/cache/translation/stream/refresh. Prefetch results never represent current dialogue. The current-text example handles one complete display once, providing a starting point for TTS or other background consumers.</p>
+<h2 id="section-7">Overlay and embedded translation</h2>
+<p>Declare <code>translation.presentation</code> in <code>services.requires</code>. Call <code>snapshot({})</code>
+to read <code>game_id</code>, actual <code>mode</code> (<code>overlay</code> or <code>embedded</code>), <code>preferred_mode</code>,
+<code>available</code>, <code>switching</code> and <code>error</code>. <code>available</code> becomes true after the connected
+game confirms its text presentation runtime. <code>set_mode({&quot;mode&quot;:&quot;embedded&quot;})</code>
+completes after game execution is acknowledged and remembers a successful choice
+for that game. Failed switches preserve the active mode. Subscribe to
+<code>translation.presentation.changed</code> and read a snapshot when opening your view.</p>
+<p>The host controls native windows. Overlay body visibility is independent of the
+presentation mode. Keep dialogue, speaker labels and UI text distinct.</p>
+<p>Use <code>translation.live.interfaces_typed({game_id, entries})</code> for interface text.
+Field definitions are in the <a href="plugin-api-reference.html">API reference</a>. Use
+<code>cached_only: true</code> for ready results and handle omitted keys. Keep each widget’s
+identity even when several widgets share the same source text. UI text does not
+add to reading history.</p>
+<h2 id="section-8">Test and attach from your own directory</h2>
+<p>Automatic live translation can use <code>store.texts.texts.accept_machine</code> (service
+1.2+) through <code>RepositoryClient.accept_machine</code>. It validates the same scope,
+entry versions and manual-translation protection as <code>commit_machine</code>, publishes
+accepted values in memory, and queues persistence. Acceptance does not confirm
+durability; an abnormal exit can lose pending automatic cache values. This method
+cannot replace manual translations. Existing <code>commit_machine</code> and manual-edit
+methods retain their durable completion semantics.</p>
+<p><code>context.http</code> reuses generation-owned connections. Each call retains its own
+cookies (including redirects); response cookies are cleared before another
+invocation reuses the connection. Requests keep their existing timeout,
+cancellation and proxy behavior, and the worker closes its pool on stop.
+Explicit provider intervals, task quotas and server cooldowns still apply;
+foreground admission has no additional fixed half-second delay.</p>
+<p>Bind display updates to the active game, language and display identity. Discard
+results for displays that have been cleared or replaced.</p>
+<p>See the <a href="plugin-quickstart.html">quickstart</a> for the full loop. <code>check</code> is static; <code>test</code> runs your tests using <code>renpylens_sdk.testing</code>, with contract-checked mocks, real httpx transports, controlled events/cancellation and temporary data. <code>doctor</code> compares host/SDK compatibility, resources and required provider versions. <code>dev DIRECTORY</code> directly mounts source in the running app; <code>--watch</code> reloads generated resources after checks. Neither command launches another application.</p>
+<p>The local authenticated descriptor is stored in <code>%LOCALAPPDATA%/RenpyLens/data</code> on Windows and in <code>data</code> beside RenpyLens on other platforms. Pass <code>--config-dir PATH</code> or set <code>RENPYLENS_CONFIG_DIR</code> when using another profile. <code>--replace</code> temporarily replaces only a reloadable external installation with the same ID. Development settings/data are isolated under plugin_development/id. Exit/disconnect stops the mount and restores the original installation/enablement without deleting source. Save failures preserve the active generation; cleanup failures block replacement/removal and report restart requirements. Static check failures preserve active code; activation failures can be fixed and retried.</p>
+<p>Templates are <code>application</code>, <code>text</code>, <code>translator</code>, <code>service</code>, <code>background</code>, <code>web</code> and the <code>command</code> alias. <code>create --template service --service library.media.source</code> inserts the canonical contract and typed method skeletons. <code>create</code> generates types and a test; <code>types</code> regenerates custom interfaces from the manifest. Bundled vendor/ packages are loaded automatically by the worker.</p>
+<h2 id="section-9">Develop with the standalone SDK</h2>
+<h3 id="section-10">Load and test in RenpyLens</h3>
+<p>Open <strong>Plugins → More → Open plugins directory</strong>. Put your plugin folder there,
+with <code>plugin.json</code> directly inside it, then choose <strong>Refresh list</strong>. Select the
+plugin, configure it if needed, and enable it. New plugins are disabled by default.</p>
+<p>Edit files in that folder and click the plugin&#39;s <strong>Reload</strong> to test changes. Use
+<strong>Open folder</strong> to return to its source. Disabling a plugin stops it; <strong>Uninstall</strong>
+removes its files, including local code changes, while keeping settings and the
+separate plugin data directory. Back up edited code before uninstalling. Reinstalled
+plugins remain disabled until you enable them again. Plugins marked as requiring a
+restart apply changes after restarting RenpyLens. A plugin still used by another
+module or selected as a service provider must be released before uninstalling.</p>
+<p>To distribute a plugin, ZIP its directory with <code>plugin.json</code> at the archive root
+or inside one top-level folder. Recipients can use <strong>Install plugin</strong> to install it.</p>
+<h3 id="section-11">Create and check a project</h3>
+<p>In your own Python 3.11+ environment, run <code>python -m pip install ./python-sdk</code>
+from the bundled development kit root. The SDK runs independently of the application.</p>
+<pre><code class="language-bash">python -m renpylens_sdk create my-tool --id author.my-tool --template command
+python -m renpylens_sdk types my-tool
+python -m renpylens_sdk check my-tool
+python -m renpylens_sdk package my-tool dist/my-tool.zip
+</code></pre>
+<p>Templates are <code>application</code>, <code>text</code>, <code>translator</code>, <code>service</code>, <code>background</code>, <code>web</code> and <code>command</code>. <code>types</code> generates both <code>services_generated.py</code> and <code>services.d.ts</code>; use <code>--language python|typescript</code> and optional <code>--output</code> for another location. <code>check</code> validates the manifest, dependency ranges, entry point, UI resources and existing generated types without importing or running plugin code. Runtime contracts are exercised separately. The tool does not install plugin dependencies.</p>
+<p>Canonical service parameters, results, progress and events are generated from <code>services.json</code> and shipped with <code>py.typed</code>. <code>context.require(&#39;store.texts&#39;)</code> infers its method signatures. For custom Python services, import the generated <code>Services</code> facade and use <code>Services(context).require(&#39;author.my-tool.service&#39;)</code>. Web consumers import the generated declaration. Both outputs come from the manifest, with no second handwritten schema.</p>
+<p>Custom events use <code>Services(context).subscribe(&#39;author.my-tool.event&#39;, callback)</code> so their payload type also comes from the manifest.</p>
+<h2 id="section-12">Game extensions and Home buttons</h2>
+<p>The optional <a href="../plugins/renpy-tools/index.html">Ren’Py tools</a> and
+<a href="../plugins/rpgmaker-tools/index.html">RPG Maker MV/MZ tools</a> are complete
+external plugin sources, including controllers, game scripts, locales and React
+windows. On first launch, the portable release installs both tools in the profile&#39;s <code>plugins</code> directory with their toggles off.
+Host upgrades update verified, unmodified official copies and preserve local edits and uninstall choices.
+You can also import a plugin ZIP to update an existing installation. The offline kit includes
+both source examples under <code>plugins/</code>. Install the kit&#39;s workspace dependencies
+and build each example frontend to generate its <code>ui/</code> files.</p>
+<p>Add the following to an otherwise complete manifest:</p>
+<pre><code class="language-json">{
+  &quot;game_extensions&quot;: [{&quot;id&quot;:&quot;tools&quot;, &quot;engines&quot;:[&quot;renpy&quot;], &quot;root&quot;:&quot;game&quot;, &quot;entry&quot;:&quot;main.py&quot;}],
+  &quot;ui&quot;: {
+    &quot;windows&quot;: [{&quot;id&quot;:&quot;settings&quot;, &quot;name&quot;:&quot;My tools&quot;, &quot;entry&quot;:&quot;ui/index.html&quot;, &quot;capabilities&quot;:[&quot;services.call&quot;, &quot;events.subscribe&quot;]}],
+    &quot;home_actions&quot;: [{&quot;id&quot;:&quot;tools&quot;, &quot;name&quot;:&quot;My tools&quot;, &quot;window&quot;:&quot;settings&quot;}]
+  },
+  &quot;services&quot;: {&quot;requires&quot;:{&quot;game.extensions&quot;:&quot;&gt;=1.0.0,&lt;2.0.0&quot;, &quot;settings&quot;:&quot;&gt;=1.0.0,&lt;2.0.0&quot;}}
+}
+</code></pre>
+<p>Use <code>rpgmaker_mv</code> and/or <code>rpgmaker_mz</code> with a JavaScript entry for RPGM. An
+extension uses one engine runtime. The host validates resources inside the
+declared directory, stages fresh source and chooses the active game transport.
+Home buttons come from running contributions and reference declared windows.
+Stopping or failing a plugin removes its buttons and closes its windows.</p>
+<p>An action in <code>ui.actions</code> or <code>ui.home_actions</code> can declare
+<code>&quot;state&quot;:{&quot;game_setting&quot;:&quot;enabled&quot;}</code> to display “My tools: On/Off”. The field
+must be a boolean in <code>game_settings_schema</code>. The label follows the saved setting
+for the action&#39;s game, updates after configuration changes and game selection,
+and shows Off when there is no selected game or saved value. It represents the
+configured switch; game execution still requires an acknowledgement.</p>
+<p><code>context.require(&#39;game.extensions&#39;)</code> exposes:</p>
+<table>
+<thead>
+<tr>
+<th>Method</th>
+<th>Parameters</th>
+<th>Result</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>snapshot</code></td>
+<td><code>{}</code></td>
+<td>Selected <code>game</code>, <code>connection</code> (<code>disconnected</code>, <code>legacy</code>, <code>ready</code>), <code>session_id</code></td>
+</tr>
+<tr>
+<td><code>load</code></td>
+<td><code>extension_id</code>, <code>game_id</code></td>
+<td><code>{handle}</code> owned by this plugin generation and game session</td>
+</tr>
+<tr>
+<td><code>call</code></td>
+<td><code>handle</code>, <code>method</code>, <code>params</code></td>
+<td>Game entry&#39;s JSON result after execution</td>
+</tr>
+<tr>
+<td><code>unload</code></td>
+<td><code>handle</code></td>
+<td>Final JSON result after cleanup</td>
+</tr>
+</tbody></table>
+<p>Wait for <code>ready</code>, and reconcile on <code>game.extensions.changed</code>. <code>legacy</code> requires
+updating the Hook and restarting the game. The host directly receives execution
+acknowledgements, independently of the serialized plugin worker. Calls time out
+after five seconds; expired requests, old sessions and old handles are rejected.
+<code>game.extensions.event</code> carries <code>{plugin_id,handle,name,payload}</code>; filter owner
+and handle. The host discards events older than the last acknowledged sequence.
+Treat <code>session_id</code> as an opaque connection key. Reattaching releases previous
+game extensions and changes this key, even when the game process stays alive.</p>
+<p>A Python entry implements <code>activate(context)</code> returning an object with
+<code>call(method,params)</code> and <code>close()</code>. JavaScript exports <code>activate</code> returning the
+same interface. Execution runs on the game thread. Ren’Py exposes <code>context.renpy</code>;
+import shared UI/theme and read-only analysis through
+<code>renpylens_semantics.game_sdk</code>. RPGM runs in the game renderer with engine globals
+and a separate relative-module cache for each generation. Both contexts offer
+<code>defer(release)</code> and <code>emit(name,payload)</code>. RPGM also offers <code>theme</code>, child <code>scope()</code>,
+<code>listen(target,event,callback,capture)</code> and <code>replace(target,key,callback)</code>.
+Close the child scope before reconfiguring. Released wrappers become inert even
+if retained by another mod. Release screens/DOM, timers, listeners and temporary
+effects. Cleanup errors block reload/uninstall and retain files until restart.</p>
+<p>For a native Ren’Py toolbar, use <code>GameToolsUI</code> and <code>create_overlay</code> from the game
+SDK. They provide shared idle fading, hover/pressed states, pointer and drag cursors,
+and pointer capture. The header opens on hover; leaving the header, panel and their
+connecting gap closes the menu after <code>THEME[&#39;behavior&#39;][&#39;collapse_delay&#39;]</code> (0.6 seconds).
+Reentry or a captured drag cancels the close. Call <code>overlay.dismiss()</code> when removing the toolbar to release
+its cursor registrations and mouse grab; the game&#39;s cursor settings are preserved.</p>
+<p>The Ren’Py tools&#39; <code>game/renpy_auto_advance.py</code> shows how to control native
+auto-forward with <code>Preference</code>/<code>SetField</code>, retaining text/voice timing. Its toolbar
+reuses the shared button and slider controls, saves speed through a game event,
+and releases owned preferences on stop/reload without overwriting later game changes.</p>
+<p>Both tool plugins save <code>hide_name</code> and <code>hide_dialogue</code> in their per-game settings.
+The Home tool console selects feature availability (<code>features.text_visibility</code>
+for Ren’Py, <code>features.textVisibility</code> for RPGM); the in-game buttons update each
+choice independently through game events. Disabling the feature removes both
+buttons and restores the text, keeping the saved choices. Ren’Py&#39;s <code>game/renpy_text_visibility.py</code>
+and RPGM&#39;s <code>game/text_visibility.js</code> hide rendering while preserving source text
+and native dialogue processing, and restore it when the plugin stops or reloads.</p>
+<p>The public <code>renpylens_sdk.game_plugin.GameExtensionPlugin</code> helper manages a
+single extension and connection changes. See the two tool packages for its
+control service/event declarations. Validate your business fields in <code>options</code>.
+The <code>config</code> passed to <code>payload(game_id, config)</code> already contains this plugin&#39;s
+settings; read per-game values directly from <code>config.get(&#39;games&#39;, {}).get(game_id, {})</code>.
+Save changes through <code>context.config.for_game(game_id).patch(...)</code>; this preserves
+other games and plugins. Saved configuration is applied only after a game acknowledgement. Old tool options and
+explicitly unbound shortcuts migrate once; migration does not enable plugins.</p>
+<p>Declare commands and <code>ui.shortcuts</code> with <code>&quot;scope&quot;:&quot;game&quot;</code> to use shared shortcut
+settings and conflict checks. The desktop does not dispatch these commands;
+read bindings with <code>context.config.shortcuts()</code> and pass them to the game entry.
+Keys in the returned mapping are local shortcut IDs; an empty string means unbound. Ctrl/Meta keep
+their literal meaning on macOS. The optional <code>renpy.tools</code> contract is supplied
+by the external Ren’Py plugin; startup does not depend on it.</p>
+<p>Copy into the plugins directory → refresh → enable → select a connected game.
+Edit controller/game source and reload to test. Rebuild the package&#39;s <code>ui/</code> after
+frontend edits. Verify that connecting a game applies saved options and shortcut
+bindings; enabling while disconnected does not exercise <code>payload</code>. Test repeated
+disable/reload, then package and install a ZIP.
+Uninstall retains settings/data; reinstall stays disabled. Each package README
+contains its frontend build command. Translation and prefetch run independently.</p>
+<h2 id="section-13">Dialogue context in translation requests</h2>
+<p><code>BatchRequest.history</code> is an optional sequence of <code>TranslationHistoryEntry(source, translation=&#39;&#39;, character={})</code>.
+Pass it with <code>BatchRequest.from_texts(..., history=history)</code>. It is reference context and does not add items to the
+result or progress indices. The shared batch service preserves it through splitting, recovery and screen-text
+processing. Translation plugins receive these entries as <code>context.history</code>; plugins may choose how to use them.</p>
+<p><code>TranslationEntry.id</code> identifies an individual occurrence, including equal text. Supply <code>ids=</code> to preserve
+host identities; plain-text requests allocate separate local IDs. <code>BatchRequest.histories</code> optionally supplies
+one frozen prefix per item (<code>context.histories</code> in translator plugins); otherwise the batch uses <code>history</code>.
+Recovery starts with the prefix of its first remaining item, including intervening cached dialogue.
+Forward IDs and per-item histories when delegating. A returned <code>history_index</code> refers to its owner&#39;s prefix.</p>
+<p>Treat the supplied history as fixed context for its item. Keep route histories
+separate and keep predicted lines out of reading history. Offline bulk translation,
+arbitrary Workbench entries and standalone OCR do not inherit live history.</p>
+<p>Use the captured game, language, text ID and version for edits and deletes.
+Workbench text commands receive the selection in <code>context.ids</code>. Use
+<code>texts.delete_entry</code> with the entry ID and version so a late write cannot restore
+the deleted entry.</p>
+<h2 id="section-14">Translation typography and fonts</h2>
+<p><code>TranslationEntry.token_values</code> (also <code>TextEntry.token_values</code>) defaults to <code>{}</code>. It maps source tokens to current example values so providers can understand dynamic text while returning the original tokens. Use <code>BatchRequest.from_texts(..., token_values=[...])</code> to forward these examples; values are per item and are never part of the output.</p>
+<p><code>TranslationEntry.typography</code> defaults to <code>{}</code>. It carries a base <code>font</code>, an optional
+<code>speaker_font</code>, <code>font_group</code> fallback references, and <code>spans</code> with <code>start</code>, <code>end</code>, and
+<code>font</code>. Font references use opaque host IDs. Every range is a Unicode code-point
+half-open interval, including across supplementary characters; convert offsets
+when using JavaScript strings or Qt cursors. Text and translations remain plain text.</p>
+<p>Pass <code>typographies=</code> to <code>BatchRequest.from_texts</code>. Results expose
+<code>BatchResult.style_spans[index]</code>; progress and plugin <code>TranslationResult</code> accept
+<code>style_spans</code> too. Forward these fields with IDs, histories and name updates.
+Old providers can return only text: the host then applies the base font.
+Repository writes use the captured text version; manual edits discard local ranges.
+Font configuration does not change translation cache identities.</p>
+<p>Preserve dynamic placeholders. If local styles are unavailable, return otherwise
+valid translations and let the host use its base font.</p>
+<p>The public <code>fonts</code> service provides <code>fonts.catalog</code>, <code>fonts.download</code>, <code>fonts.cancel</code>, <code>fonts.status</code>,
+<code>fonts.system</code>, <code>fonts.check</code>, <code>fonts.preview</code>, <code>fonts.game_fonts</code> and <code>fonts.classify</code>. Declare the service
+dependency to use it. Call <code>fonts.download</code> only after a user action; the host controls
+pinned URLs, hashes, licenses and storage. <code>fonts.preview</code> uses the overlay&#39;s Qt renderer
+and reports actual glyph sources and readiness. <code>fonts.check</code> verifies the fixed target
+language set and the declared fallback chain, not all Unicode. System selections
+contain family and face names from <code>fonts.system</code>; game resources and classifications use
+font IDs, never arbitrary paths. <code>fonts.classify</code> saves a per-game correction (<code>&quot;&quot;</code> restores
+automatic classification). <code>fonts.changed</code> invalidates resource and preview state.
+See <a href="../assets/fonts/catalog.json">the pinned catalog</a> and its adjacent licenses.</p>
+<h2 id="section-15">Automatic proper names</h2>
+<p>If automatic collection is unavailable, saved mappings and manual profiles remain
+available. Translation plugins receive <code>context.extract_names</code> and
+<code>context.collect_name_translations</code> and may return typed
+<code>TranslationResult.name_updates</code> for successful items. When forwarding a request
+or result, keep these flags, <code>entity_protocol</code> and its item and history indices.
+Indices are zero based. Respect the original-name preference for personal names
+when collection of their translations is disabled. Text-only providers remain
+supported.</p>
+<p>Use the character API to edit profiles. Send only changed fields and validate
+the expected revision, especially when editing aliases or manual notes. Preserve
+a user&#39;s newer changes if a response arrives against an old version.</p>
+<p>Workbench <code>texts.clear</code> enables <code>include_names</code> by default; disabling it preserves the glossary.
+The storage SDK&#39;s <code>repository.clear(include_names=True)</code> opts into the same cleanup; omitting the flag
+keeps its existing text-only behavior. Glossary cleanup removes whole automatic profiles for the game,
+including all language translations and notes. Profiles with manual names, translations, notes, gender
+or classification remain unless <code>include_manual=True</code>. Requests started before cleanup cannot
+recreate removed profiles. Text cleanup remains scoped to the selected target language.</p>
+<h2 id="section-16">Process texts in a page or command</h2>
+<p>To trigger text processing from an embedded page, add the <code>commands.run</code> capability to the <a href="../examples/react-panel/index.html">React text browser</a> and call <code>host.commands.run(commandId)</code> for a declared command. The command can declare <code>workbench</code> in <code>services.requires</code>, iterate <code>context.texts.iter_entries(&#39;cached&#39;)</code> and save through <code>context.translations.apply</code>, as in the <a href="../examples/text-roundtrip/index.html">Workbench text round-trip</a>. The host captures the game, language and scope generation when the command starts. <code>current</code>, <code>cached</code> and <code>full</code> snapshots use that captured context. Full scans remain a Workbench and engine capability. Legacy commands cancel on game or language changes. Explicitly captured commands retain their original target.</p>
+<p>An ordinary service, event callback or background task opens its target explicitly:</p>
+<pre><code class="language-python">from renpylens_sdk import TranslationResult
+
+with context.texts.open(&#39;installation-id&#39;, &#39;Chinese&#39;) as texts:
+    for rows in texts.iter_entries(batch_size=100):
+        results = [TranslationResult(row[&#39;id&#39;], &#39;New translation&#39;, row[&#39;source&#39;]) for row in rows]
+        texts.apply(results)
+</code></pre>
+<p>Declare <code>store.texts</code>. The SDK owns the repository and snapshot handles, adds entry IDs and character context, and obtains the write scope. This repository remains on its fixed target when the UI switches. <code>texts.characters</code> exposes the same character service methods used by bundled features. Selected-entry helpers need a command context. Native file dialogs are available independently through context.ui; opening a repository does not select a game in the UI.</p>
+<p>Use <code>texts.missing_entry_ids(ids)</code> to check up to 2,000 exact occurrence IDs in one call without loading their source/context records. The result contains the absent IDs in that repository&#39;s game and language.</p>
+<p><a id="protected-translation"></a></p>
+<h2 id="section-17">Translate and save protected results</h2>
+<p>Extend a Workbench command by declaring <code>settings</code>, <code>translation.batch</code> and <code>store.texts</code>. Keep the entry IDs and versions captured before requesting translation.</p>
+<pre><code class="language-python">from renpylens_sdk import TranslationResult
+from renpylens_sdk.translation_types import BatchRequest
+
+with context.texts.open(context.game_id, context.target_lang) as texts, context.translations.open(&#39;openai&#39;) as translator:
+    for rows in texts.iter_entries(batch_size=100):
+        versions = {row[&#39;id&#39;]: row[&#39;version&#39;] for row in rows}
+        request = BatchRequest.from_texts(
+            [row[&#39;source&#39;] for row in rows], target_lang=context.target_lang,
+            characters=[row[&#39;character&#39;] for row in rows], ids=[row[&#39;id&#39;] for row in rows])
+        result = translator.translate_batch(request, on_progress=lambda value: context.log(value.state))
+        accepted = [TranslationResult(row[&#39;id&#39;], value, row[&#39;source&#39;])
+                    for index, (row, value) in enumerate(zip(rows, result.translations))
+                    if value and index not in result.failures and index not in result.pending]
+        texts.apply(accepted, expected_versions=versions)
+</code></pre>
+<p>The only batch operation is <code>translate_batch(request, *, on_progress=None) -&gt; BatchResult</code>. Its translations, failures and pending indices retain input correspondence; a request error may coexist with valid results. Preserve successful entries. Quality and placeholder rules are shared with the host, and failed entries cannot become cached translations. <code>fill_missing</code> preserves existing translations; <code>replace_machine</code> can replace machine values. Manual edits remain protected, and stale expected versions return <code>EDIT_CONFLICT</code>.</p>
+<p><code>context.translations.providers()</code> requires <code>translation</code> and lists built-in, configured and enabled plugin providers. To route by sentence length, group entries by the desired provider and call <code>context.translations.translate_batch(request, provider_id=...)</code> for each group. Match results back to the original entry IDs. When trying a fallback provider, forward the same entry metadata and retry only entries that did not complete. Preserve successful translations and their name updates and style spans. Direct and indirect self-delegation return <code>REENTRANT_CALL</code>.</p>
+<p>For a newly captured interface entry, <code>store.texts</code> supports <code>texts.commit_machine(..., create_missing=True, expected_versions={entry_id: None})</code>: atomically create the record with the completed translation only if the ID is still absent. Existing or deleted entries, stale scopes and manual edits remain protected. This avoids requiring a source-only disk commit before starting a request.</p>
+<p>An optional <code>on_progress</code> callback opts into <code>notify_accepted</code> and receives <code>{&quot;accepted&quot;: {entry_id: translation}}</code> after complete values pass quality/version checks and their SQL writes succeed, before the durable commit finishes. Direct JSON callers set <code>notify_accepted=True</code>. <code>translation.live.interfaces_typed</code> forwards these as <code>{&quot;ready&quot;: {request_key: translation}}</code> for immediate display. These are complete results, not model stream fragments; the method still waits for persistence and reports any write failure. Never treat this notification as a successful disk commit.</p>
+<h2 id="section-18">Recognize an image</h2>
+<p>Declare <code>ocr.recognition</code> and <code>kernel.resources</code>:</p>
+<pre><code class="language-python">blocks = context.ocr.recognize(png_bytes, settings, progress=lambda done, total, message: context.log(message))
+</code></pre>
+<p>The public OCR client creates and releases the scoped image handle, converts results to <code>OcrBlock</code>, and preserves structured service errors (<code>OCR_ERROR</code> becomes <code>OcrError</code>). It also accepts a cancellation signal. Resource reads return one bounded base64 block; there is no offset/limit resource protocol.</p>
+<p><a id="background-tasks"></a></p>
+<h2 id="section-19">Subscribe and run background work</h2>
+<p>For dialogue-specific work, start from the <a href="../examples/current-text/index.html">current text subscriber</a>. To process another event, declare it in <code>subscribes</code>, enqueue its payload with <code>context.subscribe(&#39;session.message&#39;, callback)</code> and process it in the task context supplied by <code>context.spawn(operation)</code>. Tasks belong to the plugin generation. Open an explicit repository inside a task when writing game data, and check <code>task.cancelled</code> in long loops. <code>spawn</code> returns a cancellation function. Register file handles and other cleanup with <code>context.defer</code>. The host drains tasks before calling <code>deactivate</code> and running deferred releases once in reverse order, including after another cleanup fails.</p>
+<h2 id="section-20">Cancel and observe service requests</h2>
+<p>Python clients share <code>.service</code>, <code>.providers()</code> and <code>call(method, params, *, provider=None, cancel=None, on_progress=None)</code>. <code>cancel</code> only needs <code>is_set()</code>, such as <code>threading.Event</code>. Progress values follow the method contract; provider handlers can send them with <code>context.report_progress(value)</code>. Workbench task progress uses <code>context.progress(done, total, message)</code>.</p>
+<p>Web clients use the same service and method names:</p>
+<pre><code class="language-typescript">const controller = new AbortController();
+await host.services.require(&#39;translation.batch&#39;).call(&#39;translate_batch&#39;, params, {
+  signal: controller.signal,
+  onProgress(value) { console.log(value.index, value.text); }
+});
+</code></pre>
+<p><code>provider</code> selects a multi-provider extension. Signals and callbacks stay outside JSON parameters. Requests belong to the authenticated plugin generation and page instance. Closing a page, stopping a plugin or timing out cancels its calls and removes progress listeners; late messages are discarded. Callbacks execute outside the RPC reader and global locks and may call another service. If a Python progress callback raises, the request is cancelled and drained before the error is returned. An unresponsive worker is reclaimed after the cancellation grace period. Errors expose <code>code</code>, <code>message</code> and <code>details</code> through <code>ServiceError</code>.</p>
+<h2 id="section-21">Runtime and public services</h2>
+<p>The host is a small kernel plus bundled and external plugins. Bundled plugins are enabled by default and can run in-process; external plugins always use one supervised process per plugin generation. Both use the same service schemas, dependency resolution and lifetime rules. External plugins can explicitly replace foundational services as well as extend providers and tools.</p>
+<p>See the <a href="../protocol/plugin.json">plugin manifest</a>, <a href="../protocol/services.json">public services and events</a> and <a href="../protocol/plugin-ui.json">UI schema</a>. Read the <a href="plugin-protocol.html">wire protocol</a> for native implementations and the <a href="plugin-licensing.html">licensing notes</a> before distributing code.</p>
+<pre><code class="language-json">{
+  &quot;id&quot;:&quot;author.tool&quot;, &quot;name&quot;:&quot;My tool&quot;, &quot;version&quot;:&quot;1.0.0&quot;,
+  &quot;entrypoint&quot;:&quot;plugin:Plugin&quot;, &quot;requires_host&quot;:&quot;&gt;=2.0.0,&lt;3.0.0&quot;,
+  &quot;services&quot;: {
+    &quot;provides&quot;:{&quot;author.tool.inspect&quot;:{&quot;version&quot;:&quot;1.0.0&quot;,&quot;methods&quot;:{
+      &quot;length&quot;:{&quot;params&quot;:{&quot;type&quot;:&quot;object&quot;,&quot;properties&quot;:{&quot;text&quot;:{&quot;type&quot;:&quot;string&quot;}},&quot;required&quot;:[&quot;text&quot;],&quot;additionalProperties&quot;:false},&quot;result&quot;:{&quot;type&quot;:&quot;integer&quot;}}
+    }}},
+    &quot;requires&quot;:{}
+  }
+}
+</code></pre>
+<pre><code class="language-python">class Plugin:
+    def activate(self, context):
+        context.provide(&#39;author.tool.inspect&#39;, {&#39;length&#39;:lambda p:len(p[&#39;text&#39;])})
+        context.defer(self.release)
+    def release(self):
+        pass
+    def deactivate(self):
+        pass
+</code></pre>
+<p>Use <code>context.require(service).call(method, params)</code> for declared dependencies, <code>context.emit</code>/<code>subscribe</code> for typed events and <code>context.spawn</code> for cancellable background work. JSON values only cross services. The host validates parameters/results and binds caller identity, request generation and resource handles. A completed request is not a background capability.</p>
+<p>For a canonical service, declare its name with <code>{}</code> under <code>services.provides</code>; the host uses its exact current contract. Foundational service replacement is an advanced integration: bindings are kernel-managed configuration, and the normal plugin page does not expose a binding editor. Stage a binding through the kernel management interface, then restart. Migration and health checks confirm it; failure opens recovery with the previous binding/data retained. Reloadable providers/tools stop tasks and release resources before replacement.</p>
+<p>If task draining or a resource release fails, <code>PLUGIN_CLEANUP</code> blocks repeated reload, re-enable, dependent activation and replacement installation until restart. Releases run once and remaining releases are still attempted. Restart after fixing the resource owner; the host does not retry a failed cleanup in the same run.</p>
+<h3 id="section-22">Replacing settings</h3>
+<p>Require <code>kernel.configuration</code> and use its <code>snapshot</code> and <code>commit</code> methods for the host configuration. Keep business validation and <code>locale.get</code> in your provider. Never maintain or write another complete <code>config.json</code> snapshot:</p>
+<pre><code class="language-python">configuration = context.require(&#39;kernel.configuration&#39;)
+snapshot = configuration.call(&#39;snapshot&#39;)
+result = configuration.call(&#39;commit&#39;, {
+    &#39;fields&#39;: {&#39;ui_theme&#39;: &#39;light&#39;},
+    &#39;expected_revision&#39;: snapshot[&#39;revision&#39;],
+})
+</code></pre>
+<p>Both methods return <code>{values, revision}</code>. <code>CONFIG_CONFLICT</code> means the snapshot is stale: read again and reconcile the fields. A failed write changes nothing. The binding fields <code>plugin_service_bindings</code>, <code>plugin_pending_bindings</code> and <code>plugin_binding_error</code> are kernel-only (<code>CONFIG_READ_ONLY</code>). <code>settings.changed</code> belongs to the kernel, with committed <code>{fields, revision}</code>; do not emit it yourself or synchronously reread settings inside a subscriber. Apply the event fields to your local snapshot. Revisions reset when the host restarts. The <code>settings-provider</code> example is independently runnable through the public SDK and intentionally uses minimal validation and English locale metadata; production replacements supply their complete validation and catalogs.</p>
+<p><code>settings.patch</code> also accepts optional <code>expected_revision</code>; a replacement forwards it unchanged to <code>commit</code> when supplied. Existing callers can keep submitting only <code>fields</code>. Plugin management uses the revision to avoid overwriting a concurrently edited plugin configuration map; desktop command names and result structures stay the same.</p>
+<p>Source plugins use <code>runtime.kind: &quot;python&quot;</code> (the default). Python native extensions use that same worker and declare <code>python_abi</code> and supported <code>platforms</code>. Rust/C++ plugins use <code>runtime.kind: &quot;executable&quot;</code> and platform-keyed <code>targets</code> containing package-relative programs. No shell or automatic dependency installation is involved. See the <a href="plugin-native.html">native plugin guide</a> for build requirements and the <a href="plugin-protocol.html">protocol guide</a> for conformance tests.</p>
+<p>Generate custom Web service types with:</p>
+<pre><code class="language-bash">python -m renpylens_sdk types path/to/plugin --language typescript --output path/to/frontend/services.d.ts
+</code></pre>
+<p>Import that declaration, then call <code>host.services.require(&quot;author.tool.inspect&quot;).call(&quot;length&quot;, {text:&quot;Hello&quot;})</code>. Parameters and results are inferred from the manifest; callers cannot assert another return type. Web errors expose <code>ServiceError.code</code>, <code>.message</code> and <code>.details</code>.</p>
+<h2 id="section-23">Plugin layout</h2>
+<pre><code class="language-text">my.plugin/
+  plugin.json
+  plugin.py
+  resources/          # optional bundled assets
+  panel/              # optional built frontend
+</code></pre>
+<p>Use a stable, namespaced plugin ID. It must start with a letter or number and may
+also contain <code>.</code>, <code>_</code>, and <code>-</code>. The entry point is <code>module:Class</code>; its class must
+have a no-argument constructor.</p>
+<pre><code class="language-json">{
+  &quot;id&quot;: &quot;author.my-plugin&quot;,
+  &quot;name&quot;: &quot;My plugin&quot;,
+  &quot;version&quot;: &quot;1.0.0&quot;,
+  &quot;entrypoint&quot;: &quot;plugin:Plugin&quot;,
+  &quot;description&quot;: &quot;Translate dialogue through my service.&quot;,
+  &quot;usage&quot;: &quot;Configure the endpoint, enable the plugin, then select its engine.&quot;,
+  &quot;translators&quot;: [{ &quot;id&quot;: &quot;main&quot;, &quot;name&quot;: &quot;My service&quot; }],
+  &quot;commands&quot;: [{ &quot;id&quot;: &quot;process&quot;, &quot;name&quot;: &quot;Process texts&quot; }],
+  &quot;services&quot;: {&quot;requires&quot;: {&quot;workbench&quot;: &quot;&gt;=1.0.0&quot;}},
+  &quot;settings&quot;: [
+    { &quot;id&quot;: &quot;endpoint&quot;, &quot;label&quot;: &quot;Endpoint&quot;, &quot;type&quot;: &quot;text&quot;, &quot;default&quot;: &quot;&quot; },
+    { &quot;id&quot;: &quot;api_key&quot;, &quot;label&quot;: &quot;API key&quot;, &quot;type&quot;: &quot;password&quot;, &quot;default&quot;: &quot;&quot; }
+  ]
+}
+</code></pre>
+<p><code>description</code>, <code>usage</code>, <code>template</code>, <code>locales</code>, <code>translators</code>,
+<code>commands</code>, <code>settings</code>, and <code>ui</code> are optional. Discovery reads only <code>plugin.json</code>;
+it does not import Python code. Declare only features implemented by the
+entry-point class; a single class may inherit both <code>TranslatorPlugin</code> and
+<code>CommandPlugin</code>.</p>
+<p>Localized manifest text belongs under <code>locales.&lt;locale&gt;</code>. Supported keys include
+<code>name</code>, <code>description</code>, <code>usage</code>, and <code>settings.&lt;field-id&gt;.label</code>.</p>
+<h2 id="section-24">Translation engines</h2>
+<p>Declare each engine in <code>translators</code>. Its full host ID becomes
+<code>plugin:&lt;plugin-id&gt;:&lt;translator-id&gt;</code>.</p>
+<pre><code class="language-python">from renpylens_sdk import TranslatorPlugin, TranslationResult, to_dict
+
+
+class Plugin(TranslatorPlugin):
+    def translate_batch(self, entries, context):
+        response = context.http.post(
+            context.settings[&quot;endpoint&quot;],
+            headers={&quot;Authorization&quot;: f&quot;Bearer {context.settings[&#39;api_key&#39;]}&quot;},
+            json={
+                &quot;source_lang&quot;: context.source_lang,
+                &quot;target_lang&quot;: context.target_lang,
+                &quot;game_title&quot;: context.game_title,
+                &quot;entries&quot;: [to_dict(entry) for entry in entries],
+            },
+        )
+        return [
+            TranslationResult(row[&quot;id&quot;], row[&quot;translation&quot;])
+            for row in response.json()[&quot;translations&quot;]
+        ]
+</code></pre>
+<p>Return exactly one result for every input ID. Do not change IDs, merge entries,
+or remove RenpyLens placeholders such as <code>⟦RL_V_1⟧</code>. Results pass the host&#39;s
+placeholder and quality checks.</p>
+<p><code>TextEntry</code> provides <code>id</code>, <code>source</code>, <code>translation</code>, <code>speaker</code>, <code>entry_type</code>,
+<code>character_id</code>, and <code>character</code>. <code>TranslationResult</code> provides <code>id</code>,
+<code>translation</code>, and optional <code>source</code>.</p>
+<p><code>character</code> contains the speaker profile and optional <code>mentioned_characters</code>, a
+list of profiles whose original names appear in this entry&#39;s source. These
+profiles provide types, translations and notes for people, places, organizations,
+named objects and terms; they do not change the entry&#39;s speaker.</p>
+<h2 id="section-25">Workbench commands</h2>
+<p>The example below uses the legacy Workbench scope. New commands can declare <code>application</code>, <code>game</code> or <code>text</code> scope as described above; implement the same <code>run</code> method:</p>
+<pre><code class="language-python">from renpylens_sdk import CommandPlugin, TranslationResult
+
+
+class Plugin(CommandPlugin):
+    def run(self, command_id, context):
+        if command_id != &quot;process&quot;:
+            raise ValueError(f&quot;Unknown command: {command_id}&quot;)
+
+        suffix = str(context.inputs.get(&quot;suffix&quot;, &quot;&quot;))
+        written = 0
+        for batch in context.texts.iter_entries(&quot;cached&quot;, batch_size=200):
+            context.check_cancelled()
+            results = [
+                TranslationResult(entry.id, entry.translation + suffix, entry.source)
+                for entry in batch
+                if entry.translation
+            ]
+            if results:
+                written += context.translations.apply(
+                    results, mode=&quot;replace_machine&quot;
+                )[&quot;written&quot;]
+            context.progress(written, 0, f&quot;Updated {written}&quot;)
+        return {&quot;written&quot;: written}
+</code></pre>
+<p>Text snapshot scopes:</p>
+<table>
+<thead>
+<tr>
+<th>Scope</th>
+<th>Contents</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>current</code></td>
+<td>Selected Workbench entry</td>
+</tr>
+<tr>
+<td><code>cached</code></td>
+<td>All cached entries for the current game and target language</td>
+</tr>
+<tr>
+<td><code>full</code></td>
+<td>Full supported-game scan plus cached translations</td>
+</tr>
+</tbody></table>
+<p><code>iter_entries()</code> returns an immutable snapshot in batches of 1–2000 entries.
+Check <code>context.capabilities[&quot;full_scan&quot;]</code> before relying on <code>full</code>.</p>
+<p>Use <code>context.translations.providers()</code> to list built-in, configured and plugin providers. Call <code>translate_batch(request, provider_id=...)</code> to select one without changing the active engine. Declare <code>translation</code>, <code>settings</code> and <code>translation.batch</code> for these operations. Commands using implicit snapshots and writes also declare <code>workbench</code>.</p>
+<p>Use <code>apply(results, mode)</code> to write validated results. <code>fill_missing</code> is the
+default; <code>replace_machine</code> may replace machine translations. Manual edits are
+always preserved. A single call accepts at most 2000 results.</p>
+<h2 id="section-26">Plugin context</h2>
+<p>RenpyLens creates <code>PluginContext</code> for each operation:</p>
+<table>
+<thead>
+<tr>
+<th>Member</th>
+<th>Purpose</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>settings</code>, <code>inputs</code></td>
+<td>Saved settings and temporary command inputs</td>
+</tr>
+<tr>
+<td><code>game_id</code>, <code>game_title</code></td>
+<td>Current game identity</td>
+</tr>
+<tr>
+<td><code>source_lang</code>, <code>target_lang</code></td>
+<td>Current language scope</td>
+</tr>
+<tr>
+<td><code>characters</code></td>
+<td>Current character metadata</td>
+</tr>
+<tr>
+<td><code>translator_id</code></td>
+<td>Selected translator declared by this plugin</td>
+</tr>
+<tr>
+<td><code>resource_dir</code></td>
+<td>Path to installed plugin files; treat it as read-only</td>
+</tr>
+<tr>
+<td><code>data_dir</code></td>
+<td>Persistent private data directory</td>
+</tr>
+<tr>
+<td><code>timeout</code></td>
+<td>Host API timeout in seconds</td>
+</tr>
+<tr>
+<td><code>cancelled</code>, <code>check_cancelled()</code></td>
+<td>Cooperative cancellation</td>
+</tr>
+<tr>
+<td><code>http.get/post/request()</code></td>
+<td>Synchronous HTTP with bounded timeout</td>
+</tr>
+<tr>
+<td><code>config</code>, <code>config.for_game(id)</code></td>
+<td>Read, patch and subscribe to this plugin&#39;s own settings</td>
+</tr>
+<tr>
+<td><code>session</code></td>
+<td>Games, current session and visible-text state/events</td>
+</tr>
+<tr>
+<td><code>tasks</code></td>
+<td>Start commands and inspect/cancel independent task handles</td>
+</tr>
+<tr>
+<td><code>ui.choose_file()</code></td>
+<td>Host file dialog, available independently of Workbench</td>
+</tr>
+<tr>
+<td><code>choose_file()</code></td>
+<td>Legacy interactive-command file dialog; prefer <code>ui.choose_file()</code></td>
+</tr>
+<tr>
+<td><code>progress()</code></td>
+<td>Task progress update</td>
+</tr>
+<tr>
+<td><code>log()</code></td>
+<td>Structured application log entry</td>
+</tr>
+<tr>
+<td><code>media.submit(candidates)</code></td>
+<td>Submit artwork candidates for the current game&#39;s gallery</td>
+</tr>
+</tbody></table>
+<p>Use <code>context.data_dir</code> for persistent plugin data. Do not write into the install
+directory or access the RenpyLens database directly.</p>
+<p><code>game_id</code> identifies one installation version. Grouping installations under a
+library work does not merge translation caches, character data, or plugin
+contexts. Media submitted for the current installation appears in the work’s
+gallery with its version attribution; grouping grants no additional access.</p>
+<h3 id="section-27">Cover and gallery candidates</h3>
+<p>Commands and UI Python backends can submit up to 100 <code>MediaCandidate</code> objects per
+call. The host assigns the plugin source and current game, validates images and
+stores originals and thumbnails. Submission does not change the cover or source
+bindings. The user selects a candidate in <strong>Details → Gallery</strong>. Users can also
+delete an image there; refreshing or resubmitting a dismissed candidate does not restore it.</p>
+<pre><code class="language-python">from renpylens_sdk import MediaCandidate
+
+context.media.submit([
+    MediaCandidate(url=&quot;https://example.org/cover.jpg&quot;, kind=&quot;cover&quot;, label=&quot;Cover&quot;),
+    MediaCandidate(path=&quot;images/menu.png&quot;, location=&quot;resources&quot;, kind=&quot;local_menu&quot;),
+    MediaCandidate(path=&quot;screenshots/scene.png&quot;, location=&quot;data&quot;, kind=&quot;screenshot&quot;),
+])
+</code></pre>
+<p>Use exactly one HTTPS <code>url</code> or relative <code>path</code>. Paths are restricted to this
+plugin&#39;s resource or data directory. Supported kinds are <code>cover</code>, <code>release_cover</code>,
+<code>screenshot</code>, and <code>local_menu</code>. An optional stable <code>id</code> updates only that plugin&#39;s
+candidate. Cancelled or expired contexts reject submissions.
+Check <code>context.capabilities[&quot;media_submit&quot;]</code> before submitting media in this context.</p>
+<p>Mark source text, translations, prompts, or response bodies as sensitive logs:</p>
+<pre><code class="language-python">context.log(response_text, level=&quot;DEBUG&quot;, body=True)
+context.log(&quot;Service ready&quot;, event=&quot;service.ready&quot;, details={&quot;count&quot;: 3})
+</code></pre>
+<p>Levels are <code>DEBUG</code>, <code>INFO</code>, <code>WARNING</code>, and <code>ERROR</code>.
+Ordinary errors retain content-free code locations by default. <code>body=True</code> and
+<code>DEBUG</code> records are collected only during the host&#39;s temporary ten-minute detail
+recording session; saved legacy diagnostic preferences do not start recording.
+The host supplies plugin identity and invocation correlation. Keep dialogue,
+prompts, responses, and other free-form content out of ordinary <code>details</code>.
+Use <strong>Export diagnostics</strong> in the log page to export the selected and previous
+run, including state snapshots, independently of the current viewing filters.
+Import and raise <code>PluginError</code> for an expected failure that should be shown to
+the user; unexpected exceptions are logged by the host.</p>
+<h2 id="section-28">Settings and command inputs</h2>
+<p>Plugin fields support <code>text</code>, <code>password</code>, <code>integer</code>, <code>number</code>, <code>boolean</code>, <code>choice</code>,
+<code>textarea</code>, <code>multiselect</code>, <code>slider</code>, and <code>managed_choice</code>. Numeric fields accept
+<code>min</code>, <code>max</code>, and <code>step</code>; fields may also define <code>required</code>, <code>hint</code>, and <code>options</code>.</p>
+<p>Persistent values belong in top-level <code>settings</code>. Temporary values belong in
+<code>commands[].inputs</code> and are available through <code>context.inputs</code> only while that
+command runs.</p>
+<pre><code class="language-json">{
+  &quot;commands&quot;: [{
+    &quot;id&quot;: &quot;process&quot;,
+    &quot;name&quot;: &quot;Process texts&quot;,
+    &quot;inputs&quot;: [
+      { &quot;id&quot;: &quot;suffix&quot;, &quot;label&quot;: &quot;Suffix&quot;, &quot;type&quot;: &quot;text&quot;, &quot;default&quot;: &quot;&quot; }
+    ]
+  }]
+}
+</code></pre>
+<h2 id="section-29">Declarative UI</h2>
+<p>Use a declarative page when standard controls and task results are sufficient.
+It runs inside the main window and requires no JavaScript build.</p>
+<pre><code class="language-json">{
+  &quot;ui&quot;: {
+    &quot;pages&quot;: [{
+      &quot;id&quot;: &quot;tools&quot;,
+      &quot;name&quot;: &quot;My tools&quot;,
+      &quot;capabilities&quot;: [&quot;settings.read&quot;, &quot;settings.write&quot;, &quot;commands.run&quot;],
+      &quot;command&quot;: &quot;process&quot;,
+      &quot;content&quot;: [
+        { &quot;type&quot;: &quot;group&quot;, &quot;label&quot;: &quot;Options&quot;, &quot;children&quot;: [
+          { &quot;type&quot;: &quot;field&quot;, &quot;field&quot;: &quot;endpoint&quot; },
+          { &quot;type&quot;: &quot;field&quot;, &quot;source&quot;: &quot;inputs&quot;, &quot;field&quot;: &quot;suffix&quot; }
+        ]},
+        { &quot;type&quot;: &quot;row&quot;, &quot;children&quot;: [
+          { &quot;type&quot;: &quot;command&quot;, &quot;label&quot;: &quot;Run&quot; },
+          { &quot;type&quot;: &quot;cancel&quot; }
+        ]},
+        { &quot;type&quot;: &quot;progress&quot; },
+        { &quot;type&quot;: &quot;results&quot; }
+      ]
+    }]
+  }
+}
+</code></pre>
+<p>Available layout nodes are <code>group</code>, <code>row</code>, <code>column</code>, <code>collapse</code>, and <code>tabs</code>.
+Content nodes are <code>field</code>, <code>command</code>, <code>cancel</code>, <code>summary</code>, <code>progress</code>, <code>texts</code>,
+<code>results</code>, and <code>preview</code>. <code>visibleWhen</code> and <code>disabledWhen</code> compare a setting or
+command input with a literal value; arbitrary expressions are not supported.</p>
+<p>Use <code>ui.pages</code> for sidebar pages and <code>ui.panels</code> for Workbench panels. Both use
+the same content nodes. Use <code>ui.toolbar</code> for command shortcuts.</p>
+<h2 id="section-30">Custom Web windows</h2>
+<p>Custom HTML/React can appear in a sidebar page using an isolated iframe (<code>ui.pages</code> with <code>entry</code>) or a restricted independent WebView (<code>ui.windows</code>). Both use the same Web SDK and shared UI. Interface IDs are unique across pages, panels and windows.</p>
+<pre><code class="language-json">{
+  &quot;ui&quot;: {
+    &quot;windows&quot;: [{
+      &quot;id&quot;: &quot;editor&quot;,
+      &quot;name&quot;: &quot;My editor&quot;,
+      &quot;entry&quot;: &quot;panel/index.html&quot;,
+      &quot;capabilities&quot;: [&quot;texts.read&quot;, &quot;settings.read&quot;]
+    }]
+  }
+}
+</code></pre>
+<p>Window capabilities:</p>
+<table>
+<thead>
+<tr>
+<th>Capability</th>
+<th>APIs</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>settings.read</code></td>
+<td><code>host.settings.get()</code></td>
+</tr>
+<tr>
+<td><code>settings.write</code></td>
+<td><code>host.settings.patch()</code>; also requires <code>settings.read</code></td>
+</tr>
+<tr>
+<td><code>commands.run</code></td>
+<td><code>host.commands.run()</code>, <code>host.tasks.*</code></td>
+</tr>
+<tr>
+<td><code>texts.read</code></td>
+<td><code>host.texts.query()</code>, <code>host.texts.locate()</code></td>
+</tr>
+<tr>
+<td><code>changes.preview</code></td>
+<td><code>host.changes.preview()</code></td>
+</tr>
+<tr>
+<td><code>changes.write</code></td>
+<td><code>host.changes.commit()</code></td>
+</tr>
+<tr>
+<td><code>services.call</code></td>
+<td><code>host.services.require(service).call(method, params)</code></td>
+</tr>
+<tr>
+<td><code>events.subscribe</code></td>
+<td><code>host.events.subscribe(name, callback)</code></td>
+</tr>
+</tbody></table>
+<p>The host binds every call to the installed plugin and window. Tasks and previews
+cannot be accessed across plugins or interfaces.</p>
+<p>Use <code>host.context()</code>, <code>host.describe()</code>, <code>host.subscribe()</code>, and
+<code>host.followTheme()</code> for context and lifecycle updates. <code>host.onClose()</code>,
+<code>host.guardClose()</code>, and <code>host.close()</code> coordinate native window closing.</p>
+<p>For React, use <code>@renpylens/ui</code> and <code>@renpylens/web-sdk/react</code>:</p>
+<pre><code class="language-jsx">import { createRoot } from &quot;react-dom/client&quot;;
+import { PluginProvider, DeclarativePanel } from &quot;@renpylens/web-sdk/react&quot;;
+import &quot;@renpylens/ui/styles.css&quot;;
+import definition from &quot;./definition.json&quot;;
+
+createRoot(document.getElementById(&quot;root&quot;)).render(
+  &lt;PluginProvider definition={definition}&gt;
+    &lt;DeclarativePanel /&gt;
+  &lt;/PluginProvider&gt;,
+);
+</code></pre>
+<p><code>PluginProvider</code> follows theme, locale, scope, tasks, and settings; it also
+handles debounced saves and close guards. For custom layouts, use
+<code>SettingsForm</code>, <code>SettingControl</code>, <code>usePluginSettings</code>, <code>useCommand</code>, <code>useTexts</code>,
+and <code>useChanges</code>. Heavy table and virtual-list components are exported from
+<code>@renpylens/ui/data</code>.</p>
+<p>For browser development, use <code>createMockHost</code> from
+<code>@renpylens/web-sdk/mock</code>. It is a development transport, not a production
+fallback. Plain HTML may use the small <code>host</code> API directly or mount the prebuilt
+declarative renderer from <code>vendor/runtime/panel.js</code>.</p>
+<p>Custom UI backends are declared services registered in <code>activate(context)</code>. Call them through <code>host.services</code>, using generated types. Declare <code>services.call</code> on the page/window. HTTP, filesystem and compiled algorithm work belong in the worker.</p>
+<h2 id="section-31">Lifecycle and compatibility</h2>
+<p>See <a href="plugin-native.html">Native plugins</a> for extension builds, optional built-in
+channel calls and cancellation of asynchronous operations.</p>
+<ul>
+<li>Plugin Python runs in a separate worker with the current user&#39;s permissions.
+Process isolation is not a security sandbox; install only trusted plugins.</li>
+<li>Keep imports and constructors cheap. Put network and file work inside actual
+operations.</li>
+<li>Check cancellation in long loops. Switching scope, deleting data, disabling,
+reloading, or quitting can cancel work and reject late writes.</li>
+<li>Instance state lasts for one worker generation. Persist restart state in <code>data_dir</code>.</li>
+<li>RenpyLens provides Python 3.11+, <code>renpylens_sdk</code>, and <code>httpx</code>. You may vendor
+pure-Python modules that do not require unsupported native dependencies.
+Native extensions must match the declared platform, architecture and Python ABI; runtime pip installation is not supported.</li>
+<li>Set <code>version</code> to your plugin&#39;s release version.</li>
+</ul>
+<h2 id="section-32">Test, package, and distribute</h2>
+<p>The plugin manager lists plugins you install or load for development under <strong>Custom plugins</strong>.
+The optional manifest field <code>category</code> describes their purpose. Its values are
+<code>capture</code>, <code>translation</code>, <code>display</code>, <code>tools</code>, <code>library</code>, <code>core</code>, and <code>other</code>.</p>
+<p>During development, copy the plugin folder into the RenpyLens plugin directory,
+enable it, then use <strong>Reload</strong> for reloadable providers/tools after edits. Foundation changes require restart. Settings and <code>plugin_data/&lt;id&gt;</code> survive updates.</p>
+<p>Validate and package with the installed SDK from your working directory:</p>
+<pre><code class="language-bash">python -m renpylens_sdk package path/to/my.plugin dist/my.plugin.zip
+</code></pre>
+<p>The packager validates <code>plugin.json</code>, checks custom-window frontend output, and
+excludes development folders such as <code>node_modules</code>, <code>.git</code>, <code>frontend</code>, and
+<code>__pycache__</code>. Users install the resulting ZIP from the Plugins page; they do not
+need Node, pip, or a separate Python installation.</p>
+<p>Before publishing:</p>
+<ul>
+<li>Test enable, disable, reload, cancellation, invalid settings, and offline
+failures.</li>
+<li>Test every declared capability and reject stale scope data.</li>
+<li>Verify light/dark themes, keyboard use, compact windows, and long translations.</li>
+<li>Do not include secrets, local paths, caches, source maps, or development tools.</li>
+</ul>
+<p>Detailed custom-window and shared UI contracts are in
+<a href="plugin-ui.html"><code>plugin-ui.md</code></a>, with accompanying schemas for the <a href="../protocol/plugin.json">manifest</a>, <a href="../protocol/services.json">public services</a> and <a href="../protocol/plugin-ui.json">UI</a>.</p>
+<h3 id="section-33">Settings destinations</h3>
+<p>Declare <code>ui.settings</code> as <code>{id, name, fields}</code> (application page by default). Optional <code>page</code> is <code>application</code> or <code>translation</code>. Instead of <code>fields</code>, reference exactly one existing <code>panel</code> or <code>window</code> from the same manifest. Fields must be nonempty declared IDs. For example: <code>{&quot;id&quot;:&quot;preferences&quot;,&quot;name&quot;:&quot;Preferences&quot;,&quot;page&quot;:&quot;translation&quot;,&quot;window&quot;:&quot;preferences&quot;}</code>. Declare the referenced window normally with its existing entry and capabilities. The host merges declarations for one owner into one group per page, hides unavailable owners and supplies a settings shortcut. Localize names with <code>ui.settings.&lt;id&gt;.name</code> in <code>locales</code>. Disabling a plugin retains its settings. Do not add settings declarations for a plugin without configuration.</p>
+</article></body></html>

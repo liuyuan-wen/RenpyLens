@@ -1,0 +1,36 @@
+{
+  "id": "renpylens.data.texts",
+  "entrypoint": "builtin_plugins.data:activate",
+  "provides": [
+    "store.texts"
+  ],
+  "requires": [
+    "storage.database",
+    "kernel.storage_ready",
+    "settings"
+  ],
+  "subscribes": [
+    "kernel.scope_stopped",
+    "settings.changed",
+    "services.providers_changed"
+  ],
+  "optional_requires": [
+    "translation.names"
+  ],
+  "events": {
+    "translation.texts": {},
+    "translation.index_changed": {}
+  },
+  "category": "core",
+  "name": "Translation records",
+  "optional": false,
+  "locales": {
+    "zh_CN": {
+      "name": "译文存储",
+      "description": "保存原文和译文。"
+    }
+  },
+  "modules": [
+    "data"
+  ]
+}

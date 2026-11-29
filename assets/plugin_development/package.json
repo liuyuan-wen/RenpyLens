@@ -1,0 +1,5 @@
+{
+  "name": "renpylens-plugin-development",
+  "private": true,
+  "packageManager": "pnpm@11.25.0"
+}

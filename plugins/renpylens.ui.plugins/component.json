@@ -1,0 +1,23 @@
+{
+  "id": "renpylens.ui.plugins",
+  "requires": [
+    "plugins"
+  ],
+  "contributions": {
+    "pages": [
+      {
+        "id": "plugins",
+        "renderer": "plugins"
+      }
+    ]
+  },
+  "category": "core",
+  "name": "Plugin manager page",
+  "optional": false,
+  "locales": {
+    "zh_CN": {
+      "name": "插件管理页面",
+      "description": "查看、调整和安装插件。"
+    }
+  }
+}

@@ -1,0 +1,7 @@
+{
+  "name": "@renpylens/protocol",
+  "private": true,
+  "type": "module",
+  "exports": "./index.ts",
+  "license": "GPL-3.0-only"
+}

@@ -1,0 +1,15 @@
+{
+  "plugin_id": "renpylens-font.adaptation",
+  "python": "3.12.14",
+  "platform": "windows-x64",
+  "cython": "3.2.4",
+  "source_sha256": "7c9a579f8be3104724e2e31bc02dcac8ea9afd04f7d7e9a144cf6fb089f03167",
+  "binary_sha256": "4c819a60aa7fbd3f9a7d25c90cc9bc4a9b81977e140ae353c7eada9adf2179d0",
+  "binary": "rl_font_adaptation.cp312-win_amd64.pyd",
+  "source_inputs": {
+    "rl_font_adaptation.pyx": "cf5213d6e8de0ea45d3d21670835e0586b504c2761b129133bea83db73c91332",
+    "../feature_access.pxi": "adc21afdbb3b9b9d487d0edc2075ab55a2aaa1e42651d6a98ff86bccc25fe092",
+    "../../src/renpylens_sdk/feature_access.py": "2140eac10686f086cb1fedb4f22d8615f55349002b782a864da9b702686fe8e3",
+    "rl_font_adaptation.py": "801161ae9cbe77b61e53fce94e941db4e3b21f422df7ba5f28f516c4646914ed"
+  }
+}

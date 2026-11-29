@@ -1,0 +1,53 @@
+{
+  "id": "example.conditional-translation",
+  "version": "1.0.0",
+  "entrypoint": "plugin:Plugin",
+  "requires_host": ">=2.0.0,<3.0.0",
+  "name": "Conditional translation",
+  "description": "Choose a translation provider by sentence length.",
+  "commands": [
+    {
+      "id": "run",
+      "name": "Translate by length",
+      "scope": "game",
+      "inputs": [
+        {
+          "id": "short_provider",
+          "label": "Short sentences provider ID",
+          "type": "text",
+          "required": true
+        },
+        {
+          "id": "long_provider",
+          "label": "Long sentences provider ID",
+          "type": "text",
+          "required": true
+        },
+        {
+          "id": "threshold",
+          "label": "Length threshold",
+          "type": "integer",
+          "default": 120,
+          "min": 1
+        }
+      ]
+    }
+  ],
+  "services": {
+    "requires": {
+      "workbench": ">=1.0.0",
+      "settings": ">=1.0.0",
+      "translation.batch": ">=1.0.0"
+    }
+  },
+  "ui": {
+    "actions": [
+      {
+        "id": "run",
+        "name": "Translate by length",
+        "placement": "library.game",
+        "command": "run"
+      }
+    ]
+  }
+}

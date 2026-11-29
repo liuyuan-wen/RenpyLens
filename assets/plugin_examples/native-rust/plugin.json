@@ -1,0 +1,151 @@
+{
+  "id": "example.native-rust",
+  "name": "native-rust",
+  "version": "1.0.0",
+  "translators": [
+    {
+      "id": "main",
+      "name": "Example translator"
+    }
+  ],
+  "services": {
+    "provides": {
+      "example.conformance": {
+        "version": "1.0.0",
+        "methods": {
+          "echo": {
+            "params": {
+              "type": "object",
+              "properties": {
+                "text": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "text"
+              ],
+              "additionalProperties": false
+            },
+            "result": {
+              "type": "string"
+            }
+          },
+          "wait": {
+            "params": {
+              "type": "object",
+              "properties": {
+                "text": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "text"
+              ],
+              "additionalProperties": false
+            },
+            "result": {
+              "type": "string"
+            }
+          },
+          "fail": {
+            "params": {
+              "type": "object",
+              "properties": {},
+              "additionalProperties": false
+            },
+            "result": {
+              "type": "string"
+            }
+          },
+          "callback": {
+            "params": {
+              "type": "object",
+              "properties": {
+                "text": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "text"
+              ],
+              "additionalProperties": false
+            },
+            "result": {
+              "type": "string"
+            }
+          },
+          "emit": {
+            "params": {
+              "type": "object",
+              "properties": {
+                "text": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "text"
+              ],
+              "additionalProperties": false
+            },
+            "result": {
+              "type": "null"
+            }
+          },
+          "received": {
+            "params": {
+              "type": "object",
+              "properties": {},
+              "additionalProperties": false
+            },
+            "result": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    "requires": {
+      "example.host": ">=1.0.0,<2.0.0"
+    }
+  },
+  "events": {
+    "example.conformance.changed": {
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "subscribes": [
+    "example.host.changed"
+  ],
+  "runtime": {
+    "kind": "executable",
+    "targets": {
+      "windows-x64": {
+        "path": "bin/plugin.exe"
+      },
+      "windows-arm64": {
+        "path": "bin/plugin.exe"
+      },
+      "linux-x64": {
+        "path": "bin/plugin"
+      },
+      "linux-arm64": {
+        "path": "bin/plugin"
+      },
+      "macos-x64": {
+        "path": "bin/plugin"
+      },
+      "macos-arm64": {
+        "path": "bin/plugin"
+      }
+    }
+  }
+}

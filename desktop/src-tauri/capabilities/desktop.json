@@ -1,0 +1,20 @@
+{
+  "identifier": "desktop",
+  "description": "Trusted application windows",
+  "windows": [
+    "main",
+    "workbench"
+  ],
+  "permissions": [
+    "desktop-services",
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "core:window:allow-start-dragging",
+    "core:window:allow-is-maximized",
+    "core:window:allow-is-minimized",
+    "core:window:allow-scale-factor",
+    "dialog:allow-open",
+    "dialog:allow-save",
+    "core:window:allow-start-resize-dragging"
+  ]
+}

@@ -1,0 +1,691 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "PluginField": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "label": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "type": {
+          "enum": [
+            "text",
+            "password",
+            "integer",
+            "number",
+            "boolean",
+            "choice",
+            "textarea",
+            "multiselect",
+            "slider",
+            "managed_choice"
+          ]
+        },
+        "default": {},
+        "min": {
+          "type": "number"
+        },
+        "max": {
+          "type": "number"
+        },
+        "step": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "required": {
+          "type": "boolean"
+        },
+        "hint": {
+          "type": "string"
+        },
+        "options": {
+          "type": "array",
+          "items": {
+            "oneOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "label": {
+                    "type": "string"
+                  },
+                  "value": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "label",
+                  "value"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          }
+        }
+      },
+      "required": [
+        "id",
+        "type"
+      ],
+      "additionalProperties": false
+    },
+    "Condition": {
+      "type": "object",
+      "properties": {
+        "field": {
+          "type": "string"
+        },
+        "equals": {},
+        "source": {
+          "enum": [
+            "settings",
+            "inputs"
+          ]
+        },
+        "command": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "field",
+        "equals"
+      ],
+      "additionalProperties": false
+    },
+    "UiNode": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "enum": [
+            "group",
+            "row",
+            "column",
+            "collapse",
+            "tabs",
+            "field",
+            "command",
+            "cancel",
+            "summary",
+            "progress",
+            "texts",
+            "results",
+            "preview"
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "field": {
+          "type": "string"
+        },
+        "source": {
+          "enum": [
+            "settings",
+            "inputs"
+          ]
+        },
+        "command": {
+          "type": "string"
+        },
+        "children": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/UiNode"
+          }
+        },
+        "visibleWhen": {
+          "$ref": "#/$defs/Condition"
+        },
+        "disabledWhen": {
+          "$ref": "#/$defs/Condition"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "additionalProperties": false
+    },
+    "PluginPage": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "capabilities": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "texts.read",
+              "commands.run",
+              "changes.preview",
+              "changes.write",
+              "settings.read",
+              "settings.write",
+              "services.call",
+              "events.subscribe"
+            ]
+          }
+        },
+        "content": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/UiNode"
+          }
+        },
+        "command": {
+          "type": "string"
+        },
+        "entry": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "capabilities"
+      ],
+      "additionalProperties": false
+    },
+    "PluginCommand": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "inputs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PluginField"
+          }
+        },
+        "scope": {
+          "enum": [
+            "application",
+            "game",
+            "text",
+            "workbench"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "name"
+      ],
+      "additionalProperties": false
+    },
+    "PluginContext": {
+      "type": "object",
+      "properties": {
+        "plugin_id": {
+          "type": "string"
+        },
+        "theme": {
+          "enum": [
+            "light",
+            "dark",
+            "system"
+          ]
+        },
+        "locale": {
+          "type": "string"
+        },
+        "scope": {
+          "type": "object",
+          "properties": {
+            "game_id": {
+              "type": "string"
+            },
+            "target_lang": {
+              "type": "string"
+            },
+            "generation": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "game_id",
+            "target_lang",
+            "generation"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "plugin_id",
+        "theme",
+        "locale",
+        "scope"
+      ],
+      "additionalProperties": false
+    },
+    "PluginWindow": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "entry": {
+          "type": "string"
+        },
+        "capabilities": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "texts.read",
+              "commands.run",
+              "changes.preview",
+              "changes.write",
+              "settings.read",
+              "settings.write",
+              "services.call",
+              "events.subscribe"
+            ]
+          }
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "entry",
+        "capabilities"
+      ],
+      "additionalProperties": false
+    },
+    "PluginUi": {
+      "type": "object",
+      "properties": {
+        "pages": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PluginPage"
+          }
+        },
+        "panels": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PluginPage"
+          }
+        },
+        "toolbar": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ToolbarCommand"
+          }
+        },
+        "windows": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PluginWindow"
+          }
+        },
+        "shortcuts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PluginShortcut"
+          }
+        },
+        "settings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PluginSettingsSection"
+          }
+        },
+        "home_actions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PluginHomeAction"
+          }
+        },
+        "actions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PluginAction"
+          }
+        },
+        "sections": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PluginSection"
+          }
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "PluginTask": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "state": {
+          "enum": [
+            "idle",
+            "running",
+            "cancelling",
+            "completed",
+            "cancelled",
+            "failed"
+          ]
+        },
+        "progress": {
+          "type": "number"
+        },
+        "total": {
+          "type": "number"
+        },
+        "message": {
+          "type": "string"
+        },
+        "plugin_id": {
+          "type": "string"
+        },
+        "panel_id": {
+          "type": "string"
+        },
+        "command_id": {
+          "type": "string"
+        },
+        "result": {},
+        "error": {
+          "type": "string"
+        },
+        "scope": {
+          "type": "object",
+          "properties": {
+            "game_id": {
+              "type": "string"
+            },
+            "target_lang": {
+              "type": "string"
+            },
+            "generation": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "game_id",
+            "target_lang",
+            "generation"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "id",
+        "state",
+        "progress",
+        "total",
+        "message"
+      ],
+      "additionalProperties": false
+    },
+    "PluginEvent": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "method": {
+              "enum": [
+                "task"
+              ]
+            },
+            "params": {
+              "$ref": "#/$defs/PluginTask"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "method": {
+              "enum": [
+                "settings"
+              ]
+            },
+            "params": {
+              "type": "object"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "ToolbarCommand": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "command": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "command"
+      ],
+      "additionalProperties": false
+    },
+    "PluginTranslator": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "id",
+        "name"
+      ],
+      "additionalProperties": false
+    },
+    "PluginShortcut": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "command": {
+          "type": "string"
+        },
+        "keys": {
+          "type": "string"
+        },
+        "scope": {
+          "enum": [
+            "application",
+            "workbench",
+            "game"
+          ]
+        },
+        "allow_in_input": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "command",
+        "keys"
+      ],
+      "additionalProperties": false
+    },
+    "PluginSettingsSection": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "fields": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "page": {
+          "enum": [
+            "application",
+            "translation"
+          ]
+        },
+        "panel": {
+          "type": "string"
+        },
+        "window": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name"
+      ],
+      "additionalProperties": false
+    },
+    "PluginActionState": {
+      "type": "object",
+      "properties": {
+        "game_setting": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "game_setting"
+      ],
+      "additionalProperties": false
+    },
+    "PluginHomeAction": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "window": {
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/$defs/PluginActionState"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "window"
+      ],
+      "additionalProperties": false
+    },
+    "PluginAction": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "placement": {
+          "enum": [
+            "home",
+            "library.game",
+            "library.details",
+            "workbench",
+            "texts",
+            "translation.services",
+            "settings"
+          ]
+        },
+        "command": {
+          "type": "string"
+        },
+        "window": {
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/$defs/PluginActionState"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "placement"
+      ],
+      "additionalProperties": false
+    },
+    "PluginSection": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "placement": {
+          "enum": [
+            "home",
+            "library.game",
+            "library.details",
+            "workbench",
+            "texts",
+            "translation.services",
+            "settings"
+          ]
+        },
+        "panel": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "placement",
+        "panel"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

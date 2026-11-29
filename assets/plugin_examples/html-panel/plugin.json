@@ -1,0 +1,21 @@
+{
+  "id": "example.html-panel",
+  "name": "Text browser · HTML",
+  "version": "1.0.0",
+  "entrypoint": "plugin:Plugin",
+  "description": "Browse the current workbench texts in a custom window.",
+  "usage": "Enable this example and open Text browser. It reads the same data as the workbench.",
+  "template": true,
+  "ui": {
+    "windows": [
+      {
+        "id": "texts",
+        "name": "Text browser",
+        "entry": "panel/index.html",
+        "capabilities": [
+          "texts.read"
+        ]
+      }
+    ]
+  }
+}

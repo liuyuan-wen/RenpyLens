@@ -1,0 +1,98 @@
+{
+  "plugin_id": "renpylens-prefetch.nwjs-guest",
+  "version": "1.0.0",
+  "binary": "rl_nw_prefetch.node",
+  "binary_sha256": "57e0bbd8cd4afc77f541c6394215a198b3144deb53624d0651fe8a295d450f53",
+  "source_sha256": "91e8cb4f161d3c5d1b3065453ea4f081f5ccb7b676e4bc0b5e2106638e57b977",
+  "runtime": {
+    "kind": "nwjs-guest"
+  },
+  "compat": {
+    "platform": "win32",
+    "arch": "ia32",
+    "guest_contract": 1,
+    "binding": "napi",
+    "napi_min": 1
+  },
+  "build_runtime": {
+    "nw": "0.29.0",
+    "node": "9.7.1",
+    "v8": "6.5.254.31",
+    "modules": "59",
+    "platform": "win32",
+    "arch": "ia32"
+  },
+  "handshake": {
+    "contract": "renpylens.nwjs-guest",
+    "contract_version": 1,
+    "capability": "prefetch",
+    "plugin_id": "renpylens-prefetch.nwjs-guest",
+    "version": "1.0.0",
+    "compat": {
+      "platform": "win32",
+      "arch": "ia32",
+      "guest_contract": 1,
+      "binding": "napi",
+      "napi_min": 1
+    },
+    "source_sha256": "91e8cb4f161d3c5d1b3065453ea4f081f5ccb7b676e4bc0b5e2106638e57b977",
+    "binding": "napi1",
+    "stage": "native-policy",
+    "build_id": "0cc0d7eae63220d275d9b641fe70f12ad6695cd4236eb944a8e76e4dae5ad0ed"
+  },
+  "compiler": {
+    "version": "0.15.2",
+    "sha256": "d408dd38eed3e5204af841bcebf70502a4dbbb8399a3a3262be55059370bc018"
+  },
+  "inputs": {
+    "native_plugins\\nwjs-guests\\core.h": "10d0259abd132ada1cefbb4679d99152a5ba64ba61469e42d19d11fe988023e5",
+    "native_plugins\\nwjs-guests\\core.cc": "946622a74be310ebb93b92210b00e1bd27c09a395f72fa6100afc88e32461730",
+    "native_plugins\\nwjs-guests\\binding_v8.cc": "7e807e6d352a6d94da0e2b6a392d4170390d2f4ccd696a97b3e52c43df1a812f",
+    "native_plugins\\nwjs-guests\\binding_napi.c": "74ffdcef96e08a1914ca8798ccdb1c6f56a711dc08ff211e66959506522a83aa",
+    "native_plugins\\nwjs-guests\\js_v8.h": "928071b0884a2732916fb7860d90f965a571960e54ed50de2dfd6adabb35ac98",
+    "native_plugins\\nwjs-guests\\js_napi.h": "82dd1f76ba71fd5988cf0109caed866966f7a7c3b2f3924ca709878e37200570",
+    "native_plugins\\nwjs-guests\\delay_hook.c": "d114fa31857a1c04988be0b7e6d0183b719c9fee360c0d41d03fa002daf365d0",
+    ".codex\\tools\\nwjs-build\\include\\nlohmann\\json.hpp": "aaf127c04cb31c406e5b04a63f1ae89369fccde6d8fa7cdda1ed4f32dfc5de63",
+    "scripts\\build_nwjs_guests.py": "da3f20358b60b85599f145e91d468b1c9de212b1325306e45dbb025b4c14fd9a",
+    ".codex\\tools\\nwjs-build\\0.29.0\\node.lib": "16fceb703dbd920a2f1ebc1cf0b37209d90877c182454950bd710c48f806d3bc",
+    ".codex\\tools\\nwjs-build\\0.29.0\\nw-headers-v0.29.0.tar.gz": "73f4268bf998b1c195f28b5d0a90228df0336d260f3e6e90de5553c45add8f06"
+  },
+  "commands": [
+    [
+      "E:\\RenpyLens\\.codex\\tools\\native-build\\ziglang\\zig.exe",
+      "cc",
+      "-target",
+      "x86-windows-gnu",
+      "-c",
+      "E:\\RenpyLens\\native_plugins\\nwjs-guests\\binding_napi.c",
+      "-I",
+      "E:\\RenpyLens\\.codex\\tools\\nwjs-build\\0.29.0\\node\\src",
+      "-DBUILDING_NODE_EXTENSION",
+      "-DRL_PREFETCH=1",
+      "-O2",
+      "-o",
+      "E:\\RenpyLens\\outputs\\prefetch-three-fixes\\nw-final\\windows-ia32-napi1\\prefetch\\binding.o"
+    ],
+    [
+      "E:\\RenpyLens\\.codex\\tools\\native-build\\ziglang\\zig.exe",
+      "c++",
+      "-target",
+      "x86-windows-gnu",
+      "-shared",
+      "E:\\RenpyLens\\outputs\\prefetch-three-fixes\\nw-final\\windows-ia32-napi1\\prefetch\\binding.o",
+      "E:\\RenpyLens\\native_plugins\\nwjs-guests\\core.cc",
+      "E:\\RenpyLens\\.codex\\tools\\nwjs-build\\0.29.0\\node.lib",
+      "-I",
+      "E:\\RenpyLens\\outputs\\prefetch-three-fixes\\nw-final\\windows-ia32-napi1\\prefetch",
+      "-I",
+      "E:\\RenpyLens\\.codex\\tools\\nwjs-build\\include",
+      "-DBUILDING_NODE_EXTENSION",
+      "-DRL_PREFETCH=1",
+      "-O2",
+      "-o",
+      "E:\\RenpyLens\\outputs\\prefetch-three-fixes\\nw-final\\windows-ia32-napi1\\prefetch\\rl_nw_prefetch.node"
+    ]
+  ],
+  "crt": "normal GNU CRT/libc++",
+  "abi_boundary": "C only; no STL, exceptions or allocator ownership across V8 shim"
+}

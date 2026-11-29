@@ -1,0 +1,22 @@
+{
+  "id": "renpylens.media.steam",
+  "name": "Steam artwork",
+  "entrypoint": "builtin_plugins.media_steam:steam",
+  "provides": [
+    "library.media.source"
+  ],
+  "requires": [],
+  "restart_required": false,
+  "category": "library",
+  "management_group": "basic",
+  "optional": true,
+  "locales": {
+    "zh_CN": {
+      "name": "Steam 封面来源",
+      "description": "从 Steam 获取游戏封面与资料。"
+    }
+  },
+  "modules": [
+    "media_steam"
+  ]
+}

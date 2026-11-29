@@ -1,0 +1,19 @@
+{
+  "name": "renpylens-react-panel-example",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "vite build",
+    "dev": "vite"
+  },
+  "dependencies": {
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "@renpylens/ui": "workspace:*",
+    "@renpylens/web-sdk": "workspace:*"
+  },
+  "devDependencies": {
+    "vite": "^7.1.10",
+    "@vitejs/plugin-react": "^5.0.4"
+  }
+}

@@ -1,0 +1,94 @@
+{
+  "id": "example.react-panel",
+  "name": "Text browser · React",
+  "version": "1.0.0",
+  "entrypoint": "plugin:Plugin",
+  "description": "React panel template with paginated text data and shared themes.",
+  "locales": {
+    "zh_CN": {
+      "name": "React 文本浏览器",
+      "description": "用自定义 React 窗口浏览工作台文本。"
+    },
+    "zh_TW": {
+      "name": "React 文字瀏覽器",
+      "description": "使用自訂 React 視窗瀏覽工作台文字。"
+    },
+    "ja_JP": {
+      "name": "React テキストブラウザー",
+      "description": "カスタムの React ウィンドウで作業台のテキストを閲覧します。"
+    },
+    "ko_KR": {
+      "name": "React 텍스트 브라우저",
+      "description": "맞춤 React 창에서 작업대의 텍스트를 탐색합니다."
+    },
+    "ru_RU": {
+      "name": "Просмотр текстов на React",
+      "description": "Показывает тексты редактора в отдельном окне на React."
+    }
+  },
+  "usage": "Build frontend before packaging. Open the panel from the plugin details.",
+  "template": true,
+  "ui": {
+    "windows": [
+      {
+        "id": "texts",
+        "name": "React text browser",
+        "entry": "panel/index.html",
+        "capabilities": [
+          "texts.read",
+          "services.call"
+        ]
+      }
+    ],
+    "pages": [
+      {
+        "id": "text-page",
+        "name": "React text browser",
+        "entry": "panel/index.html",
+        "capabilities": [
+          "texts.read",
+          "services.call"
+        ]
+      }
+    ]
+  },
+  "services": {
+    "provides": {
+      "example.react-panel.inspect": {
+        "version": "1.0.0",
+        "methods": {
+          "measure": {
+            "params": {
+              "type": "object",
+              "properties": {
+                "text": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "text"
+              ],
+              "additionalProperties": false
+            },
+            "result": {
+              "type": "object",
+              "properties": {
+                "characters": {
+                  "type": "integer"
+                },
+                "words": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "characters",
+                "words"
+              ],
+              "additionalProperties": false
+            }
+          }
+        }
+      }
+    }
+  }
+}

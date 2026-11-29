@@ -1,0 +1,127 @@
+{
+  "id": "example.declarative-panel",
+  "name": "Declarative text checker",
+  "version": "1.0.0",
+  "entrypoint": "plugin:Plugin",
+  "settings": [
+    {
+      "id": "limit",
+      "label": "Maximum entries",
+      "type": "slider",
+      "min": 1,
+      "max": 2000,
+      "step": 1,
+      "default": 200
+    },
+    {
+      "id": "tag",
+      "label": "Category",
+      "type": "managed_choice",
+      "options": [
+        "General"
+      ],
+      "default": "General"
+    }
+  ],
+  "commands": [
+    {
+      "id": "check",
+      "name": "Check texts",
+      "inputs": [
+        {
+          "id": "suffix",
+          "label": "Draft suffix",
+          "type": "text",
+          "default": ""
+        }
+      ]
+    }
+  ],
+  "ui": {
+    "pages": [
+      {
+        "id": "checker",
+        "name": "Text checker",
+        "capabilities": [
+          "settings.read",
+          "settings.write",
+          "commands.run",
+          "texts.read",
+          "changes.preview",
+          "changes.write"
+        ],
+        "command": "check",
+        "content": [
+          {
+            "type": "group",
+            "label": "Options",
+            "children": [
+              {
+                "type": "field",
+                "field": "limit"
+              },
+              {
+                "type": "field",
+                "field": "tag"
+              }
+            ]
+          },
+          {
+            "type": "field",
+            "source": "inputs",
+            "field": "suffix"
+          },
+          {
+            "type": "row",
+            "children": [
+              {
+                "type": "command",
+                "label": "Check texts"
+              },
+              {
+                "type": "cancel"
+              }
+            ]
+          },
+          {
+            "type": "progress"
+          },
+          {
+            "type": "results"
+          },
+          {
+            "type": "preview"
+          }
+        ]
+      }
+    ]
+  },
+  "description": "Shared controls, saved settings, tasks and change previews without frontend code.",
+  "locales": {
+    "zh_CN": {
+      "name": "声明式文本检查",
+      "description": "用内置控件检查工作台文本并预览改动。"
+    },
+    "zh_TW": {
+      "name": "宣告式文字檢查",
+      "description": "使用內建控制項檢查工作台文字並預覽變更。"
+    },
+    "ja_JP": {
+      "name": "宣言型のテキストチェック",
+      "description": "組み込みの UI で作業台のテキストを確認し、変更をプレビューします。"
+    },
+    "ko_KR": {
+      "name": "선언형 텍스트 검사",
+      "description": "내장 UI로 작업대의 텍스트를 검사하고 변경 사항을 미리 봅니다."
+    },
+    "ru_RU": {
+      "name": "Декларативная проверка текста",
+      "description": "Проверяет текст в редакторе и показывает предварительный просмотр изменений во встроенном интерфейсе."
+    }
+  },
+  "services": {
+    "requires": {
+      "workbench": ">=1.0.0"
+    }
+  }
+}

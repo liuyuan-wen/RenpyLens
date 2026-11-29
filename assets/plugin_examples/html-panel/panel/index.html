@@ -1,0 +1,25 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <link rel="stylesheet" href="vendor/theme.css" />
+    <title>Text browser</title>
+  </head>
+  <body>
+    <h1>Text browser</h1>
+    <p><small>Current workbench · first 200 texts</small></p>
+    <button class="button" id="refresh">Refresh</button>
+    <p id="status" role="status"></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Source</th>
+          <th>Translation</th>
+        </tr>
+      </thead>
+      <tbody id="texts"></tbody>
+    </table>
+    <script type="module" src="panel.js"></script>
+  </body>
+</html>

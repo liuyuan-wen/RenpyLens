@@ -1,0 +1,55 @@
+{
+  "id": "example.application-command",
+  "version": "1.0.0",
+  "entrypoint": "plugin:Plugin",
+  "requires_host": ">=2.0.0,<3.0.0",
+  "name": "Application command",
+  "description": "Run a command without selecting a game.",
+  "locales": {
+    "zh_CN": {
+      "name": "应用命令",
+      "description": "在主页运行插件命令，无需选择游戏。"
+    },
+    "zh_TW": {
+      "name": "應用程式命令",
+      "description": "在首頁執行外掛命令，無須選擇遊戲。"
+    },
+    "ja_JP": {
+      "name": "アプリケーションコマンド",
+      "description": "ゲームを選ばずにホーム画面からプラグインのコマンドを実行します。"
+    },
+    "ko_KR": {
+      "name": "앱 명령",
+      "description": "게임을 선택하지 않고 홈에서 플러그인 명령을 실행합니다."
+    },
+    "ru_RU": {
+      "name": "Команда приложения",
+      "description": "Запускает команду плагина с главной страницы без выбора игры."
+    }
+  },
+  "commands": [
+    {
+      "id": "run",
+      "name": "Write a note",
+      "scope": "application"
+    }
+  ],
+  "settings": [
+    {
+      "id": "message",
+      "label": "Message",
+      "type": "text",
+      "default": "Hello from my plugin"
+    }
+  ],
+  "ui": {
+    "actions": [
+      {
+        "id": "run",
+        "name": "Write a note",
+        "placement": "home",
+        "command": "run"
+      }
+    ]
+  }
+}

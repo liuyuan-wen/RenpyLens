@@ -1,0 +1,61 @@
+{
+  "id": "renpylens-automatic.names",
+  "name": "Automatic Character Collection",
+  "version": "1.0.0",
+  "description": "Automatic discovery, classification, translated names and machine profiles.",
+  "entrypoint": "rl_automatic_names:Plugin",
+  "services": {
+    "provides": {
+      "translation.names": {}
+    },
+    "optional_requires": {
+      "settings": ">=1.0.0,<2.0.0"
+    },
+    "requires": {
+      "membership.features": ">=1.0.0,<2.0.0"
+    }
+  },
+  "platforms": [
+    "windows-x64"
+  ],
+  "runtime": {
+    "kind": "python",
+    "python_abi": "cp312"
+  },
+  "subscribes": [
+    "kernel.scope_stopped"
+  ],
+  "usage": "Enable automatic collection in Translation settings. Saved names and manual editing remain available.",
+  "locales": {
+    "en_US": {
+      "name": "Automatic Character Collection",
+      "description": "Discover and classify names, translate them and organize character notes automatically.",
+      "usage": "Enable automatic collection in Translation settings. Saved names and manual editing remain available."
+    },
+    "zh_CN": {
+      "name": "自动角色收录",
+      "description": "自动发现、分类和补充译名，持续整理角色资料与备注。",
+      "usage": "在翻译设置中开启自动收集。已存译名和手工编辑始终保留。"
+    },
+    "zh_TW": {
+      "name": "自動角色收錄",
+      "description": "自動發現、分類和補充譯名，持續整理角色資料與備註。",
+      "usage": "在翻譯設定中開啟自動收集。已存譯名和手動編輯始終保留。"
+    },
+    "ja_JP": {
+      "name": "キャラクター自動登録",
+      "description": "名前の発見・分類・翻訳と、人物情報やメモの整理を自動で行います。",
+      "usage": "翻訳設定で自動収集を有効にします。保存済みの訳名と手動編集は引き続き利用できます。"
+    },
+    "ko_KR": {
+      "name": "캐릭터 자동 등록",
+      "description": "이름을 자동으로 발견·분류·번역하고 캐릭터 정보와 메모를 정리합니다.",
+      "usage": "번역 설정에서 자동 수집을 켜세요. 저장된 이름과 수동 편집은 계속 사용할 수 있습니다."
+    },
+    "ru_RU": {
+      "name": "Автоматический сбор персонажей",
+      "description": "Находит и классифицирует имена, дополняет переводы и упорядочивает сведения о персонажах.",
+      "usage": "Включите автоматический сбор в настройках перевода. Сохранённые имена и ручное редактирование доступны всегда."
+    }
+  }
+}

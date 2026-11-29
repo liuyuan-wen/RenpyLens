@@ -1,0 +1,23 @@
+{
+  "id": "renpylens.ui.workbench",
+  "requires": [
+    "workbench"
+  ],
+  "contributions": {
+    "pages": [
+      {
+        "id": "workbench",
+        "renderer": "workbench"
+      }
+    ]
+  },
+  "category": "core",
+  "name": "Workbench page",
+  "optional": true,
+  "locales": {
+    "zh_CN": {
+      "name": "译文工作台页面",
+      "description": "查看和编辑游戏文本及译文。"
+    }
+  }
+}

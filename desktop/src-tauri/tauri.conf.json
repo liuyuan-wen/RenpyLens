@@ -1,0 +1,38 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "RenpyLens",
+  "version": "2.0.0",
+  "identifier": "io.renpylens.desktop",
+  "build": {
+    "beforeDevCommand": "node node_modules/vite/bin/vite.js --host 127.0.0.1",
+    "beforeBuildCommand": "pnpm build",
+    "devUrl": "http://127.0.0.1:1420",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [
+      {
+        "label": "main",
+        "title": "RenpyLens",
+        "width": 960,
+        "height": 680,
+        "minWidth": 860,
+        "minHeight": 580,
+        "decorations": false,
+        "center": true,
+        "backgroundColor": "#191c25"
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' asset: http://asset.localhost rl-media: http://rl-media.localhost data:; connect-src ipc: http://ipc.localhost; object-src 'none'; base-uri 'none'; frame-src rl-plugin: http://rl-plugin.localhost"
+    }
+  },
+  "bundle": {
+    "active": false,
+    "icon": [
+      "../../assets/app-icon.png",
+      "../../assets/icon.ico"
+    ]
+  }
+}

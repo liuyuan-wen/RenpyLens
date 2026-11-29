@@ -1,0 +1,71 @@
+{
+  "id": "example.text-roundtrip",
+  "name": "Text round-trip",
+  "version": "1.0.0",
+  "entrypoint": "plugin:Plugin",
+  "commands": [
+    {
+      "id": "export",
+      "name": "Export texts (JSONL)"
+    },
+    {
+      "id": "import",
+      "name": "Import translations (JSONL)"
+    }
+  ],
+  "settings": [
+    {
+      "id": "scope",
+      "label": "Export source",
+      "type": "choice",
+      "default": "full",
+      "options": [
+        {
+          "value": "full",
+          "label": "Full game scan"
+        },
+        {
+          "value": "cached",
+          "label": "All cached texts"
+        }
+      ]
+    },
+    {
+      "id": "min_length",
+      "label": "Minimum source length (0 = all)",
+      "type": "integer",
+      "min": 0,
+      "default": 0
+    }
+  ],
+  "description": "Export game text as JSONL and import translations matched by entry ID.",
+  "usage": "Enable the plugin, open a game in Workbench, then choose Export or Import from Extensions. Import fills missing translations and preserves manual edits.",
+  "locales": {
+    "zh_TW": {
+      "name": "全文 JSONL 匯入匯出",
+      "description": "將遊戲文字匯出為 JSONL，並依項目 ID 匯入譯文。"
+    },
+    "ja_JP": {
+      "name": "全文の JSONL 入出力",
+      "description": "ゲームテキストを JSONL に書き出し、項目 ID に対応する訳文を読み込みます。"
+    },
+    "ko_KR": {
+      "name": "전체 텍스트 JSONL 가져오기 및 내보내기",
+      "description": "게임 텍스트를 JSONL로 내보내고 항목 ID에 맞춰 번역문을 가져옵니다."
+    },
+    "ru_RU": {
+      "name": "Импорт и экспорт текстов JSONL",
+      "description": "Экспортирует тексты игры в JSONL и импортирует переводы по идентификаторам записей."
+    },
+    "zh_CN": {
+      "name": "全文 JSONL 导入导出",
+      "description": "将游戏文本导出为 JSONL 文件，再按条目 ID 导入译文。",
+      "usage": "启用后，在工作台选择游戏，从“扩展”菜单执行导出或导入。默认补齐缺失译文，保留人工编辑。"
+    }
+  },
+  "services": {
+    "requires": {
+      "workbench": ">=1.0.0"
+    }
+  }
+}

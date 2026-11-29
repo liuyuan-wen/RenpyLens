@@ -10,8 +10,8 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from PyQt5.QtCore import QLibraryInfo, QLocale, QObject, QTranslator, pyqtSignal
-from PyQt5.QtWidgets import QApplication
+from core.events import Signal
+from core.locale import system_locale_name
 
 
 SUPPORTED_LOCALES = ("zh_CN", "zh_TW", "en_US", "ja_JP", "ko_KR", "ru_RU")
@@ -27,17 +27,14 @@ LANGUAGE_OPTIONS = (
 
 
 def resource_path(*parts: str) -> Path:
-    if getattr(sys, "frozen", False):
-        root = Path(sys._MEIPASS)
-    else:
-        root = Path(__file__).resolve().parents[1]
-    return root.joinpath(*parts)
+    from application_paths import resource_path as shared_resource_path
+    return shared_resource_path(*parts)
 
 
 def resolve_locale(preference: str = "auto", system_locale: str | None = None) -> str:
     if preference in SUPPORTED_LOCALES:
         return preference
-    locale_name = str(system_locale or QLocale.system().name() or "").replace("-", "_")
+    locale_name = str(system_locale or system_locale_name()).replace("-", "_")
     language = locale_name.split("_", 1)[0].lower()
     if language == "zh":
         territory = locale_name.upper()
@@ -104,16 +101,18 @@ class LocalizedString(str):
         instance.params = dict(params)
         return instance
 
+    def __getnewargs__(self):
+        return str(self), self.key, self.params
 
-class I18nManager(QObject):
-    language_changed = pyqtSignal(str)
+
+class I18nManager:
 
     def __init__(self):
-        super().__init__()
+        self.language_changed = Signal()
         self._preference = "auto"
         self._locale = resolve_locale()
         self._catalogs: dict[str, dict[str, str]] = {}
-        self._qt_translators: list[QTranslator] = []
+        self._qt_translators = []
 
     @property
     def locale(self) -> str:
@@ -123,7 +122,7 @@ class I18nManager(QObject):
     def preference(self) -> str:
         return self._preference
 
-    def _load_catalog(self, locale: str) -> dict[str, str]:
+    def catalog(self, locale: str) -> dict[str, str]:
         if locale not in self._catalogs:
             path = resource_path("assets", "locales", f"{locale}.json")
             with path.open("r", encoding="utf-8") as stream:
@@ -134,7 +133,13 @@ class I18nManager(QObject):
             messages = payload.get("messages", payload)
             if not isinstance(messages, dict):
                 raise ValueError(f"Invalid locale messages: {path}")
-            catalog = dict(self._load_catalog(str(inherited))) if inherited else {}
+            if "messages" in payload:
+                # Newer translations can accompany an inherited messages block.
+                messages = {**messages, **{
+                    key: value for key, value in payload.items()
+                    if key != "messages" and not str(key).startswith("__")
+                }}
+            catalog = dict(self.catalog(str(inherited))) if inherited else {}
             if locale == "zh_TW" and inherited == "zh_CN":
                 catalog = {key: _to_traditional(value) for key, value in catalog.items()}
             catalog.update(
@@ -150,7 +155,7 @@ class I18nManager(QObject):
         template = ""
         for locale in dict.fromkeys(candidates):
             try:
-                template = self._load_catalog(locale).get(key, "")
+                template = self.catalog(locale).get(key, "")
             except (OSError, ValueError, json.JSONDecodeError) as exc:
                 print(f"[I18n] Failed to load {locale}: {exc}", file=sys.__stderr__)
             if template:
@@ -179,7 +184,8 @@ class I18nManager(QObject):
             self.language_changed.emit(locale)
         return locale
 
-    def _install_qt_translations(self, app: QApplication):
+    def _install_qt_translations(self, app):
+        from PyQt5.QtCore import QLibraryInfo, QTranslator
         for translator in self._qt_translators:
             app.removeTranslator(translator)
         self._qt_translators.clear()
@@ -190,7 +196,7 @@ class I18nManager(QObject):
             Path(QLibraryInfo.location(QLibraryInfo.TranslationsPath)),
         ]
         for prefix in ("qtbase", "qt"):
-            translator = QTranslator(self)
+            translator = QTranslator(app)
             loaded = False
             for directory in translation_dirs:
                 if translator.load(f"{prefix}_{qt_locale}.qm", os.fspath(directory)):
@@ -234,7 +240,7 @@ def validate_catalogs() -> list[str]:
     catalogs: dict[str, dict[str, str]] = {}
     for locale in SUPPORTED_LOCALES:
         try:
-            catalogs[locale] = _manager._load_catalog(locale)
+            catalogs[locale] = _manager.catalog(locale)
         except Exception as exc:
             errors.append(f"{locale}: {exc}")
     if not catalogs:

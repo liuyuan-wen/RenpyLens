@@ -1,0 +1,57 @@
+{
+  "id": "renpylens.ocr",
+  "entrypoint": "builtin_plugins.ocr_workflow:activate",
+  "provides": [
+    "ocr"
+  ],
+  "requires": [
+    "settings",
+    "overlay",
+    "ocr.recognition",
+    "kernel.resources",
+    "translation.batch"
+  ],
+  "subscribes": [
+    "settings.changed",
+    "overlay.disconnected"
+  ],
+  "events": {
+    "ocr.texts": {
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false
+    },
+    "ocr.state": {
+      "type": "object",
+      "properties": {
+        "active": {
+          "type": "boolean"
+        },
+        "owns_pane": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "active",
+        "owns_pane"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "category": "capture",
+  "management_group": "basic",
+  "name": "Screen OCR translation",
+  "optional": true,
+  "locales": {
+    "zh_CN": {
+      "name": "屏幕 OCR 翻译",
+      "description": "识别并翻译屏幕选区中的文字。"
+    }
+  },
+  "modules": [
+    "ocr_workflow",
+    "ocr_service",
+    "ocr_preview"
+  ]
+}

@@ -1,0 +1,32 @@
+{
+  "id": "renpylens.providers",
+  "entrypoint": "builtin_plugins.providers:activate",
+  "provides": [
+    "translation"
+  ],
+  "requires": [
+    "settings",
+    "translation.live",
+    "translation.batch"
+  ],
+  "subscribes": [
+    "settings.changed"
+  ],
+  "optional_requires": [
+    "builtin.channel",
+    "ocr"
+  ],
+  "category": "core",
+  "name": "Translation providers",
+  "optional": false,
+  "locales": {
+    "zh_CN": {
+      "name": "翻译服务管理",
+      "description": "配置、测试和选择翻译服务。"
+    }
+  },
+  "modules": [
+    "providers",
+    "providers_service"
+  ]
+}

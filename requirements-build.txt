@@ -1,0 +1,2 @@
+-r requirements-overlay.txt
+pyinstaller>=6.19.0

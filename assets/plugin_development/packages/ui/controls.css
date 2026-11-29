@@ -1,0 +1,448 @@
+/* Shared controls for the desktop and SDK panels. Import after tokens.css. */
+button,
+input,
+textarea {
+  font: inherit;
+  outline: none;
+}
+button {
+  cursor: pointer;
+}
+summary {
+  -webkit-user-select: none;
+  user-select: none;
+}
+button:disabled,
+.input:disabled,
+[data-disabled] {
+  cursor: default;
+  opacity: var(--rl-disabled-opacity);
+}
+button:focus-visible,
+input:focus-visible,
+textarea:focus-visible,
+summary:focus-visible {
+  outline: 2px solid var(--rl-accent);
+  outline-offset: 2px;
+}
+.input {
+  background: var(--rl-surface);
+  border: 1px solid var(--rl-border);
+  border-radius: var(--rl-control-radius);
+  color: var(--rl-foreground);
+  height: var(--rl-control-height);
+  padding: 5px 10px;
+  min-width: 0;
+  width: 100%;
+  font-size: 13px;
+  transition:
+    border-color 0.12s,
+    background-color 0.12s;
+}
+.input:hover:not(:disabled):not([readonly]) {
+  border-color: var(--rl-border-hover);
+}
+.input:focus-visible {
+  border-color: var(--rl-accent);
+  outline: 2px solid var(--rl-accent-soft);
+  outline-offset: 1px;
+}
+.input[aria-invalid="true"],
+.button[aria-invalid="true"],
+.input[aria-invalid="true"]:hover:not(:disabled):not([readonly]),
+.button[aria-invalid="true"]:hover:not(:disabled):not([aria-disabled="true"]) {
+  border-color: var(--rl-danger);
+}
+.input[aria-invalid="true"]:focus-visible,
+.button[aria-invalid="true"]:focus-visible {
+  outline-color: var(--rl-danger);
+}
+.input::placeholder {
+  color: var(--rl-muted);
+  opacity: 0.65;
+}
+.input[type="password"]::-ms-reveal,
+.input[type="password"]::-ms-clear {
+  display: none;
+}
+.checkbox-control {
+  position: relative;
+  display: inline-flex;
+  flex: 0 0 16px;
+  width: 16px;
+  height: 16px;
+}
+.checkbox-control input {
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  border: 1px solid var(--rl-border);
+  border-radius: 4px;
+  background: var(--rl-surface);
+  cursor: pointer;
+}
+.checkbox-control input:checked {
+  background: var(--rl-accent);
+  border-color: var(--rl-accent);
+}
+.checkbox-control svg {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  color: var(--rl-on-accent);
+  pointer-events: none;
+  opacity: 0;
+}
+.checkbox-control input:checked + svg {
+  opacity: 1;
+}
+.checkbox-control:has(input:disabled) {
+  opacity: var(--rl-disabled-opacity);
+}
+.checkbox-control input:disabled {
+  cursor: default;
+}
+.textarea {
+  height: 112px;
+  resize: vertical;
+  line-height: 1.7;
+}
+.number-input {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  height: var(--rl-control-height);
+  padding-right: 27px;
+  border: 1px solid var(--rl-border);
+  border-radius: var(--rl-control-radius);
+  background: var(--rl-surface);
+  transition:
+    border-color 0.12s,
+    background-color 0.12s;
+}
+.number-input:hover:has(.input:not(:disabled):not([readonly])) {
+  border-color: var(--rl-border-hover);
+}
+.number-input:has(.input:focus-visible) {
+  border-color: var(--rl-accent);
+  outline: 2px solid var(--rl-accent-soft);
+  outline-offset: 1px;
+}
+.number-input:has(.input[aria-invalid="true"]) {
+  border-color: var(--rl-danger);
+}
+.number-input:has(.input[aria-invalid="true"]:focus-visible) {
+  outline-color: var(--rl-danger);
+}
+.number-input:has(.input:disabled) {
+  opacity: var(--rl-disabled-opacity);
+}
+.number-input:has(.input:disabled) :is(.input, .button) {
+  opacity: 1;
+}
+.number-input .input {
+  flex: 1;
+  height: 100%;
+  padding-right: 5px;
+  border: 0;
+  background: transparent;
+  outline: none;
+  appearance: textfield;
+}
+.input-unit {
+  flex: none;
+  padding-right: 5px;
+  color: var(--rl-muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.number-input .input::-webkit-inner-spin-button,
+.number-input .input::-webkit-outer-spin-button {
+  appearance: none;
+  margin: 0;
+}
+.number-stepper {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  bottom: 3px;
+  display: flex;
+  flex-direction: column;
+  width: 22px;
+}
+.number-stepper .button {
+  flex: 1;
+  height: auto;
+  width: 100%;
+  min-height: 0;
+  padding: 0;
+  border: none;
+  border-radius: 3px;
+  color: var(--rl-muted);
+}
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: var(--rl-control-height);
+  height: auto;
+  max-width: 100%;
+  padding: 5px 10px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  border-radius: var(--rl-control-radius);
+  font-size: var(--rl-control-font-size);
+  line-height: 1.4;
+  font-weight: 400;
+  border: 1px solid var(--rl-border);
+  background: var(--rl-surface);
+  color: var(--rl-foreground);
+  user-select: none;
+  transition:
+    background-color 0.12s,
+    border-color 0.12s,
+    color 0.12s;
+}
+.button > svg {
+  flex-shrink: 0;
+}
+/* State guards must not outrank variant styles. */
+.button:hover:where(:not(:disabled):not([aria-disabled="true"])) {
+  background: var(--rl-hover);
+  border-color: var(--rl-border-hover);
+}
+.button:active:where(:not(:disabled):not([aria-disabled="true"])),
+.button[data-state="open"]:where(:not(:disabled):not([aria-disabled="true"])) {
+  background: var(--rl-pressed);
+  border-color: var(--rl-border-hover);
+}
+.button[aria-pressed="true"] {
+  background: var(--rl-accent-soft);
+  color: var(--rl-accent);
+}
+.button-primary {
+  background: var(--rl-accent);
+  color: var(--rl-on-accent);
+  border-color: transparent;
+}
+.button-primary:hover:where(:not(:disabled):not([aria-disabled="true"])),
+.button-primary:active:where(:not(:disabled):not([aria-disabled="true"])) {
+  background: var(--rl-accent-hover);
+  border-color: transparent;
+}
+.button-danger {
+  color: var(--rl-danger);
+}
+.button-ghost {
+  border-color: transparent;
+  background: transparent;
+}
+.button-ghost:hover:where(:not(:disabled):not([aria-disabled="true"])),
+.button-ghost:active:where(:not(:disabled):not([aria-disabled="true"])) {
+  border-color: transparent;
+}
+.button-icon {
+  width: var(--rl-control-height);
+  height: var(--rl-control-height);
+  min-height: 0;
+  flex-shrink: 0;
+  padding: 0;
+}
+.button-small {
+  min-height: 28px;
+  padding: 4px 8px;
+  font-size: 12px;
+}
+.button-large {
+  min-height: calc(var(--rl-control-height) + 8px);
+  padding: 8px 18px;
+  gap: 8px;
+  font-size: 14px;
+}
+.switch {
+  background: var(--rl-border);
+  width: 32px;
+  height: 19px;
+  border: 0;
+  border-radius: 20px;
+  padding: 2px;
+  flex: none;
+}
+.switch[data-state="checked"] {
+  background: var(--rl-accent);
+}
+.switch:hover:not(:disabled) {
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--rl-accent) 20%, transparent);
+}
+.switch:disabled {
+  opacity: var(--rl-disabled-opacity);
+}
+.switch-thumb {
+  display: block;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  background: white;
+  box-shadow: 0 1px 3px #0002;
+  transition: transform 0.12s;
+}
+.switch-thumb[data-state="checked"] {
+  transform: translateX(13px);
+}
+.dropdown-trigger {
+  justify-content: space-between;
+  min-width: 0;
+}
+.dropdown-trigger.button-icon {
+  justify-content: center;
+}
+.select-trigger {
+  width: 100%;
+  text-align: start;
+}
+.select-option-description {
+  margin-inline-start: 8px;
+  color: var(--rl-muted);
+  font-size: 0.9em;
+}
+.control-value {
+  display: block;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.dropdown-trigger > :first-child {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.dropdown-arrow {
+  flex: none;
+  color: var(--rl-muted);
+  margin-left: auto;
+  transition: transform 0.12s;
+}
+.dropdown-trigger[data-state="open"] .dropdown-arrow {
+  transform: rotate(180deg);
+}
+.popup-content {
+  z-index: 120;
+  background: var(--rl-surface);
+  color: var(--rl-foreground);
+  box-shadow: var(--rl-shadow);
+  border: 1px solid var(--rl-border);
+  border-radius: var(--rl-radius);
+  padding: 4px;
+  overflow-y: auto;
+}
+.select-content {
+  width: max-content;
+  min-width: min(
+    max(180px, var(--radix-select-trigger-width)),
+    calc(100vw - 16px)
+  );
+  max-width: min(480px, calc(100vw - 16px));
+  max-height: min(340px, var(--radix-select-content-available-height));
+}
+.menu-content {
+  width: max-content;
+  min-width: min(
+    max(180px, var(--radix-dropdown-menu-trigger-width)),
+    calc(100vw - 16px)
+  );
+  max-width: min(480px, calc(100vw - 16px));
+  max-height: min(340px, var(--radix-dropdown-menu-content-available-height));
+}
+.popup-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-height: var(--rl-control-height);
+  padding: 6px 30px 6px 10px;
+  font-size: var(--rl-control-font-size);
+  line-height: 1.4;
+  border-radius: 4px;
+  gap: 8px;
+  outline: none;
+  cursor: default;
+  user-select: none;
+}
+.popup-item[data-highlighted]:not([data-disabled]) {
+  background: var(--rl-hover);
+  color: var(--rl-foreground);
+}
+.popup-item[data-state="checked"]:not([data-highlighted]) {
+  color: var(--rl-accent);
+}
+.popup-check {
+  position: absolute;
+  right: 8px;
+  width: 14px;
+  height: 14px;
+  display: inline-flex;
+  color: var(--rl-accent);
+}
+.popup-item > span:not(.popup-check) {
+  flex: 1;
+  min-width: 0;
+}
+.managed-select {
+  min-width: 0;
+}
+.managed-select-content {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.managed-select-options {
+  overflow-y: auto;
+  min-height: 0;
+}
+.managed-select-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.managed-select-row > .popup-item {
+  flex: 1;
+  min-width: 0;
+}
+.managed-select-action {
+  width: 28px;
+  flex-shrink: 0;
+}
+.managed-select-remove {
+  width: 28px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  justify-content: center;
+  color: var(--rl-muted);
+}
+.managed-select-remove > svg {
+  flex-shrink: 0;
+}
+.managed-select-remove[data-highlighted]:not([data-disabled]) {
+  color: var(--rl-danger);
+}
+.managed-select-add {
+  flex-shrink: 0;
+  margin-top: 4px;
+  border-top: 1px solid var(--rl-border);
+  border-radius: 0 0 4px 4px;
+}
+.managed-select-form .field {
+  margin-top: 12px;
+}
+.button-item {
+  display: block;
+  height: auto;
+  white-space: normal;
+  text-align: left;
+}
+.rl-number-field { display: grid; gap: 6px; min-width: 0; }
+.rl-number-field .field-error { color: var(--rl-danger); font-size: 12px; line-height: 1.4; }
+.rl-number-field input[aria-invalid="true"] { border-color: var(--rl-danger); }

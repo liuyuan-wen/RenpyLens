@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:"><title>写出第一个 RenpyLens 插件</title><style>:root{color-scheme:light dark;font:16px/1.75 system-ui,sans-serif;background:#f6f7fb;color:#242938}*{box-sizing:border-box}body{margin:0}a{color:#5653c7;text-underline-offset:.2em}header{display:flex;flex-wrap:wrap;gap:8px 22px;padding:18px 28px;border-bottom:1px solid #dddfea;background:white}header a{white-space:nowrap}article{max-width:920px;margin:auto;padding:28px 36px 80px}h1,h2,h3{line-height:1.4;scroll-margin-top:24px}h1{font-size:2rem}h2{margin-top:2.4em;border-bottom:1px solid #d8dbe8;padding-bottom:8px}pre{overflow:auto;padding:18px;border:1px solid #d8dbe8;border-radius:8px;background:#eceef7}code{font: .9em/1.6 ui-monospace,Consolas,monospace}p code,li code,td code{background:#e9eaf5;padding:2px 4px;border-radius:3px}table{border-collapse:collapse;width:100%;display:block;overflow:auto}th,td{border:1px solid #d8dbe8;padding:9px 13px;text-align:left}nav.contents{background:#eceef7;padding:18px 24px;border-radius:8px}nav.contents ul{columns:2;margin-bottom:0;padding-left:20px}blockquote{border-left:3px solid #7069dd;margin-left:0;padding-left:20px}img{max-width:100%}@media(max-width:650px){article{padding:20px}nav.contents ul{columns:1}header{padding:16px}}@media(prefers-color-scheme:dark){:root{background:#191c25;color:#e5e7f2}a{color:#b5adff}header{background:#222633;border-color:#383e50}h2,th,td,pre{border-color:#383e50}pre,nav.contents,p code,li code,td code{background:#252a3b}}</style></head><body><header><a href="plugin-sdk-guide.zh-CN.html">中文指南</a><a href="plugin-sdk-guide.html">English guide</a><a href="plugin-ui.html">UI SDK</a><a href="../index.html">开发资料目录</a></header><article><h1 id="section-1">写出第一个 RenpyLens 插件</h1>
+<p><a href="plugin-quickstart.html">English</a> · <a href="plugin-examples.zh-CN.html">插件开发示例</a> · <a href="plugin-sdk-guide.zh-CN.html">SDK 指南</a> · <a href="plugin-api-reference.zh-CN.html">API 参考</a></p>
+<p>简单插件只需要 <code>plugin.json</code> 和 <code>plugin.py</code>。软件提供 Python 运行环境、公共能力和界面控件，作者可以在自己的目录里写代码，再连接当前软件测试。</p>
+<nav class="contents" aria-label="目录"><strong>目录</strong><ul><li><a href="#section-2">准备开发包</a></li><li><a href="#section-3">创建一个不需要游戏的命令</a></li><li><a href="#section-4">连接当前软件，修改后重载</a></li><li><a href="#section-5">根据需求选模板</a></li><li><a href="#section-6">查询能力与测试</a></li><li><a href="#section-7">界面与额外依赖</a></li><li><a href="#section-8">打包与分发</a></li></ul></nav><h2 id="section-2">准备开发包</h2>
+<p><strong>插件 → 开发文档</strong>打开随软件分发的本地入门页。点顶部的<strong>开发资料目录</strong>，将整个目录复制到自己的工作目录。</p>
+<table>
+<thead>
+<tr>
+<th>目录</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>python-sdk/</code></td>
+<td>可独立安装的 Python SDK 与开发命令</td>
+</tr>
+<tr>
+<td><code>examples/</code></td>
+<td><a href="plugin-examples.zh-CN.html">插件开发示例</a>，从应用命令到自定义界面</td>
+</tr>
+<tr>
+<td><code>docs/</code></td>
+<td>本地 Markdown／HTML 指南及生成的 API 参考</td>
+</tr>
+<tr>
+<td><code>packages/</code></td>
+<td>公共 Web SDK、UI 和预构建声明式页面</td>
+</tr>
+<tr>
+<td><code>plugins/</code></td>
+<td>Ren’Py、RPGM 工具的完整源码</td>
+</tr>
+<tr>
+<td><code>protocol/</code></td>
+<td>清单、服务、事件、界面及能力目录定义</td>
+</tr>
+</tbody></table>
+<p>在自己的 Python 3.11+ 环境中，从开发包根目录执行：</p>
+<pre><code class="language-bash">python -m pip install ./python-sdk
+python -m renpylens_sdk --help
+</code></pre>
+<p>这只安装开发工具，不会更换软件运行环境。无需下载应用源码。</p>
+<h2 id="section-3">创建一个不需要游戏的命令</h2>
+<pre><code class="language-bash">python -m renpylens_sdk create my-tool --id author.my-tool --template application
+python -m renpylens_sdk check my-tool
+python -m renpylens_sdk test my-tool
+</code></pre>
+<p>生成的 <code>plugin.json</code> 声明应用级命令和主页按钮：</p>
+<pre><code class="language-json">{
+  &quot;id&quot;: &quot;author.my-tool&quot;,
+  &quot;name&quot;: &quot;我的工具&quot;,
+  &quot;version&quot;: &quot;1.0.0&quot;,
+  &quot;requires_host&quot;: &quot;&gt;=2.0.0,&lt;3.0.0&quot;,
+  &quot;entrypoint&quot;: &quot;plugin:Plugin&quot;,
+  &quot;commands&quot;: [{&quot;id&quot;:&quot;run&quot;, &quot;name&quot;:&quot;运行&quot;, &quot;scope&quot;:&quot;application&quot;}],
+  &quot;ui&quot;: {&quot;actions&quot;:[{&quot;id&quot;:&quot;run&quot;, &quot;name&quot;:&quot;运行&quot;, &quot;placement&quot;:&quot;home&quot;, &quot;command&quot;:&quot;run&quot;}]}
+}
+</code></pre>
+<p>在 <code>plugin.py</code> 中实现：</p>
+<pre><code class="language-python">class Plugin:
+    def run(self, command_id, context):
+        context.log(&quot;我的工具开始运行&quot;)
+        context.progress(1, 1, &quot;完成&quot;)
+        return {&quot;done&quot;: True}
+</code></pre>
+<p><code>test_plugin.py</code> 使用 <code>renpylens_sdk.testing.PluginTestCase</code>；生成的类型文件来自清单，修改自定义服务后运行 <code>types my-tool</code> 更新它们。</p>
+<h2 id="section-4">连接当前软件，修改后重载</h2>
+<p>先正常打开 RenpyLens，再运行：</p>
+<pre><code class="language-bash">python -m renpylens_sdk doctor my-tool
+python -m renpylens_sdk dev my-tool --watch
+</code></pre>
+<p>主页现在出现“运行”按钮，无需选择游戏。终端显示该插件的日志和加载错误。在源码中修改日志后保存，<code>--watch</code> 自动检查并重载；不使用监听时输入 <code>r</code> 后回车。输入 <code>q</code> 或 Ctrl+C 结束开发，按钮和开发挂载随之移除，源码保留。</p>
+<p>语法或清单检查失败时，当前运行版本继续使用；激活失败时修复后再次重载。资源清理失败会阻止继续重载，按错误提示重启软件。Web 前端需运行自己的构建命令，监听的是生成资源。</p>
+<p>连接使用本机认证通道，默认查找当前用户配置目录；使用其他配置目录时给 <code>doctor</code>、<code>inspect</code> 和 <code>dev</code> 加 <code>--config-dir 路径</code>。命令不会启动第二个应用实例。</p>
+<p>同 ID 已安装时默认拒绝挂载。明确需要临时替换时加 <code>--replace</code>，仅支持可热重载的外部插件。结束开发后恢复安装版本及原启用状态。开发设置和数据存于配置目录的 <code>plugin_development/&lt;id&gt;/</code>，与正式安装隔离。</p>
+<p>也可以手动安装测试：打开<strong>插件 → 更多 → 打开插件目录</strong>，放入包含 <code>plugin.json</code> 的文件夹，刷新列表并启用。直接修改该目录的代码后点击<strong>重新加载</strong>。这种方式运行的是安装目录中的代码。</p>
+<h2 id="section-5">根据需求选模板</h2>
+<p>运行 <code>python -m renpylens_sdk create --help</code> 可查看命令、翻译引擎、后台任务和 Web 界面的模板。为已有能力注册服务时，可以用 <code>--template service --service library.media.source</code> 生成封面来源的骨架。</p>
+<h2 id="section-6">查询能力与测试</h2>
+<pre><code class="language-bash">python -m renpylens_sdk inspect --offline
+python -m renpylens_sdk inspect library.media.source
+python -m renpylens_sdk inspect --all
+python -m renpylens_sdk types my-tool
+python -m renpylens_sdk test my-tool
+</code></pre>
+<p><code>inspect</code> 默认显示业务能力；<code>--all</code> 才包含基础服务替换。在线查询还会列出实际运行的提供者及契约版本。<code>doctor</code> 检查宿主兼容、强依赖版本与资源。<code>check</code> 只作静态检查；<code>test</code> 执行插件自己的 unittest 测试，提供服务、HTTP、事件、取消和临时数据工具。</p>
+<p>优先使用 <code>context.config</code>、<code>context.session</code>、<code>context.tasks</code>、<code>context.ui</code>、<code>context.texts</code>、<code>context.translations</code> 和 <code>context.ocr</code>。按<a href="plugin-sdk-guide.zh-CN.html">完整指南</a>声明业务依赖；无需复制整个应用配置或管理底层 RPC。</p>
+<table>
+<thead>
+<tr>
+<th>现象</th>
+<th>如何处理</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>找不到运行中的软件</td>
+<td>先启动软件；核对 <code>--config-dir</code> 与实际配置目录</td>
+</tr>
+<tr>
+<td><code>PLUGIN_CONFLICT</code></td>
+<td>结束已有开发挂载，或明确使用 <code>--replace</code></td>
+</tr>
+<tr>
+<td><code>UNDECLARED_DEPENDENCY</code></td>
+<td>将业务服务加入 <code>requires</code>；可选服务用 <code>optional_requires</code></td>
+</tr>
+<tr>
+<td>没有可用提供者／版本不符</td>
+<td>通过 <code>inspect</code> 检查，启用提供者或修正版本范围</td>
+</tr>
+<tr>
+<td><code>CONTEXT_REQUIRED</code></td>
+<td>选择游戏／文本，或将独立操作声明为 application</td>
+</tr>
+<tr>
+<td>加载失败</td>
+<td>查看终端文件、行号与调用链；修复后重载</td>
+</tr>
+<tr>
+<td>测试能运行，软件里找不到包</td>
+<td>将额外依赖放进插件 <code>vendor/</code></td>
+</tr>
+</tbody></table>
+<h2 id="section-7">界面与额外依赖</h2>
+<p>声明式界面使用软件公共控件。自定义 React 时在开发包根目录 <code>pnpm install</code>，然后运行 <code>pnpm --filter renpylens-react-panel-example build</code>。产物写入示例的 <code>panel/</code>；用 <code>dev</code> 连接该示例即可测试。开发包本身是独立工作区。</p>
+<p>软件提供 Python 标准库、<code>renpylens_sdk</code> 与 <code>httpx</code>。其他纯 Python 包可用以下方式随插件携带，运行器自动加载 <code>vendor/</code>：</p>
+<pre><code class="language-bash">python -m pip install --target my-tool/vendor some-package
+</code></pre>
+<p>原生依赖需匹配运行平台、架构和 Python ABI。安装插件的用户无需运行 pip。</p>
+<h2 id="section-8">打包与分发</h2>
+<pre><code class="language-bash">python -m renpylens_sdk check my-tool
+python -m renpylens_sdk test my-tool
+python -m renpylens_sdk package my-tool dist/my-tool.zip
+</code></pre>
+<p>打包包含代码、资源、<code>vendor/</code> 与已构建界面，排除前端源码依赖、虚拟环境和缓存。接收者选择<strong>安装插件</strong>、查看说明和配置后启用；新安装默认停用。</p>
+<p><strong>停止开发</strong>只移除挂载。<strong>卸载</strong>会删除安装目录及其中的本地修改，保留设置与独立数据。重新安装后仍为停用状态。</p>
+</article></body></html>

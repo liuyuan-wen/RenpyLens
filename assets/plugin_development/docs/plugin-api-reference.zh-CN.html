@@ -1,0 +1,2496 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:"><title>公共插件 API 参考</title><style>:root{color-scheme:light dark;font:16px/1.75 system-ui,sans-serif;background:#f6f7fb;color:#242938}*{box-sizing:border-box}body{margin:0}a{color:#5653c7;text-underline-offset:.2em}header{display:flex;flex-wrap:wrap;gap:8px 22px;padding:18px 28px;border-bottom:1px solid #dddfea;background:white}header a{white-space:nowrap}article{max-width:920px;margin:auto;padding:28px 36px 80px}h1,h2,h3{line-height:1.4;scroll-margin-top:24px}h1{font-size:2rem}h2{margin-top:2.4em;border-bottom:1px solid #d8dbe8;padding-bottom:8px}pre{overflow:auto;padding:18px;border:1px solid #d8dbe8;border-radius:8px;background:#eceef7}code{font: .9em/1.6 ui-monospace,Consolas,monospace}p code,li code,td code{background:#e9eaf5;padding:2px 4px;border-radius:3px}table{border-collapse:collapse;width:100%;display:block;overflow:auto}th,td{border:1px solid #d8dbe8;padding:9px 13px;text-align:left}nav.contents{background:#eceef7;padding:18px 24px;border-radius:8px}nav.contents ul{columns:2;margin-bottom:0;padding-left:20px}blockquote{border-left:3px solid #7069dd;margin-left:0;padding-left:20px}img{max-width:100%}@media(max-width:650px){article{padding:20px}nav.contents ul{columns:1}header{padding:16px}}@media(prefers-color-scheme:dark){:root{background:#191c25;color:#e5e7f2}a{color:#b5adff}header{background:#222633;border-color:#383e50}h2,th,td,pre{border-color:#383e50}pre,nav.contents,p code,li code,td code{background:#252a3b}}</style></head><body><header><a href="plugin-sdk-guide.zh-CN.html">中文指南</a><a href="plugin-sdk-guide.html">English guide</a><a href="plugin-ui.html">UI SDK</a><a href="../index.html">开发资料目录</a></header><article><h1 id="section-1">公共插件 API 参考</h1>
+<p>参阅<a href="plugin-quickstart.zh-CN.html">快速开始</a>、<a href="plugin-examples.zh-CN.html">插件开发示例</a>和<a href="plugin-sdk-guide.zh-CN.html">扩展入口指南</a>。</p>
+<p><code>?</code> 表示可选字段。公开类型定义见随附的<a href="../protocol/services.json">插件协议</a>，Python／TypeScript 类型随 SDK 分发。</p>
+<pre><code class="language-bash">python -m renpylens_sdk inspect --offline
+python -m renpylens_sdk inspect library.media.source
+python -m renpylens_sdk inspect --all
+</code></pre>
+<nav class="contents" aria-label="目录"><strong>目录</strong><ul><li><a href="#section-2">日常业务能力</a></li><li><a href="#section-21">基础服务替换（进阶）</a></li><li><a href="#section-40">官方功能兼容性</a></li><li><a href="#section-47">事件</a></li><li><a href="#section-74">界面位置</a></li></ul></nav><h2 id="section-2">日常业务能力</h2>
+<h3 id="section-3">library — 游戏库操作</h3>
+<p>通过宿主管理、选择和启动游戏。</p>
+<p>上下文: <code>application</code>. 请求和句柄归属插件代次；固定仓库同时绑定游戏与语言。</p>
+<p>契约: <code>1.0.0</code>; one. 在 <code>services.requires</code> 或 <code>optional_requires</code> 声明依赖。</p>
+<p>示例: <a href="../examples/application-command/index.html">application-command</a>.</p>
+<table>
+<thead>
+<tr>
+<th>方法</th>
+<th>参数</th>
+<th>返回</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>games.media.list</code></td>
+<td><code>{ game_id: string }</code></td>
+<td><code>LibraryMedia</code></td>
+</tr>
+<tr>
+<td><code>games.media.refresh</code></td>
+<td><code>{ game_id: string, provider?: string, force?: boolean, automatic?: boolean }</code></td>
+<td><code>{ running: boolean }</code></td>
+</tr>
+<tr>
+<td><code>games.media.search</code></td>
+<td><code>{ game_id: string, provider: string, query: string }</code></td>
+<td><code>{ matches: MediaMatch[] }</code></td>
+</tr>
+<tr>
+<td><code>games.media.bind</code></td>
+<td><code>{ game_id: string, provider: string, external_id: string }</code></td>
+<td><code>{ bound: boolean }</code></td>
+</tr>
+<tr>
+<td><code>games.media.image</code></td>
+<td><code>{ game_id: string, candidate_id?: string, thumbnail?: boolean }</code></td>
+<td><code>MediaImage</code></td>
+</tr>
+<tr>
+<td><code>games.media.select</code></td>
+<td><code>{ game_id: string, candidate_id: string }</code></td>
+<td><code>{ found: boolean }</code></td>
+</tr>
+<tr>
+<td><code>games.list</code></td>
+<td><code>{  }</code></td>
+<td><code>SavedGame[]</code></td>
+</tr>
+<tr>
+<td><code>games.library</code></td>
+<td><code>{  }</code></td>
+<td><code>LibraryGame[]</code></td>
+</tr>
+<tr>
+<td><code>games.add</code></td>
+<td><code>{ paths: string[] }</code></td>
+<td><code>LibraryAddResult</code></td>
+</tr>
+<tr>
+<td><code>games.scan_start</code></td>
+<td><code>{ paths: string[] }</code></td>
+<td><code>LibraryScan</code></td>
+</tr>
+<tr>
+<td><code>games.scan_status</code></td>
+<td><code>{ scan_id: string }</code></td>
+<td><code>LibraryScan</code></td>
+</tr>
+<tr>
+<td><code>games.scan_cancel</code></td>
+<td><code>{ scan_id: string }</code></td>
+<td><code>LibraryScan</code></td>
+</tr>
+<tr>
+<td><code>games.rename</code></td>
+<td><code>{ game_id: string, title: string }</code></td>
+<td><code>{ game_id: string, title: string }</code></td>
+</tr>
+<tr>
+<td><code>games.activate</code></td>
+<td><code>{ game_id: string }</code></td>
+<td><code>Game</code></td>
+</tr>
+<tr>
+<td><code>games.launch</code></td>
+<td><code>{ game_id: string }</code></td>
+<td><code>{ running: boolean }</code></td>
+</tr>
+<tr>
+<td><code>games.cover</code></td>
+<td><code>{ game_id: string, width?: integer, height?: integer }</code></td>
+<td><code>{ data_url: string }</code></td>
+</tr>
+<tr>
+<td><code>games.set_cover</code></td>
+<td><code>{ game_id: string, path?: string }</code></td>
+<td><code>{ found: boolean }</code></td>
+</tr>
+<tr>
+<td><code>games.directory</code></td>
+<td><code>{ game_id: string }</code></td>
+<td><code>string</code></td>
+</tr>
+<tr>
+<td><code>games.delete</code></td>
+<td><code>{ game_id: string, delete_translations?: boolean, delete_manual?: boolean, delete_characters?: boolean, uninstall_hook?: boolean, remove_from_library?: boolean }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>games.delete_all</code></td>
+<td><code>{ delete_translations?: boolean, delete_manual?: boolean, delete_characters?: boolean, uninstall_hook?: boolean, remove_from_library?: boolean }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>games.works</code></td>
+<td><code>{  }</code></td>
+<td><code>LibraryWork[]</code></td>
+</tr>
+<tr>
+<td><code>games.details</code></td>
+<td><code>{ work_id: string, game_id: string, refresh_content?: boolean }</code></td>
+<td><code>GameDetails</code></td>
+</tr>
+<tr>
+<td><code>games.details.update</code></td>
+<td><code>{ work_id: string, fields: object }</code></td>
+<td><code>{ updated: boolean }</code></td>
+</tr>
+<tr>
+<td><code>games.versions.link</code></td>
+<td><code>{ work_id: string, game_ids: string[] }</code></td>
+<td><code>{ work_id: string }</code></td>
+</tr>
+<tr>
+<td><code>games.versions.unlink</code></td>
+<td><code>{ game_id: string }</code></td>
+<td><code>{ work_id: string }</code></td>
+</tr>
+<tr>
+<td><code>games.versions.update</code></td>
+<td><code>{ game_id: string, label: string }</code></td>
+<td><code>{ updated: boolean }</code></td>
+</tr>
+<tr>
+<td><code>games.playtime</code></td>
+<td><code>{ work_id: string, game_id: string, offset: integer, limit: integer }</code></td>
+<td><code>Playtime</code></td>
+</tr>
+<tr>
+<td><code>games.works.media</code></td>
+<td><code>{ work_id: string, game_id: string }</code></td>
+<td><code>LibraryMedia</code></td>
+</tr>
+<tr>
+<td><code>games.works.delete</code></td>
+<td><code>{ work_id: string, delete_translations: boolean, delete_manual: boolean, delete_characters?: boolean, uninstall_hook: boolean, remove_from_library: boolean }</code></td>
+<td><code>{ deleted: boolean }</code></td>
+</tr>
+<tr>
+<td><code>games.media.delete</code></td>
+<td><code>{ game_id: string, candidate_id: string }</code></td>
+<td><code>{ removed: boolean }</code></td>
+</tr>
+<tr>
+<td><code>games.media.providers</code></td>
+<td><code>{  }</code></td>
+<td><code>{ id: string, name: string }[]</code></td>
+</tr>
+<tr>
+<td><code>games.statistics</code></td>
+<td><code>{ work_id: string, game_id: string }</code></td>
+<td><code>{ playtime: Playtime, reading: ReadingProgress }</code></td>
+</tr>
+<tr>
+<td><code>games.media.reorder</code></td>
+<td><code>{ game_ids: string[] }</code></td>
+<td><code>null</code></td>
+</tr>
+</tbody></table>
+<h3 id="section-4">settings — 应用设置服务</h3>
+<p>读取翻译连接和语言；自身配置优先用 plugin.config。</p>
+<p>上下文: <code>application</code>. 在自身代次内读取已提交配置；替换设置实现需要重启，普通调用无需重启。</p>
+<p>契约: <code>1.0.0</code>; one. 在 <code>services.requires</code> 或 <code>optional_requires</code> 声明依赖。</p>
+<p>示例: <a href="../examples/settings-provider/index.html">settings-provider</a>.</p>
+<table>
+<thead>
+<tr>
+<th>方法</th>
+<th>参数</th>
+<th>返回</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>settings.get</code></td>
+<td><code>{  }</code></td>
+<td><code>SettingsSnapshot</code></td>
+</tr>
+<tr>
+<td><code>settings.patch</code></td>
+<td><code>{ fields: object, expected_revision?: integer / null }</code></td>
+<td><code>SettingsSnapshot</code></td>
+</tr>
+<tr>
+<td><code>locale.get</code></td>
+<td><code>{  }</code></td>
+<td><code>{ locale: string, messages: object }</code></td>
+</tr>
+</tbody></table>
+<h3 id="section-5">texts — 交互文本操作</h3>
+<p>查询和编辑工作台文本；固定目标使用 store.texts。</p>
+<p>上下文: <code>game</code>. 请求和句柄归属插件代次；固定仓库同时绑定游戏与语言。</p>
+<p>契约: <code>1.0.0</code>; one. 在 <code>services.requires</code> 或 <code>optional_requires</code> 声明依赖。</p>
+<p>示例: <a href="../examples/text-roundtrip/index.html">text-roundtrip</a>.</p>
+<table>
+<thead>
+<tr>
+<th>方法</th>
+<th>参数</th>
+<th>返回</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>texts.query</code></td>
+<td><code>{ game_id: string, target_lang: string, offset?: integer, limit?: integer, search?: string, status?: all / missing / manual, entry_type?: interface / story, association?: all / linked / unlinked }</code></td>
+<td><code>TextPage</code></td>
+</tr>
+<tr>
+<td><code>texts.save</code></td>
+<td><code>{ game_id: string, target_lang: string, source: string, translation: string, expected_version: string, id?: string, expected_name_revision?: string }</code></td>
+<td><code>TextEntry</code></td>
+</tr>
+<tr>
+<td><code>texts.interface_name</code></td>
+<td><code>{ game_id: string, target_lang: string, id: string, expected_version: string, character_id: string, expected_name_revision?: string, prefer?: interface / name }</code></td>
+<td><code>TextEntry</code></td>
+</tr>
+<tr>
+<td><code>texts.move_to_names</code></td>
+<td><code>{ game_id: string, target_lang: string, id: string, expected_version: string }</code></td>
+<td><code>{ character_id: string }</code></td>
+</tr>
+<tr>
+<td><code>texts.scope</code></td>
+<td><code>{ game_id: string }</code></td>
+<td><code>Scope</code></td>
+</tr>
+<tr>
+<td><code>texts.clear</code></td>
+<td><code>{ include_manual?: boolean, include_names?: boolean }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>characters.list</code></td>
+<td><code>{ game_id: string }</code></td>
+<td><code>Character[]</code></td>
+</tr>
+<tr>
+<td><code>characters.update</code></td>
+<td><code>{ game_id: string, character_id: string, gender?: string, notes?: string / null, translated_name?: string / null, display_name?: string, new_character_id?: string, entity_type?: person / place / organization / object / term / unknown / null, manual_notes?: string, auto_notes?: string, aliases?: AliasMapping[], aliases_manual?: boolean, removed_aliases?: string[], expected_revision?: string }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>characters.add</code></td>
+<td><code>{ game_id: string, character_id: string, display_name: string, gender: string, notes: string / null, translated_name?: string / null, entity_type?: person / place / organization / object / term / unknown }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>texts.retranslate</code></td>
+<td><code>{ game_id: string, target_lang: string, source: string, expected_version: string, request_id?: string, id?: string, expected_name_revision?: string }</code></td>
+<td><code>TextEntry</code></td>
+</tr>
+<tr>
+<td><code>characters.delete</code></td>
+<td><code>{ game_id: string, character_id: string }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>texts.delete</code></td>
+<td><code>{ game_id: string, target_lang: string, id: string, expected_version: string }</code></td>
+<td><code>null</code></td>
+</tr>
+</tbody></table>
+<h3 id="section-6">translation — 可用翻译引擎</h3>
+<p>发现内置及已启用外部引擎；批量调用使用 translation.batch。</p>
+<p>上下文: <code>application</code>. 请求和句柄归属插件代次；固定仓库同时绑定游戏与语言。</p>
+<p>契约: <code>1.0.0</code>; one. 在 <code>services.requires</code> 或 <code>optional_requires</code> 声明依赖。</p>
+<table>
+<thead>
+<tr>
+<th>方法</th>
+<th>参数</th>
+<th>返回</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>translation.providers</code></td>
+<td><code>{  }</code></td>
+<td><code>Provider[]</code></td>
+</tr>
+<tr>
+<td><code>translation.retranslate</code></td>
+<td><code>{  }</code></td>
+<td><code>OcrState / null</code></td>
+</tr>
+<tr>
+<td><code>translation.models</code></td>
+<td><code>{ provider_id: string, fields?: object }</code></td>
+<td><code>string[]</code></td>
+</tr>
+<tr>
+<td><code>translation.test</code></td>
+<td><code>{ provider_id: string }</code></td>
+<td><code>{ translation: string, milliseconds: integer }</code></td>
+</tr>
+<tr>
+<td><code>translation.configure</code></td>
+<td><code>{ provider_id: string, fields: object }</code></td>
+<td><code>SettingsSnapshot</code></td>
+</tr>
+</tbody></table>
+<h3 id="section-7">workbench — 命令文本快照与写回</h3>
+<p>支持命令上下文中的文本快照与保护写回。</p>
+<p>上下文: <code>command</code>. 请求和句柄归属插件代次；固定仓库同时绑定游戏与语言。</p>
+<p>契约: <code>1.0.0</code>; one. 在 <code>services.requires</code> 或 <code>optional_requires</code> 声明依赖。</p>
+<p>示例: <a href="../examples/text-roundtrip/index.html">text-roundtrip</a>.</p>
+<table>
+<thead>
+<tr>
+<th>方法</th>
+<th>参数</th>
+<th>返回</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>changes.preview</code></td>
+<td><code>{ results: object[] }</code></td>
+<td><code>ChangePreview</code></td>
+</tr>
+<tr>
+<td><code>changes.commit</code></td>
+<td><code>{ preview_id: string, ids: string[], mode?: fill_missing / replace_machine }</code></td>
+<td><code>{ written: integer }</code></td>
+</tr>
+<tr>
+<td><code>scope</code></td>
+<td><code>{  }</code></td>
+<td><code>Scope</code></td>
+</tr>
+<tr>
+<td><code>invalidate</code></td>
+<td><code>{  }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>refresh</code></td>
+<td><code>{  }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>cancel_requests</code></td>
+<td><code>{  }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>preview</code></td>
+<td><code>{ params: object, owner: string[] / null }</code></td>
+<td><code>JSON</code></td>
+</tr>
+<tr>
+<td><code>commit</code></td>
+<td><code>{ params: object, owner: string[] / null }</code></td>
+<td><code>{ written: integer }</code></td>
+</tr>
+<tr>
+<td><code>failures.clear</code></td>
+<td><code>{ scope?: object, game_ids?: string[] }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>command.texts.open</code></td>
+<td><code>{ context: string, scope: current / cached / full }</code></td>
+<td><code>{ id: string, count: integer }</code></td>
+</tr>
+<tr>
+<td><code>command.texts.read</code></td>
+<td><code>{ context: string, snapshot: string, offset: integer, limit: integer }</code></td>
+<td><code>PluginTextEntry[]</code></td>
+</tr>
+<tr>
+<td><code>command.texts.close</code></td>
+<td><code>{ context: string, snapshot: string }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>command.translations.apply</code></td>
+<td><code>{ context: string, results: { id: string, source?: string, translation: string }[], mode: fill_missing / replace_machine }</code></td>
+<td><code>{ written: integer, skipped: integer, rejected: integer }</code></td>
+</tr>
+</tbody></table>
+<h3 id="section-8">ocr.recognition — 图像文字识别</h3>
+<p>注册识别提供者，或通过 context.ocr.recognize 识别图像。</p>
+<p>上下文: <code>application</code>. 请求和句柄归属插件代次；固定仓库同时绑定游戏与语言。</p>
+<p>契约: <code>1.0.0</code>; one. 在 <code>services.requires</code> 或 <code>optional_requires</code> 声明依赖。</p>
+<table>
+<thead>
+<tr>
+<th>方法</th>
+<th>参数</th>
+<th>返回</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>recognize</code></td>
+<td><code>{ image: string, settings: object }</code></td>
+<td><code>{ raw: { id: string, source: string, polygon: number[][], order: integer, confidence?: number, translation?: string }[], blocks: { id: string, source: string, polygon: number[][], order: integer, confidence?: number, translation?: string }[] }</code></td>
+</tr>
+<tr>
+<td><code>models</code></td>
+<td><code>{ settings: object }</code></td>
+<td><code>string[]</code></td>
+</tr>
+</tbody></table>
+<h3 id="section-9">store.texts — 固定游戏文本仓库</h3>
+<p>固定游戏与语言，读取快照并按预期版本提交。</p>
+<p>上下文: <code>game</code>. 仓库和快照句柄绑定插件代次、游戏及语言，停止时由 SDK 释放。</p>
+<p>契约: <code>1.4.0</code>; one. 在 <code>services.requires</code> 或 <code>optional_requires</code> 声明依赖。</p>
+<table>
+<thead>
+<tr>
+<th>方法</th>
+<th>参数</th>
+<th>返回</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>texts.get</code></td>
+<td><code>{ repository: string, text: string }</code></td>
+<td><code>string / null</code></td>
+</tr>
+<tr>
+<td><code>texts.get_entry</code></td>
+<td><code>{ repository: string, text: string }</code></td>
+<td><code>RepositoryEntry / null</code></td>
+</tr>
+<tr>
+<td><code>texts.entry_version</code></td>
+<td><code>{ repository: string, text: string }</code></td>
+<td><code>string / null</code></td>
+</tr>
+<tr>
+<td><code>texts.has_translation_or_manual</code></td>
+<td><code>{ repository: string, text: string }</code></td>
+<td><code>boolean</code></td>
+</tr>
+<tr>
+<td><code>texts.is_empty</code></td>
+<td><code>{ repository: string }</code></td>
+<td><code>boolean</code></td>
+</tr>
+<tr>
+<td><code>texts.has_manual_translation</code></td>
+<td><code>{ repository: string, text: string }</code></td>
+<td><code>boolean</code></td>
+</tr>
+<tr>
+<td><code>texts.mark_seen</code></td>
+<td><code>{ repository: string, text: string, entry_type?: string, speaker?: string, character_id?: string, id?: string, fingerprint?: string, context?: object[], metadata?: object }</code></td>
+<td><code>RepositoryEntry / null</code></td>
+</tr>
+<tr>
+<td><code>texts.save_manual_translation</code></td>
+<td><code>{ repository: string, text: string, translation: string, entry_type?: string, speaker?: string, character_id?: string }</code></td>
+<td><code>RepositoryEntry / null</code></td>
+</tr>
+<tr>
+<td><code>texts.scope_token</code></td>
+<td><code>{ repository: string }</code></td>
+<td><code>JSON[]</code></td>
+</tr>
+<tr>
+<td><code>texts.list_recent_entries</code></td>
+<td><code>{ repository: string, limit?: integer }</code></td>
+<td><code>RepositoryEntry[]</code></td>
+</tr>
+<tr>
+<td><code>texts.clear</code></td>
+<td><code>{ repository: string, include_manual?: boolean, include_names?: boolean }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>texts.set_game</code></td>
+<td><code>{ repository: string, game_exe: string, game_id?: string / null, migrate_legacy?: boolean, game_title?: string, game_target?: object / null, launch_path?: string, preload?: boolean }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>texts.set_target_language</code></td>
+<td><code>{ repository: string, target_lang: string }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>texts.translation_context</code></td>
+<td><code>{ repository: string, game_id: string, items: JSON[] }</code></td>
+<td><code>CharacterContext[]</code></td>
+</tr>
+<tr>
+<td><code>texts.game_revision</code></td>
+<td><code>{ repository: string, game_id: string }</code></td>
+<td><code>integer</code></td>
+</tr>
+<tr>
+<td><code>texts.import_character_profiles</code></td>
+<td><code>{ repository: string, game_id: string, profiles: JSON[], revision: integer }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>texts.delete_game</code></td>
+<td><code>{ repository: string, game_id: string, delete_translations?: boolean, delete_manual?: boolean, delete_characters?: boolean, remove_from_library?: boolean }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>texts.delete_games</code></td>
+<td><code>{ repository: string, game_ids: JSON[], delete_translations?: boolean, delete_manual?: boolean, delete_characters?: boolean, remove_from_library?: boolean }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>texts.forget_game</code></td>
+<td><code>{ repository: string, game_id: string }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>texts.snapshot_entries</code></td>
+<td><code>{ repository: string, game_id: string, target_lang: string }</code></td>
+<td><code>RepositoryEntry[]</code></td>
+</tr>
+<tr>
+<td><code>texts.observe_sources</code></td>
+<td><code>{ repository: string, items: JSON[], scope: JSON[], preserve_metadata?: boolean }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>texts.commit_machine</code></td>
+<td><code>{ repository: string, items: JSON[], scope: JSON[], replace_machine?: boolean, replace_manual?: boolean, expected_versions?: object / null, strict_versions?: boolean, create_missing?: boolean, notify_accepted?: boolean, preserve_metadata?: boolean }</code></td>
+<td><code>string[]</code></td>
+</tr>
+<tr>
+<td><code>texts.query</code></td>
+<td><code>{ repository: string, game_id: string, target_lang: string, offset?: integer, limit?: integer, search?: string, status?: string, entry_type?: interface / story, association?: all / linked / unlinked }</code></td>
+<td><code>TextPage</code></td>
+</tr>
+<tr>
+<td><code>texts.lookup</code></td>
+<td><code>{ repository: string, game_id: string, target_lang: string, source?: string, id?: string, for_edit?: boolean }</code></td>
+<td><code>RepositoryEntry / null</code></td>
+</tr>
+<tr>
+<td><code>texts.save_edit</code></td>
+<td><code>{ repository: string, game_id: string, target_lang: string, source: string, translation: string, expected_version: string, id?: string, expected_name_revision?: string, machine?: boolean }</code></td>
+<td><code>TextEntry</code></td>
+</tr>
+<tr>
+<td><code>texts.set_interface_name</code></td>
+<td><code>{ repository: string, game_id: string, target_lang: string, id: string, expected_version: string, character_id: string, expected_name_revision?: string, prefer?: interface / name }</code></td>
+<td><code>TextEntry</code></td>
+</tr>
+<tr>
+<td><code>texts.move_to_names</code></td>
+<td><code>{ repository: string, game_id: string, target_lang: string, id: string, expected_version: string }</code></td>
+<td><code>TextEntry</code></td>
+</tr>
+<tr>
+<td><code>texts.register_interfaces</code></td>
+<td><code>{ repository: string, items: object[], scope: JSON[], collect_names: boolean }</code></td>
+<td><code>{ texts: boolean, names: boolean }</code></td>
+</tr>
+<tr>
+<td><code>texts.flush</code></td>
+<td><code>{ repository: string }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>characters.import_static</code></td>
+<td><code>{ repository: string, game_id: string, items: JSON[] }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>characters.observe</code></td>
+<td><code>{ repository: string, game_id: string, items: JSON[], current?: boolean }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>characters.list</code></td>
+<td><code>{ repository: string, game_id: string, target_lang?: string }</code></td>
+<td><code>Character[]</code></td>
+</tr>
+<tr>
+<td><code>characters.update</code></td>
+<td><code>{ repository: string, game_id: string, character_id: string, gender?: string, notes?: string / null, translated_name?: string / null, display_name?: string, new_character_id?: string, target_lang?: string, entity_type?: person / place / organization / object / term / unknown / null, manual_notes?: string, auto_notes?: string, aliases?: AliasMapping[], aliases_manual?: boolean, removed_aliases?: string[], expected_revision?: string }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>characters.delete</code></td>
+<td><code>{ repository: string, game_id: string, character_id: string }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>characters.add</code></td>
+<td><code>{ repository: string, game_id: string, character_id: string, display_name: string, gender: string, notes: string / null, translated_name?: string / null, target_lang?: string, entity_type?: person / place / organization / object / term / unknown }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>characters.render_profiles</code></td>
+<td><code>{ repository: string, game_id: string }</code></td>
+<td><code>object[]</code></td>
+</tr>
+<tr>
+<td><code>characters.context</code></td>
+<td><code>{ repository: string, game_id: string, items: JSON[] }</code></td>
+<td><code>CharacterContext[]</code></td>
+</tr>
+<tr>
+<td><code>open</code></td>
+<td><code>{ target_lang: string, parent?: string }</code></td>
+<td><code>{ repository: string }</code></td>
+</tr>
+<tr>
+<td><code>close</code></td>
+<td><code>{ repository: string }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>snapshot.open</code></td>
+<td><code>{ repository: string, game_id: string, target_lang: string }</code></td>
+<td><code>{ snapshot: string, count: integer }</code></td>
+</tr>
+<tr>
+<td><code>snapshot.read</code></td>
+<td><code>{ snapshot: string, offset: integer, limit: integer }</code></td>
+<td><code>RepositoryEntry[]</code></td>
+</tr>
+<tr>
+<td><code>snapshot.close</code></td>
+<td><code>{ snapshot: string }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>texts.invalidate</code></td>
+<td><code>{ repository: string }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>export.open</code></td>
+<td><code>{  }</code></td>
+<td><code>{ snapshot: string, collections: SnapshotCollection[] }</code></td>
+</tr>
+<tr>
+<td><code>export.read</code></td>
+<td><code>{ snapshot: string, collection: texts / characters, offset: integer, limit: integer }</code></td>
+<td><code>Domain_texts / Domain_characters[]</code></td>
+</tr>
+<tr>
+<td><code>export.close</code></td>
+<td><code>{ snapshot: string }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>import.begin</code></td>
+<td><code>{ collections: SnapshotCollection[] }</code></td>
+<td><code>{ transfer: string }</code></td>
+</tr>
+<tr>
+<td><code>import.write</code></td>
+<td><code>{ transfer: string, collection: texts / characters, rows: Domain_texts / Domain_characters[] }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>import.prepare</code></td>
+<td><code>{ transfer: string }</code></td>
+<td><code>{ verified: True }</code></td>
+</tr>
+<tr>
+<td><code>import.commit</code></td>
+<td><code>{ transfer: string }</code></td>
+<td><code>{ verified: True }</code></td>
+</tr>
+<tr>
+<td><code>import.abort</code></td>
+<td><code>{ transfer: string }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>inventory</code></td>
+<td><code>{  }</code></td>
+<td><code>string[]</code></td>
+</tr>
+<tr>
+<td><code>texts.delete_entry</code></td>
+<td><code>{ repository: string, game_id: string, target_lang: string, id: string, expected_version: string }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>texts.missing_entry_ids</code></td>
+<td><code>{ repository: string, identities: string[] }</code></td>
+<td><code>string[]</code></td>
+</tr>
+<tr>
+<td><code>texts.accept_machine</code></td>
+<td><code>{ repository: string, items: JSON[], scope: JSON[], replace_machine?: boolean, replace_manual?: boolean, expected_versions?: object / null, strict_versions?: boolean, create_missing?: boolean, notify_accepted?: boolean, preserve_metadata?: boolean }</code></td>
+<td><code>string[]</code></td>
+</tr>
+<tr>
+<td><code>texts.get_many</code></td>
+<td><code>{ repository: string, ids: string[] }</code></td>
+<td><code>object</code></td>
+</tr>
+</tbody></table>
+<h3 id="section-10">translation.batch — 翻译引擎组合</h3>
+<p>创建客户端；委托继承取消、请求优先级和任务配额。</p>
+<p>上下文: <code>application</code>. 客户端归属插件代次，用后关闭；委托调用共用原任务的取消和配额。</p>
+<p>契约: <code>1.0.0</code>; one. 在 <code>services.requires</code> 或 <code>optional_requires</code> 声明依赖。</p>
+<table>
+<thead>
+<tr>
+<th>方法</th>
+<th>参数</th>
+<th>返回</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>open</code></td>
+<td><code>{ provider_id: string, config: object, options: { priority: foreground / background, purpose: string, quota: { id: string, rpm: number } / null } }</code></td>
+<td><code>{ client: string }</code></td>
+</tr>
+<tr>
+<td><code>close</code></td>
+<td><code>{ client: string }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>priority</code></td>
+<td><code>{ waiting: boolean }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>translate_batch</code></td>
+<td><code>{ client: string, request: { entries: { source: string, character: object, id?: string, typography?: object, token_values?: object }[], source_lang: string / null, target_lang: string / null, game_title: string, history?: { source: string, translation?: string, character?: object }[], extract_names?: boolean, collect_name_translations?: boolean, histories?: { source: string, translation?: string, character?: object }[][] / null, entity_protocol?: legacy / source-v1 } }</code></td>
+<td><code>{ translations: string[], failures: object, pending: integer[], error: { code: string, message: string, details: object } / null, timing: object, quota: { requests: integer, plugin_requests: integer, splits: integer, recoveries: integer }, name_updates?: NameUpdate[], speaker_translations?: object, style_spans?: object }</code></td>
+</tr>
+</tbody></table>
+<h3 id="section-11">translation.presentation — 翻译显示模式</h3>
+<p>查询或切换已接入游戏的浮窗与内嵌翻译模式。</p>
+<p>上下文: <code>game</code>. 宿主管理游戏连接，按游戏记忆成功切换的模式；调用在游戏执行确认后完成。</p>
+<p>契约: <code>1.0.0</code>; one. 在 <code>services.requires</code> 或 <code>optional_requires</code> 声明依赖。</p>
+<table>
+<thead>
+<tr>
+<th>方法</th>
+<th>参数</th>
+<th>返回</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>snapshot</code></td>
+<td><code>{  }</code></td>
+<td><code>{ game_id: string, mode: overlay / embedded, preferred_mode: overlay / embedded, available: boolean, switching: boolean, error: string, overlay_fallback?: boolean }</code></td>
+</tr>
+<tr>
+<td><code>set_mode</code></td>
+<td><code>{ mode: overlay / embedded }</code></td>
+<td><code>{ game_id: string, mode: overlay / embedded, preferred_mode: overlay / embedded, available: boolean, switching: boolean, error: string, overlay_fallback?: boolean }</code></td>
+</tr>
+</tbody></table>
+<h3 id="section-12">game.extensions — 游戏端扩展</h3>
+<p>加载清单声明的游戏端资源；句柄绑定插件代次及游戏会话。</p>
+<p>上下文: <code>game</code>. 资源绑定插件代次及已连接的游戏会话；停用或重载前释放。</p>
+<p>契约: <code>1.0.0</code>; one. 在 <code>services.requires</code> 或 <code>optional_requires</code> 声明依赖。</p>
+<table>
+<thead>
+<tr>
+<th>方法</th>
+<th>参数</th>
+<th>返回</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>snapshot</code></td>
+<td><code>{  }</code></td>
+<td><code>{ game: Game / null, connection: disconnected / legacy / ready, session_id: string }</code></td>
+</tr>
+<tr>
+<td><code>load</code></td>
+<td><code>{ extension_id: string, game_id: string }</code></td>
+<td><code>{ handle: string }</code></td>
+</tr>
+<tr>
+<td><code>call</code></td>
+<td><code>{ handle: string, method: string, params: object }</code></td>
+<td><code>JSON</code></td>
+</tr>
+<tr>
+<td><code>unload</code></td>
+<td><code>{ handle: string }</code></td>
+<td><code>JSON</code></td>
+</tr>
+</tbody></table>
+<h3 id="section-13">plugin.config — 自身插件配置</h3>
+<p>读取默认值及已保存字段，局部更新、每游戏配置及自身快捷键。</p>
+<p>上下文: <code>application</code>. 请求和句柄归属插件代次；固定仓库同时绑定游戏与语言。</p>
+<p>契约: <code>1.0.0</code>; one. SDK 自动可用，无需声明依赖。</p>
+<p>示例: <a href="../examples/application-command/index.html">application-command</a>.</p>
+<table>
+<thead>
+<tr>
+<th>方法</th>
+<th>参数</th>
+<th>返回</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>get</code></td>
+<td><code>{ game_id?: string }</code></td>
+<td><code>{ values: object, revision: integer }</code></td>
+</tr>
+<tr>
+<td><code>patch</code></td>
+<td><code>{ fields: object, game_id?: string, expected_revision?: integer }</code></td>
+<td><code>{ values: object, revision: integer }</code></td>
+</tr>
+<tr>
+<td><code>shortcuts</code></td>
+<td><code>{  }</code></td>
+<td><code>object</code></td>
+</tr>
+</tbody></table>
+<h3 id="section-14">plugin.session — 游戏与当前文本状态</h3>
+<p>读取游戏列表与当前状态；对白语义事件为 session.text。</p>
+<p>上下文: <code>application</code>. 请求和句柄归属插件代次；固定仓库同时绑定游戏与语言。</p>
+<p>契约: <code>1.0.0</code>; one. SDK 自动可用，无需声明依赖。</p>
+<p>示例: <a href="../examples/current-text/index.html">current-text</a>.</p>
+<table>
+<thead>
+<tr>
+<th>方法</th>
+<th>参数</th>
+<th>返回</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>snapshot</code></td>
+<td><code>{  }</code></td>
+<td><code>object</code></td>
+</tr>
+<tr>
+<td><code>games</code></td>
+<td><code>{  }</code></td>
+<td><code>object[]</code></td>
+</tr>
+</tbody></table>
+<h3 id="section-15">plugin.ui — 宿主交互</h3>
+<p>显示原生打开/保存对话框；取消时返回空路径。</p>
+<p>上下文: <code>application</code>. 请求和句柄归属插件代次；固定仓库同时绑定游戏与语言。</p>
+<p>契约: <code>1.0.0</code>; one. SDK 自动可用，无需声明依赖。</p>
+<p>示例: <a href="../examples/application-command/index.html">application-command</a>.</p>
+<table>
+<thead>
+<tr>
+<th>方法</th>
+<th>参数</th>
+<th>返回</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>choose_file</code></td>
+<td><code>{ save?: boolean, title?: string, filter?: string }</code></td>
+<td><code>string</code></td>
+</tr>
+</tbody></table>
+<h3 id="section-16">plugin.tasks — 独立命令任务</h3>
+<p>启动、观察、取消自身代次任务；每插件同时运行一个命令。</p>
+<p>上下文: <code>application</code>. 请求和句柄归属插件代次；固定仓库同时绑定游戏与语言。</p>
+<p>契约: <code>1.0.0</code>; one. SDK 自动可用，无需声明依赖。</p>
+<p>示例: <a href="../examples/application-command/index.html">application-command</a>.</p>
+<table>
+<thead>
+<tr>
+<th>方法</th>
+<th>参数</th>
+<th>返回</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>run</code></td>
+<td><code>{ command_id: string, inputs?: object, context?: PluginCommandContext }</code></td>
+<td><code>PluginTask</code></td>
+</tr>
+<tr>
+<td><code>get</code></td>
+<td><code>{ task_id: string }</code></td>
+<td><code>PluginTask</code></td>
+</tr>
+<tr>
+<td><code>cancel</code></td>
+<td><code>{ task_id: string }</code></td>
+<td><code>PluginTask</code></td>
+</tr>
+</tbody></table>
+<h3 id="section-17">capabilities — 公共能力发现</h3>
+<p>读取能力目录、运行中提供者与实际契约版本。</p>
+<p>上下文: <code>application</code>. 请求和句柄归属插件代次；固定仓库同时绑定游戏与语言。</p>
+<p>契约: <code>1.0.0</code>; one. SDK 自动可用，无需声明依赖。</p>
+<table>
+<thead>
+<tr>
+<th>方法</th>
+<th>参数</th>
+<th>返回</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>describe</code></td>
+<td><code>{  }</code></td>
+<td><code>object</code></td>
+</tr>
+</tbody></table>
+<h3 id="section-18">library.media.source — 封面检索来源</h3>
+<p>VNDB、Steam 与外部来源共同使用的多提供者检索契约。</p>
+<p>上下文: <code>application</code>. 请求和句柄归属插件代次；固定仓库同时绑定游戏与语言。</p>
+<p>契约: <code>1.0.0</code>; many. 在 <code>services.requires</code> 或 <code>optional_requires</code> 声明依赖。</p>
+<p>示例: <a href="../examples/media-source/index.html">media-source</a>.</p>
+<table>
+<thead>
+<tr>
+<th>方法</th>
+<th>参数</th>
+<th>返回</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>info</code></td>
+<td><code>{  }</code></td>
+<td><code>{ id: string, name: string }</code></td>
+</tr>
+<tr>
+<td><code>search</code></td>
+<td><code>{ query: string, steam_id?: string }</code></td>
+<td><code>MediaMatch[]</code></td>
+</tr>
+<tr>
+<td><code>fetch</code></td>
+<td><code>{ external_id: string }</code></td>
+<td><code>{ match: MediaMatch, items: object[], linked_steam: string[] }</code></td>
+</tr>
+</tbody></table>
+<h3 id="section-19">translation.schedule — 翻译连接冷却状态</h3>
+<p>按连接与凭据查看冷却；其他连接独立调度。</p>
+<p>上下文: <code>application</code>. 请求和句柄归属插件代次；固定仓库同时绑定游戏与语言。</p>
+<p>契约: <code>1.0.0</code>; one. 在 <code>services.requires</code> 或 <code>optional_requires</code> 声明依赖。</p>
+<table>
+<thead>
+<tr>
+<th>方法</th>
+<th>参数</th>
+<th>返回</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>status</code></td>
+<td><code>{ provider_id: string, config?: object }</code></td>
+<td><code>{ provider_id: string, retry_after: number, ready: boolean }</code></td>
+</tr>
+</tbody></table>
+<h3 id="section-20">fonts — 翻译字体</h3>
+<p>管理目标语言字体、原生预览和游戏字体分类。</p>
+<p>上下文: <code>application</code>. 资源共享，游戏字体分类按 game_id 保存。</p>
+<p>契约: <code>1.0.0</code>; one. 在 <code>services.requires</code> 或 <code>optional_requires</code> 声明依赖。</p>
+<table>
+<thead>
+<tr>
+<th>方法</th>
+<th>参数</th>
+<th>返回</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>fonts.catalog</code></td>
+<td><code>{ target_lang: string }</code></td>
+<td><code>FontCatalog</code></td>
+</tr>
+<tr>
+<td><code>fonts.download</code></td>
+<td><code>{ target_lang: string, category?: string }</code></td>
+<td><code>{ id: string }</code></td>
+</tr>
+<tr>
+<td><code>fonts.cancel</code></td>
+<td><code>{ id: string }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>fonts.status</code></td>
+<td><code>{  }</code></td>
+<td><code>FontDownload[]</code></td>
+</tr>
+<tr>
+<td><code>fonts.system</code></td>
+<td><code>{  }</code></td>
+<td><code>SystemFont[]</code></td>
+</tr>
+<tr>
+<td><code>fonts.check</code></td>
+<td><code>{ target_lang: string, family: string, style: string, category?: string }</code></td>
+<td><code>{ available: boolean, required: integer, missing: integer, examples: string, combined_missing?: integer, ready?: boolean }</code></td>
+</tr>
+<tr>
+<td><code>fonts.preview</code></td>
+<td><code>{ target_lang: string, category: string, text?: string, game_id?: string, font_id?: string, original?: boolean, family?: string, style?: string }</code></td>
+<td><code>FontPreview</code></td>
+</tr>
+<tr>
+<td><code>fonts.game_fonts</code></td>
+<td><code>{ game_id: string }</code></td>
+<td><code>GameFont[]</code></td>
+</tr>
+<tr>
+<td><code>fonts.classify</code></td>
+<td><code>{ game_id: string, id: string, category: string }</code></td>
+<td><code>GameFont</code></td>
+</tr>
+</tbody></table>
+<h2 id="section-21">基础服务替换（进阶）</h2>
+<h3 id="section-22">application — 应用组合</h3>
+<p>替换应用编排；仅供深入开发。</p>
+<p>上下文: <code>advanced</code>. 请求和句柄归属插件代次；固定仓库同时绑定游戏与语言。</p>
+<p>契约: <code>1.0.0</code>; one. 在 <code>services.requires</code> 或 <code>optional_requires</code> 声明依赖。</p>
+<table>
+<thead>
+<tr>
+<th>方法</th>
+<th>参数</th>
+<th>返回</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>state.get</code></td>
+<td><code>{  }</code></td>
+<td><code>InitialState</code></td>
+</tr>
+<tr>
+<td><code>updates.check</code></td>
+<td><code>{  }</code></td>
+<td><code>UpdateInfo</code></td>
+</tr>
+<tr>
+<td><code>instance.prepare</code></td>
+<td><code>{ view?: object }</code></td>
+<td><code>{ closed: boolean }</code></td>
+</tr>
+<tr>
+<td><code>session.restore</code></td>
+<td><code>{  }</code></td>
+<td><code>WorkbenchView / null</code></td>
+</tr>
+<tr>
+<td><code>diagnostics.snapshot</code></td>
+<td><code>{  }</code></td>
+<td><code>object</code></td>
+</tr>
+</tbody></table>
+<h3 id="section-23">tasks — 旧工作台任务</h3>
+<p>单工作台任务槽的兼容接口，新命令使用 plugin.tasks。</p>
+<p>上下文: <code>game</code>. 请求和句柄归属插件代次；固定仓库同时绑定游戏与语言。</p>
+<p>契约: <code>1.0.0</code>; one. 在 <code>services.requires</code> 或 <code>optional_requires</code> 声明依赖。</p>
+<table>
+<thead>
+<tr>
+<th>方法</th>
+<th>参数</th>
+<th>返回</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>tasks.start</code></td>
+<td><code>{ kind: scan / translate_cached / full_translate / retry_failed / plugin, options?: object }</code></td>
+<td><code>Task</code></td>
+</tr>
+<tr>
+<td><code>tasks.get</code></td>
+<td><code>{  }</code></td>
+<td><code>Task</code></td>
+</tr>
+<tr>
+<td><code>tasks.cancel</code></td>
+<td><code>{  }</code></td>
+<td><code>Task</code></td>
+</tr>
+<tr>
+<td><code>tasks.failures</code></td>
+<td><code>{  }</code></td>
+<td><code>{ scope: Scope, count: integer }</code></td>
+</tr>
+<tr>
+<td><code>plugin_call</code></td>
+<td><code>{ method: tasks.get / tasks.cancel / tasks.results, params: object, plugin_id: string, panel_id: string }</code></td>
+<td><code>JSON</code></td>
+</tr>
+</tbody></table>
+<h3 id="section-24">plugins — 插件界面通信</h3>
+<p>带能力校验的 Web 界面通信，通常由 Web SDK 处理。</p>
+<p>上下文: <code>advanced</code>. 请求和句柄归属插件代次；固定仓库同时绑定游戏与语言。</p>
+<p>契约: <code>1.0.0</code>; one. 在 <code>services.requires</code> 或 <code>optional_requires</code> 声明依赖。</p>
+<table>
+<thead>
+<tr>
+<th>方法</th>
+<th>参数</th>
+<th>返回</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>plugins.web_call</code></td>
+<td><code>{ plugin_id: string, panel_id: string, method: string, params: object, instance?: string, context?: PluginCommandContext, generation?: integer }</code></td>
+<td><code>JSON</code></td>
+</tr>
+<tr>
+<td><code>plugins.examples</code></td>
+<td><code>{  }</code></td>
+<td><code>PluginExample[]</code></td>
+</tr>
+<tr>
+<td><code>plugins.install_example</code></td>
+<td><code>{ plugin_id: string }</code></td>
+<td><code>Plugin[]</code></td>
+</tr>
+<tr>
+<td><code>plugins.page_open</code></td>
+<td><code>{ plugin_id: string, page_id: string, context?: PluginCommandContext }</code></td>
+<td><code>{ instance: string, path: string, entry: string }</code></td>
+</tr>
+<tr>
+<td><code>plugins.page_close</code></td>
+<td><code>{ instance: string }</code></td>
+<td><code>null</code></td>
+</tr>
+</tbody></table>
+<h3 id="section-25">overlay — 悬浮窗实现</h3>
+<p>替换原生悬浮窗渲染与控制。</p>
+<p>上下文: <code>advanced</code>. 请求和句柄归属插件代次；固定仓库同时绑定游戏与语言。</p>
+<p>契约: <code>1.0.0</code>; one. 在 <code>services.requires</code> 或 <code>optional_requires</code> 声明依赖。</p>
+<table>
+<thead>
+<tr>
+<th>方法</th>
+<th>参数</th>
+<th>返回</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>overlay.toggle</code></td>
+<td><code>{  }</code></td>
+<td><code>{ available: boolean, visible: boolean }</code></td>
+</tr>
+<tr>
+<td><code>overlay.reset</code></td>
+<td><code>{ settings?: boolean }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>overlay.shortcut</code></td>
+<td><code>{ action?: toggle_overlay / toggle_overlay_passthrough }</code></td>
+<td><code>ShortcutResult</code></td>
+</tr>
+<tr>
+<td><code>overlay.interaction</code></td>
+<td><code>{ passthrough: boolean }</code></td>
+<td><code>OverlayInteraction</code></td>
+</tr>
+<tr>
+<td><code>shortcuts.invoke</code></td>
+<td><code>{ action: string }</code></td>
+<td><code>ShortcutResult</code></td>
+</tr>
+<tr>
+<td><code>snapshot</code></td>
+<td><code>{  }</code></td>
+<td><code>{ available: boolean, visible: boolean, passthrough: boolean }</code></td>
+</tr>
+<tr>
+<td><code>ensure</code></td>
+<td><code>{  }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>show</code></td>
+<td><code>{  }</code></td>
+<td><code>object</code></td>
+</tr>
+<tr>
+<td><code>sync_game</code></td>
+<td><code>{  }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>flush</code></td>
+<td><code>{  }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>notify</code></td>
+<td><code>{ method: string, params: object }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>command</code></td>
+<td><code>{ method: string, params: object }</code></td>
+<td><code>JSON</code></td>
+</tr>
+</tbody></table>
+<h3 id="section-26">ocr — OCR 流程实现</h3>
+<p>替换屏幕 OCR 流程；单图识别使用 ocr.recognition。</p>
+<p>上下文: <code>advanced</code>. 请求和句柄归属插件代次；固定仓库同时绑定游戏与语言。</p>
+<p>契约: <code>1.0.0</code>; one. 在 <code>services.requires</code> 或 <code>optional_requires</code> 声明依赖。</p>
+<table>
+<thead>
+<tr>
+<th>方法</th>
+<th>参数</th>
+<th>返回</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>ocr.status</code></td>
+<td><code>{  }</code></td>
+<td><code>OcrState</code></td>
+</tr>
+<tr>
+<td><code>ocr.start</code></td>
+<td><code>{ automatic?: boolean }</code></td>
+<td><code>OcrState</code></td>
+</tr>
+<tr>
+<td><code>ocr.control</code></td>
+<td><code>{ action: stop / pause / resume / reselect / retranslate / capture_current / refresh / toggle_pause / start_auto / adjust_region / cancel_selection }</code></td>
+<td><code>OcrState</code></td>
+</tr>
+<tr>
+<td><code>ocr.models</code></td>
+<td><code>{ cancel?: boolean, verify?: boolean }</code></td>
+<td><code>OcrState</code></td>
+</tr>
+<tr>
+<td><code>ocr.preview.input</code></td>
+<td><code>{ source: capture / file }</code></td>
+<td><code>OcrPreview</code></td>
+</tr>
+<tr>
+<td><code>ocr.preview.status</code></td>
+<td><code>{ include_images?: boolean }</code></td>
+<td><code>OcrPreview</code></td>
+</tr>
+<tr>
+<td><code>ocr.preview.process</code></td>
+<td><code>{  }</code></td>
+<td><code>OcrPreview</code></td>
+</tr>
+<tr>
+<td><code>ocr.preview.recognize</code></td>
+<td><code>{  }</code></td>
+<td><code>OcrPreview</code></td>
+</tr>
+<tr>
+<td><code>ocr.preview.translate</code></td>
+<td><code>{  }</code></td>
+<td><code>OcrPreview</code></td>
+</tr>
+<tr>
+<td><code>ocr.preview.cancel</code></td>
+<td><code>{  }</code></td>
+<td><code>OcrPreview</code></td>
+</tr>
+<tr>
+<td><code>ocr.preview.clear</code></td>
+<td><code>{  }</code></td>
+<td><code>OcrPreview</code></td>
+</tr>
+<tr>
+<td><code>ocr.vision_models</code></td>
+<td><code>{  }</code></td>
+<td><code>string[]</code></td>
+</tr>
+<tr>
+<td><code>update_entry</code></td>
+<td><code>{ entry: JSON }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>region</code></td>
+<td><code>object</code></td>
+<td><code>JSON</code></td>
+</tr>
+<tr>
+<td><code>capture_error</code></td>
+<td><code>object</code></td>
+<td><code>JSON</code></td>
+</tr>
+<tr>
+<td><code>frame</code></td>
+<td><code>object</code></td>
+<td><code>JSON</code></td>
+</tr>
+<tr>
+<td><code>invalidate_frame</code></td>
+<td><code>object</code></td>
+<td><code>JSON</code></td>
+</tr>
+<tr>
+<td><code>ocr.result</code></td>
+<td><code>{ include_image?: boolean }</code></td>
+<td><code>OcrResult</code></td>
+</tr>
+</tbody></table>
+<h3 id="section-27">storage.database — 数据库实现</h3>
+<p>基础存储替换；普通插件使用仓库客户端。</p>
+<p>上下文: <code>advanced</code>. 基础实现替换；启停与替换需要重启应用。</p>
+<p>契约: <code>1.0.0</code>; one. 在 <code>services.requires</code> 或 <code>optional_requires</code> 声明依赖。</p>
+<table>
+<thead>
+<tr>
+<th>方法</th>
+<th>参数</th>
+<th>返回</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>open</code></td>
+<td><code>{  }</code></td>
+<td><code>{ connection: string }</code></td>
+</tr>
+<tr>
+<td><code>execute</code></td>
+<td><code>{ connection: string, statement: string, parameters: JSON[], many: boolean }</code></td>
+<td><code>{ cursor: string, rowcount: integer, lastrowid: integer / null, columns: string[] }</code></td>
+</tr>
+<tr>
+<td><code>fetch</code></td>
+<td><code>{ connection: string, cursor: string, limit: integer }</code></td>
+<td><code>{ rows: string / integer / number / null / boolean[][], done: boolean }</code></td>
+</tr>
+<tr>
+<td><code>backup</code></td>
+<td><code>{ connection: string, suffix: string }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>commit</code></td>
+<td><code>{ connection: string }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>rollback</code></td>
+<td><code>{ connection: string }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>close</code></td>
+<td><code>{ connection: string }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>snapshot.open</code></td>
+<td><code>{  }</code></td>
+<td><code>{ snapshot: string, tables: object[], schema: string[] }</code></td>
+</tr>
+<tr>
+<td><code>snapshot.read</code></td>
+<td><code>{ snapshot: string, table: string, offset: integer, limit: integer }</code></td>
+<td><code>JSON[][]</code></td>
+</tr>
+<tr>
+<td><code>snapshot.close</code></td>
+<td><code>{ snapshot: string }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>import.begin</code></td>
+<td><code>{ tables: object[], schema: string[] }</code></td>
+<td><code>{ transfer: string }</code></td>
+</tr>
+<tr>
+<td><code>import.write</code></td>
+<td><code>{ transfer: string, table: string, rows: JSON[][] }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>import.commit</code></td>
+<td><code>{ transfer: string }</code></td>
+<td><code>{ verified: boolean }</code></td>
+</tr>
+<tr>
+<td><code>import.abort</code></td>
+<td><code>{ transfer: string }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>cursor.close</code></td>
+<td><code>{ connection: string, cursor: string }</code></td>
+<td><code>null</code></td>
+</tr>
+</tbody></table>
+<h3 id="section-28">kernel.resources — 代次资源管理</h3>
+<p>宿主资源归属与释放；由 SDK 客户端管理句柄。</p>
+<p>上下文: <code>advanced</code>. 请求和句柄归属插件代次；固定仓库同时绑定游戏与语言。</p>
+<p>契约: <code>1.0.0</code>; one. 在 <code>services.requires</code> 或 <code>optional_requires</code> 声明依赖。</p>
+<table>
+<thead>
+<tr>
+<th>方法</th>
+<th>参数</th>
+<th>返回</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>create</code></td>
+<td><code>{ service: string, data: string }</code></td>
+<td><code>{ handle: string }</code></td>
+</tr>
+<tr>
+<td><code>read</code></td>
+<td><code>{ handle: string }</code></td>
+<td><code>{ data: string }</code></td>
+</tr>
+<tr>
+<td><code>release</code></td>
+<td><code>{ handle: string }</code></td>
+<td><code>null</code></td>
+</tr>
+</tbody></table>
+<h3 id="section-29">store.library — 游戏库存储实现</h3>
+<p>替换游戏库存储；新增封面来源使用 library.media.source。</p>
+<p>上下文: <code>advanced</code>. 基础实现替换；启停与替换需要重启应用。</p>
+<p>契约: <code>1.0.0</code>; one. 在 <code>services.requires</code> 或 <code>optional_requires</code> 声明依赖。</p>
+<table>
+<thead>
+<tr>
+<th>方法</th>
+<th>参数</th>
+<th>返回</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>library.list</code></td>
+<td><code>{  }</code></td>
+<td><code>LibraryGame[]</code></td>
+</tr>
+<tr>
+<td><code>library.scan</code></td>
+<td><code>{ paths: JSON[] }</code></td>
+<td><code>{ games: LibraryScanGame[], errors: LibraryImportError[] }</code></td>
+</tr>
+<tr>
+<td><code>library.add</code></td>
+<td><code>{ paths: JSON[] }</code></td>
+<td><code>LibraryAddResult</code></td>
+</tr>
+<tr>
+<td><code>library.launch_path</code></td>
+<td><code>{ game_id: string }</code></td>
+<td><code>string</code></td>
+</tr>
+<tr>
+<td><code>library.rename</code></td>
+<td><code>{ game_id: string, title: string }</code></td>
+<td><code>{ game_id: string, title: string }</code></td>
+</tr>
+<tr>
+<td><code>library.directory</code></td>
+<td><code>{ game_id: string }</code></td>
+<td><code>string</code></td>
+</tr>
+<tr>
+<td><code>library.record_launch</code></td>
+<td><code>{ game_id: string }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>library.cover</code></td>
+<td><code>{ game_id: string, width?: integer, height?: integer }</code></td>
+<td><code>{ data_url: string }</code></td>
+</tr>
+<tr>
+<td><code>library.set_cover</code></td>
+<td><code>{ game_id: string, path: string }</code></td>
+<td><code>{ found: boolean }</code></td>
+</tr>
+<tr>
+<td><code>library.forget_cover</code></td>
+<td><code>{ game_id: string }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>details.sync</code></td>
+<td><code>{ game_ids?: string[] }</code></td>
+<td><code>LibraryGame[]</code></td>
+</tr>
+<tr>
+<td><code>details.work_for</code></td>
+<td><code>{ game_id: string }</code></td>
+<td><code>string</code></td>
+</tr>
+<tr>
+<td><code>details.notify</code></td>
+<td><code>{ work_id: string, game_id?: string, favorite?: JSON, version_label?: string, change?: metadata / media / records }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>details.versions</code></td>
+<td><code>{ work_id: string }</code></td>
+<td><code>LibraryVersion[]</code></td>
+</tr>
+<tr>
+<td><code>details.list</code></td>
+<td><code>{  }</code></td>
+<td><code>LibraryWork[]</code></td>
+</tr>
+<tr>
+<td><code>details.details</code></td>
+<td><code>{ work_id: string, game_id?: string, refresh_content?: boolean }</code></td>
+<td><code>GameDetails</code></td>
+</tr>
+<tr>
+<td><code>details.update</code></td>
+<td><code>{ work_id: string, fields: object }</code></td>
+<td><code>{ updated: boolean }</code></td>
+</tr>
+<tr>
+<td><code>details.version_update</code></td>
+<td><code>{ game_id: string, label: string }</code></td>
+<td><code>{ updated: boolean }</code></td>
+</tr>
+<tr>
+<td><code>details.link</code></td>
+<td><code>{ work_id: string, game_ids: JSON[], automatic?: boolean }</code></td>
+<td><code>{ work_id: string }</code></td>
+</tr>
+<tr>
+<td><code>details.unlink</code></td>
+<td><code>{ game_id: string }</code></td>
+<td><code>{ work_id: string }</code></td>
+</tr>
+<tr>
+<td><code>details.suggestions</code></td>
+<td><code>{ work_id: string }</code></td>
+<td><code>{ work_id: string, title: string }[]</code></td>
+</tr>
+<tr>
+<td><code>details.media_changed</code></td>
+<td><code>{ game_id: string }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>details.pin_cover</code></td>
+<td><code>{ game_id: string, candidate_id?: string }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>details.media_referenced</code></td>
+<td><code>{ game_id: string }</code></td>
+<td><code>boolean</code></td>
+</tr>
+<tr>
+<td><code>details.media_list</code></td>
+<td><code>{ work_id: string, game_id: string }</code></td>
+<td><code>LibraryMedia</code></td>
+</tr>
+<tr>
+<td><code>details.removed</code></td>
+<td><code>{ game_ids: JSON[] }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>details.delete</code></td>
+<td><code>{ work_id: string }</code></td>
+<td><code>string[]</code></td>
+</tr>
+<tr>
+<td><code>details.playtime</code></td>
+<td><code>{ work_id: string, game_id?: string, offset?: integer, limit?: integer }</code></td>
+<td><code>Playtime</code></td>
+</tr>
+<tr>
+<td><code>details.reading</code></td>
+<td><code>{ work_id: string, game_id: string }</code></td>
+<td><code>ReadingProgress</code></td>
+</tr>
+<tr>
+<td><code>media.state</code></td>
+<td><code>{ game_id: string }</code></td>
+<td><code>{ bindings: object, sources: object, selected_id: string, manual?: boolean }</code></td>
+</tr>
+<tr>
+<td><code>media.notify_changed</code></td>
+<td><code>{ game_id: string }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>media.list</code></td>
+<td><code>{ game_id: string }</code></td>
+<td><code>LibraryMedia</code></td>
+</tr>
+<tr>
+<td><code>media.import_current</code></td>
+<td><code>{ game_id: string, manual?: JSON }</code></td>
+<td><code>object / null</code></td>
+</tr>
+<tr>
+<td><code>media.refresh</code></td>
+<td><code>{ game_id: string, provider?: string, force?: boolean, automatic?: boolean, priority?: boolean }</code></td>
+<td><code>{ running: boolean }</code></td>
+</tr>
+<tr>
+<td><code>media.search</code></td>
+<td><code>{ game_id: string, provider: string, query: string }</code></td>
+<td><code>{ matches: MediaMatch[] }</code></td>
+</tr>
+<tr>
+<td><code>media.bind</code></td>
+<td><code>{ game_id: string, provider: string, identifier: string }</code></td>
+<td><code>{ bound: boolean }</code></td>
+</tr>
+<tr>
+<td><code>media.image</code></td>
+<td><code>{ game_id: string, candidate_id?: string, thumbnail?: boolean }</code></td>
+<td><code>MediaImage</code></td>
+</tr>
+<tr>
+<td><code>media.select</code></td>
+<td><code>{ game_id: string, candidate_id: string, manual?: boolean, replace?: boolean }</code></td>
+<td><code>{ found: boolean }</code></td>
+</tr>
+<tr>
+<td><code>media.restore</code></td>
+<td><code>{ game_id: string }</code></td>
+<td><code>{ found: boolean }</code></td>
+</tr>
+<tr>
+<td><code>media.submit</code></td>
+<td><code>{ game_id: string, plugin_id: string, candidates: JSON[] }</code></td>
+<td><code>{ ids: string[], submitted: integer }</code></td>
+</tr>
+<tr>
+<td><code>media.forget</code></td>
+<td><code>{ game_id: string }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>media.close</code></td>
+<td><code>{  }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>export.open</code></td>
+<td><code>{  }</code></td>
+<td><code>{ snapshot: string, collections: SnapshotCollection[] }</code></td>
+</tr>
+<tr>
+<td><code>export.read</code></td>
+<td><code>{ snapshot: string, collection: games / works / versions / media / media_state, offset: integer, limit: integer }</code></td>
+<td><code>Domain_games / Domain_works / Domain_versions / Domain_media / Domain_media_state[]</code></td>
+</tr>
+<tr>
+<td><code>export.close</code></td>
+<td><code>{ snapshot: string }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>import.begin</code></td>
+<td><code>{ collections: SnapshotCollection[] }</code></td>
+<td><code>{ transfer: string }</code></td>
+</tr>
+<tr>
+<td><code>import.write</code></td>
+<td><code>{ transfer: string, collection: games / works / versions / media / media_state, rows: Domain_games / Domain_works / Domain_versions / Domain_media / Domain_media_state[] }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>import.prepare</code></td>
+<td><code>{ transfer: string }</code></td>
+<td><code>{ verified: True }</code></td>
+</tr>
+<tr>
+<td><code>import.commit</code></td>
+<td><code>{ transfer: string }</code></td>
+<td><code>{ verified: True }</code></td>
+</tr>
+<tr>
+<td><code>import.abort</code></td>
+<td><code>{ transfer: string }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>metadata.register_game</code></td>
+<td><code>{ game_exe: string, game_id: string, game_title?: string, game_target?: object / null, launch_path?: string }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>metadata.list_saved_games</code></td>
+<td><code>{ with_targets?: boolean }</code></td>
+<td><code>JSON[]</code></td>
+</tr>
+<tr>
+<td><code>metadata.get_game_target</code></td>
+<td><code>{ game_id: string }</code></td>
+<td><code>object / null</code></td>
+</tr>
+<tr>
+<td><code>metadata.get_game_title</code></td>
+<td><code>{ game_id: string }</code></td>
+<td><code>string</code></td>
+</tr>
+<tr>
+<td><code>metadata.delete_games</code></td>
+<td><code>{ game_ids: string[], delete_all: boolean }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>details.remove_media</code></td>
+<td><code>{ game_id: string, candidate_id: string }</code></td>
+<td><code>{ removed: boolean }</code></td>
+</tr>
+<tr>
+<td><code>media.providers_list</code></td>
+<td><code>{  }</code></td>
+<td><code>{ id: string, name: string }[]</code></td>
+</tr>
+<tr>
+<td><code>details.statistics</code></td>
+<td><code>{ work_id: string, game_id: string }</code></td>
+<td><code>{ playtime: Playtime, reading: ReadingProgress }</code></td>
+</tr>
+<tr>
+<td><code>media.reorder</code></td>
+<td><code>{ game_ids: string[] }</code></td>
+<td><code>null</code></td>
+</tr>
+</tbody></table>
+<h3 id="section-30">store.records — 记录存储实现</h3>
+<p>替换阅读与会话记录存储。</p>
+<p>上下文: <code>advanced</code>. 基础实现替换；启停与替换需要重启应用。</p>
+<p>契约: <code>1.0.0</code>; one. 在 <code>services.requires</code> 或 <code>optional_requires</code> 声明依赖。</p>
+<table>
+<thead>
+<tr>
+<th>方法</th>
+<th>参数</th>
+<th>返回</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>playtime.start</code></td>
+<td><code>{ game_id: string, version: string }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>playtime.tick</code></td>
+<td><code>{  }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>playtime.stop</code></td>
+<td><code>{ account?: boolean }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>reading.flush</code></td>
+<td><code>{  }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>reading.invalidate</code></td>
+<td><code>{ game_id?: string }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>reading.receive</code></td>
+<td><code>{ game_id: string, message: object }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>export.open</code></td>
+<td><code>{  }</code></td>
+<td><code>{ snapshot: string, collections: SnapshotCollection[] }</code></td>
+</tr>
+<tr>
+<td><code>export.read</code></td>
+<td><code>{ snapshot: string, collection: play_sessions / play_days / reading_state / reading_blocks / reading_seen, offset: integer, limit: integer }</code></td>
+<td><code>Domain_play_sessions / Domain_play_days / Domain_reading_state / Domain_reading_blocks / Domain_reading_seen[]</code></td>
+</tr>
+<tr>
+<td><code>export.close</code></td>
+<td><code>{ snapshot: string }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>import.begin</code></td>
+<td><code>{ collections: SnapshotCollection[] }</code></td>
+<td><code>{ transfer: string }</code></td>
+</tr>
+<tr>
+<td><code>import.write</code></td>
+<td><code>{ transfer: string, collection: play_sessions / play_days / reading_state / reading_blocks / reading_seen, rows: Domain_play_sessions / Domain_play_days / Domain_reading_state / Domain_reading_blocks / Domain_reading_seen[] }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>import.prepare</code></td>
+<td><code>{ transfer: string }</code></td>
+<td><code>{ verified: True }</code></td>
+</tr>
+<tr>
+<td><code>import.commit</code></td>
+<td><code>{ transfer: string }</code></td>
+<td><code>{ verified: True }</code></td>
+</tr>
+<tr>
+<td><code>import.abort</code></td>
+<td><code>{ transfer: string }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>records.playtime_summary</code></td>
+<td><code>{ game_ids: string[] }</code></td>
+<td><code>{ game_id: string, total_seconds: number, last_at: number }[]</code></td>
+</tr>
+<tr>
+<td><code>records.playtime</code></td>
+<td><code>{ versions: { game_id: string, removed: boolean, engine?: string }[], game_id: string, offset: integer, limit: integer }</code></td>
+<td><code>Playtime</code></td>
+</tr>
+<tr>
+<td><code>records.reading</code></td>
+<td><code>{ versions: { game_id: string, removed: boolean, engine?: string }[], game_id: string }</code></td>
+<td><code>ReadingProgress</code></td>
+</tr>
+<tr>
+<td><code>records.delete</code></td>
+<td><code>{ game_ids: string[] }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>records.recover</code></td>
+<td><code>{  }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>records.mark_stale</code></td>
+<td><code>{ game_id: string }</code></td>
+<td><code>null</code></td>
+</tr>
+</tbody></table>
+<h3 id="section-31">engines — 引擎流程实现</h3>
+<p>宿主引擎发现、注入、启动与传输选择。</p>
+<p>上下文: <code>advanced</code>. 请求和句柄归属插件代次；固定仓库同时绑定游戏与语言。</p>
+<p>契约: <code>1.0.0</code>; one. 在 <code>services.requires</code> 或 <code>optional_requires</code> 声明依赖。</p>
+<table>
+<thead>
+<tr>
+<th>方法</th>
+<th>参数</th>
+<th>返回</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>list</code></td>
+<td><code>{  }</code></td>
+<td><code>string[]</code></td>
+</tr>
+<tr>
+<td><code>describe</code></td>
+<td><code>{ engine: string }</code></td>
+<td><code>EngineDescriptor</code></td>
+</tr>
+<tr>
+<td><code>detect</code></td>
+<td><code>{ path: string }</code></td>
+<td><code>Game / null</code></td>
+</tr>
+<tr>
+<td><code>install</code></td>
+<td><code>{ target: Game, options: object }</code></td>
+<td><code>JSON[]</code></td>
+</tr>
+<tr>
+<td><code>uninstall</code></td>
+<td><code>{ target: Game }</code></td>
+<td><code>JSON[]</code></td>
+</tr>
+<tr>
+<td><code>environment</code></td>
+<td><code>{ target: Game }</code></td>
+<td><code>object / null</code></td>
+</tr>
+<tr>
+<td><code>characters</code></td>
+<td><code>{ target: Game }</code></td>
+<td><code>object[]</code></td>
+</tr>
+<tr>
+<td><code>scan</code></td>
+<td><code>{ target: Game }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>bridge.create</code></td>
+<td><code>{ target: Game, session_id: string, prefetch_count: integer }</code></td>
+<td><code>{ handle: string }</code></td>
+</tr>
+<tr>
+<td><code>process</code></td>
+<td><code>{ handle: string, operation: start / status / prefetch / close / presentation, values: object }</code></td>
+<td><code>{ pid: integer, exit_code: integer / null, connected: boolean } / null</code></td>
+</tr>
+<tr>
+<td><code>attach</code></td>
+<td><code>{ target: Game, options: object, pid: integer / null }</code></td>
+<td><code>{ handle: string } / null</code></td>
+</tr>
+<tr>
+<td><code>lookahead</code></td>
+<td><code>{ target: Game, count: integer, message: object }</code></td>
+<td><code>object[]</code></td>
+</tr>
+</tbody></table>
+<h3 id="section-32">kernel.storage_ready — 存储启动屏障</h3>
+<p>持久存储就绪后的内核激活屏障。</p>
+<p>上下文: <code>advanced</code>. 请求和句柄归属插件代次；固定仓库同时绑定游戏与语言。</p>
+<p>契约: <code>1.0.0</code>; one. 在 <code>services.requires</code> 或 <code>optional_requires</code> 声明依赖。</p>
+<table>
+<thead>
+<tr>
+<th>方法</th>
+<th>参数</th>
+<th>返回</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>ready</code></td>
+<td><code>{  }</code></td>
+<td><code>boolean</code></td>
+</tr>
+</tbody></table>
+<h3 id="section-33">session — 会话生命周期实现</h3>
+<p>替换会话编排；普通观察使用 plugin.session 及事件。</p>
+<p>上下文: <code>advanced</code>. 基础实现替换；启停与替换需要重启应用。</p>
+<p>契约: <code>1.0.0</code>; one. 在 <code>services.requires</code> 或 <code>optional_requires</code> 声明依赖。</p>
+<table>
+<thead>
+<tr>
+<th>方法</th>
+<th>参数</th>
+<th>返回</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>snapshot</code></td>
+<td><code>{  }</code></td>
+<td><code>{ target: Game / null, executable: string / null, launch: GameLaunch / null, installed: boolean, config_dirty: boolean, session_id: string, graph_id: string, running: boolean, restored_running: boolean, process: { pid: integer, exit_code: integer / null, connected: boolean } / null, bridge: { pid: integer, exit_code: integer / null, connected: boolean } / null }</code></td>
+</tr>
+<tr>
+<td><code>patch</code></td>
+<td><code>{ fields: { target?: Game / null, executable?: string / null, launch?: GameLaunch / null, installed?: boolean, config_dirty?: boolean, session_id?: string, graph_id?: string, running?: boolean, restored_running?: boolean } }</code></td>
+<td><code>{ target: JSON, executable: JSON, launch: JSON, installed: boolean, config_dirty: boolean, session_id: string, graph_id: string, running: boolean, restored_running: boolean, process: { pid: integer, exit_code: JSON, connected: boolean } / null, bridge: { pid: integer, exit_code: JSON, connected: boolean } / null }</code></td>
+</tr>
+<tr>
+<td><code>prefetch</code></td>
+<td><code>{ operation: configure / sync }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>restart_server</code></td>
+<td><code>{ port: integer }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>start_bridge</code></td>
+<td><code>{ attach: boolean, pid: integer / null }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>close_bridge</code></td>
+<td><code>{  }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>track_playtime</code></td>
+<td><code>{  }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>check_uninstall_target</code></td>
+<td><code>{ target: Game }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>uninstall_target</code></td>
+<td><code>{ target: Game }</code></td>
+<td><code>JSON[]</code></td>
+</tr>
+<tr>
+<td><code>is_running</code></td>
+<td><code>{ executable: string }</code></td>
+<td><code>boolean</code></td>
+</tr>
+<tr>
+<td><code>expected_session</code></td>
+<td><code>{ session_id: string }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>games.select</code></td>
+<td><code>{ path: string }</code></td>
+<td><code>Game</code></td>
+</tr>
+<tr>
+<td><code>games.start</code></td>
+<td><code>{  }</code></td>
+<td><code>{ running: boolean }</code></td>
+</tr>
+<tr>
+<td><code>games.disconnect</code></td>
+<td><code>{ keep_selected?: boolean }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>games.pick_window</code></td>
+<td><code>{  }</code></td>
+<td><code>{ pid: integer }</code></td>
+</tr>
+<tr>
+<td><code>games.cancel_window_pick</code></td>
+<td><code>{  }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>games.attach</code></td>
+<td><code>{ pid: integer }</code></td>
+<td><code>{ running: boolean }</code></td>
+</tr>
+<tr>
+<td><code>games.install_bridge</code></td>
+<td><code>{  }</code></td>
+<td><code>{ message: string }</code></td>
+</tr>
+<tr>
+<td><code>games.uninstall_bridge</code></td>
+<td><code>{  }</code></td>
+<td><code>{ message: string }</code></td>
+</tr>
+<tr>
+<td><code>control</code></td>
+<td><code>{ command: string, payload: object }</code></td>
+<td><code>JSON[]</code></td>
+</tr>
+</tbody></table>
+<h3 id="section-34">translation.live — 实时翻译实现</h3>
+<p>替换实时翻译、预取及显示流程。</p>
+<p>上下文: <code>advanced</code>. 基础实现替换；启停与替换需要重启应用。</p>
+<p>契约: <code>1.2.0</code>; one. 在 <code>services.requires</code> 或 <code>optional_requires</code> 声明依赖。</p>
+<table>
+<thead>
+<tr>
+<th>方法</th>
+<th>参数</th>
+<th>返回</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>speaker_translations</code></td>
+<td><code>{ items: { who: string, character_id: string }[] }</code></td>
+<td><code>string[]</code></td>
+</tr>
+<tr>
+<td><code>visible_translations</code></td>
+<td><code>{  }</code></td>
+<td><code>object</code></td>
+</tr>
+<tr>
+<td><code>interfaces</code></td>
+<td><code>{ game_id: string, sources: string[] }</code></td>
+<td><code>object</code></td>
+</tr>
+<tr>
+<td><code>snapshot</code></td>
+<td><code>{  }</code></td>
+<td><code>{ last_displayed_data: object, formatted_overlay_runs: JSON[], screen_text_active: boolean, text_generation: integer, hook_session_ready: boolean, hook_runtime_ready: boolean, hook_prefetch_control: boolean, foreground_pending: boolean, current_entry_id: string, diagnostics?: object, hook_control_session: string }</code></td>
+</tr>
+<tr>
+<td><code>patch</code></td>
+<td><code>{ fields: { last_displayed_data?: object, formatted_overlay_runs?: JSON[], screen_text_active?: boolean, text_generation?: integer, hook_session_ready?: boolean, hook_runtime_ready?: boolean, hook_prefetch_control?: boolean, foreground_pending?: boolean, hook_control_session?: string } }</code></td>
+<td><code>{ last_displayed_data: object, formatted_overlay_runs: JSON[], screen_text_active: boolean, text_generation: integer, hook_session_ready: boolean, hook_runtime_ready: boolean, hook_prefetch_control: boolean, foreground_pending: boolean, current_entry_id: string, diagnostics?: object, hook_control_session: string }</code></td>
+</tr>
+<tr>
+<td><code>reset</code></td>
+<td><code>{ runtime: boolean }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>control</code></td>
+<td><code>{ command: string, payload: object }</code></td>
+<td><code>JSON[]</code></td>
+</tr>
+<tr>
+<td><code>message</code></td>
+<td><code>{ message: object }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>text</code></td>
+<td><code>{ args: JSON[] }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>text_event</code></td>
+<td><code>{ event: object }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>foreground</code></td>
+<td><code>{ acquire: boolean }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>rebuild</code></td>
+<td><code>{  }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>retranslate</code></td>
+<td><code>{  }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>refresh</code></td>
+<td><code>{  }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>shortcuts</code></td>
+<td><code>{  }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>ready</code></td>
+<td><code>{  }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>interfaces_typed</code></td>
+<td><code>{ game_id: string, entries: TypedInterfaceEntry[], cached_only?: boolean, visible?: boolean }</code></td>
+<td><code>object</code></td>
+</tr>
+</tbody></table>
+<h3 id="section-35">engines.adapter — 引擎适配器</h3>
+<p>提供引擎识别、文本提取与传输行为。</p>
+<p>上下文: <code>advanced</code>. 请求和句柄归属插件代次；固定仓库同时绑定游戏与语言。</p>
+<p>契约: <code>1.0.0</code>; many. 在 <code>services.requires</code> 或 <code>optional_requires</code> 声明依赖。</p>
+<table>
+<thead>
+<tr>
+<th>方法</th>
+<th>参数</th>
+<th>返回</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>list</code></td>
+<td><code>{  }</code></td>
+<td><code>string[]</code></td>
+</tr>
+<tr>
+<td><code>describe</code></td>
+<td><code>{ engine: string }</code></td>
+<td><code>EngineDescriptor</code></td>
+</tr>
+<tr>
+<td><code>detect</code></td>
+<td><code>{ path: string }</code></td>
+<td><code>Game / null</code></td>
+</tr>
+<tr>
+<td><code>install</code></td>
+<td><code>{ target: Game, options: object }</code></td>
+<td><code>JSON[]</code></td>
+</tr>
+<tr>
+<td><code>uninstall</code></td>
+<td><code>{ target: Game }</code></td>
+<td><code>JSON[]</code></td>
+</tr>
+<tr>
+<td><code>environment</code></td>
+<td><code>{ target: Game }</code></td>
+<td><code>object / null</code></td>
+</tr>
+<tr>
+<td><code>characters</code></td>
+<td><code>{ target: Game }</code></td>
+<td><code>object[]</code></td>
+</tr>
+<tr>
+<td><code>scan</code></td>
+<td><code>{ target: Game }</code></td>
+<td><code>null</code></td>
+</tr>
+<tr>
+<td><code>bridge.create</code></td>
+<td><code>{ target: Game, session_id: string, prefetch_count: integer }</code></td>
+<td><code>{ handle: string }</code></td>
+</tr>
+<tr>
+<td><code>process</code></td>
+<td><code>{ handle: string, operation: start / status / prefetch / close / presentation, values: object }</code></td>
+<td><code>{ pid: integer, exit_code: integer / null, connected: boolean } / null</code></td>
+</tr>
+<tr>
+<td><code>attach</code></td>
+<td><code>{ target: Game, options: object, pid: integer / null }</code></td>
+<td><code>{ handle: string } / null</code></td>
+</tr>
+<tr>
+<td><code>lookahead</code></td>
+<td><code>{ target: Game, count: integer, message: object }</code></td>
+<td><code>object[]</code></td>
+</tr>
+</tbody></table>
+<h3 id="section-36">kernel.data_ready — 数据启动屏障</h3>
+<p>数据存储就绪后的内核屏障。</p>
+<p>上下文: <code>advanced</code>. 基础实现替换；启停与替换需要重启应用。</p>
+<p>契约: <code>1.0.0</code>; one. 在 <code>services.requires</code> 或 <code>optional_requires</code> 声明依赖。</p>
+<table>
+<thead>
+<tr>
+<th>方法</th>
+<th>参数</th>
+<th>返回</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>ready</code></td>
+<td><code>{  }</code></td>
+<td><code>boolean</code></td>
+</tr>
+</tbody></table>
+<h3 id="section-37">kernel.configuration — 配置持久化实现</h3>
+<p>应用整体配置存储与版本；普通插件使用 plugin.config。</p>
+<p>上下文: <code>advanced</code>. 基础实现替换；启停与替换需要重启应用。</p>
+<p>契约: <code>1.0.0</code>; one. 在 <code>services.requires</code> 或 <code>optional_requires</code> 声明依赖。</p>
+<p>示例: <a href="../examples/settings-provider/index.html">settings-provider</a>.</p>
+<table>
+<thead>
+<tr>
+<th>方法</th>
+<th>参数</th>
+<th>返回</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>snapshot</code></td>
+<td><code>{  }</code></td>
+<td><code>ConfigurationSnapshot</code></td>
+</tr>
+<tr>
+<td><code>commit</code></td>
+<td><code>{ fields: object, expected_revision: integer }</code></td>
+<td><code>ConfigurationSnapshot</code></td>
+</tr>
+</tbody></table>
+<h3 id="section-38">renpy.tools — 可选 Ren’Py 工具契约</h3>
+<p>由外部 Ren’Py 工具插件提供的可选兼容接口。</p>
+<p>上下文: <code>game</code>. 请求和句柄归属插件代次；固定仓库同时绑定游戏与语言。</p>
+<p>契约: <code>1.0.0</code>; one. 在 <code>services.requires</code> 或 <code>optional_requires</code> 声明依赖。</p>
+<table>
+<thead>
+<tr>
+<th>方法</th>
+<th>参数</th>
+<th>返回</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>renpy.tools.status</code></td>
+<td><code>{ game_id: string }</code></td>
+<td><code>RenpyToolsStatus</code></td>
+</tr>
+<tr>
+<td><code>renpy.tools.gallery</code></td>
+<td><code>{ game_id: string, enabled: boolean }</code></td>
+<td><code>RenpyToolsStatus</code></td>
+</tr>
+<tr>
+<td><code>renpy.tools.opacity</code></td>
+<td><code>{ game_id: string, value: integer }</code></td>
+<td><code>RenpyToolsStatus</code></td>
+</tr>
+</tbody></table>
+<h3 id="section-39">engines.fes.capture — FES 当前按钮分类</h3>
+<p>常驻二进制仅分类当前剧情、系统及未知按钮，不返回未来对白或模拟变量。</p>
+<p>上下文: <code>advanced</code>. 无状态请求属于调用者代次；调用前后核对资源版本与当前会话。</p>
+<p>契约: <code>1.0.0</code>; one. 在 <code>services.requires</code> 或 <code>optional_requires</code> 声明依赖。</p>
+<table>
+<thead>
+<tr>
+<th>方法</th>
+<th>参数</th>
+<th>返回</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>classify</code></td>
+<td><code>{ revision: string, script: { macros: object, labels: object, subcommands: string[][] }, buttons: { button: string, object_index: integer }[], variables: object, local_variables: object }</code></td>
+<td><code>{ revision: string, buttons: { button: string, object_index: integer, classification: story / system / unknown, stop_reason: string }[] }</code></td>
+</tr>
+</tbody></table>
+<h2 id="section-40">官方功能兼容性</h2>
+<h3 id="section-41">内置通道</h3>
+<p>通过公共 <code>translation</code> 服务选择可用的翻译渠道。渠道不可用时保留其他已配置渠道。</p>
+<h3 id="section-42">会员功能</h3>
+<p>官方功能权益由宿主管理。根据相关功能的可用状态决定是否启用入口。基础翻译和第三方插件无需官方会员权益。</p>
+<h3 id="section-43">高级剧情预取</h3>
+<p>预取可能不可用。订阅 <code>session.text</code> 获取实际显示的对白，避免把预取结果当作已读记录。</p>
+<h3 id="section-44">自动角色收录</h3>
+<p>自动收录不可用时仍可使用已存译名和人工资料。转发翻译请求和结果时保留相关开关与类型化更新。</p>
+<h3 id="section-45">字体适配</h3>
+<p>通过公共 <code>fonts</code> 服务获取字体与预览。风格适配不可用时使用当前选定的字体。</p>
+<h3 id="section-46">内嵌模式</h3>
+<p>通过公共 <code>translation.presentation</code> 服务读取实际模式及可用性。内嵌不可用时保留浮窗。</p>
+<h2 id="section-47">事件</h2>
+<h3 id="section-48">engines.packet — 原始引擎包</h3>
+<p>引擎适配传输数据；当前对白消费者应订阅 session.text。</p>
+<p>订阅随插件代次结束。</p>
+<p><code>{ handle: string, packet: object }</code></p>
+<h3 id="section-49">settings.changed — 应用设置已提交</h3>
+<p>共享配置提交版本；自身配置使用 plugin.config.changed。</p>
+<p>订阅随插件代次结束。</p>
+<p><code>{ fields: object, revision: integer }</code></p>
+<h3 id="section-50">session.selected — 当前选择游戏变化</h3>
+<p>观察新选择；显式命令或仓库目标保持固定。</p>
+<p>订阅随插件代次结束。</p>
+<p><code>{ game_id: string }</code></p>
+<h3 id="section-51">session.status — 会话状态</h3>
+<p>会话编排发布的游戏连接或状态变化。</p>
+<p>订阅随插件代次结束。</p>
+<p><code>{ key: string, params: object }</code></p>
+<h3 id="section-52">session.message — 已校验游戏消息</h3>
+<p>游戏协议消息，可含后台数据，并不代表当前对白。</p>
+<p>订阅随插件代次结束。</p>
+<p><code>{ message: object }</code></p>
+<h3 id="section-53">workflow.task — 工作台任务进度</h3>
+<p>旧工作台任务更新；独立插件任务使用 plugin.task.changed。</p>
+<p>订阅随插件代次结束。</p>
+<p><code>{ active: boolean }</code></p>
+<h3 id="section-54">session.invalidating — 游戏会话失效中</h3>
+<p>传输变化前释放会话资源。</p>
+<p>订阅随插件代次结束。</p>
+<p><code>{  }</code></p>
+<h3 id="section-55">session.exited — 游戏退出</h3>
+<p>旧游戏会话已结束。</p>
+<p>订阅随插件代次结束。</p>
+<p><code>{  }</code></p>
+<h3 id="section-56">session.overlay — 会话悬浮窗状态</h3>
+<p>当前会话的悬浮窗显示和交互状态。</p>
+<p>订阅随插件代次结束。</p>
+<p><code>{  }</code></p>
+<h3 id="section-57">session.overlay_context — 悬浮窗游戏上下文</h3>
+<p>发送给原生悬浮窗的游戏上下文。</p>
+<p>订阅随插件代次结束。</p>
+<p><code>{  }</code></p>
+<h3 id="section-58">translation.texts — 存储译文已变化</h3>
+<p>文本状态变化；可选 invalidate_ui 标记指定游戏和语言中成功替换或移除译文，供当前会话的界面缓存失效。</p>
+<p>订阅随插件代次结束。</p>
+<p><code>{ invalidate_ui?: { game_ids: string[], target_lang: string / null } }</code></p>
+<h3 id="section-59">overlay.content — 悬浮窗内容</h3>
+<p>原生悬浮窗渲染内容。</p>
+<p>订阅随插件代次结束。</p>
+<p><code>{ content: object, scope: string[] }</code></p>
+<h3 id="section-60">overlay.disconnected — 悬浮窗进程断开</h3>
+<p>原生悬浮窗结束或与宿主失去连接。</p>
+<p>订阅随插件代次结束。</p>
+<p><code>{  }</code></p>
+<h3 id="section-61">ocr.texts — OCR 识别文本</h3>
+<p>OCR 流程识别出的屏幕文本。</p>
+<p>订阅随插件代次结束。</p>
+<p><code>{  }</code></p>
+<h3 id="section-62">ocr.state — OCR 流程状态</h3>
+<p>截图识别会话状态、进度与错误。</p>
+<p>订阅随插件代次结束。</p>
+<p><code>{ active: boolean, owns_pane: boolean }</code></p>
+<h3 id="section-63">engines.adapter.packet — 引擎适配输出</h3>
+<p>引擎适配器向共享会话流程输出的标准化数据包。</p>
+<p>订阅随插件代次结束。</p>
+<p><code>{ handle: string, packet: object }</code></p>
+<h3 id="section-64">records.changed — 阅读记录变化</h3>
+<p>会话或阅读记录已保存，可刷新相关视图。</p>
+<p>订阅随插件代次结束。</p>
+<p><code>{ game_id: string }</code></p>
+<h3 id="section-65">game.extensions.changed — 游戏扩展连接变化</h3>
+<p>兼容 Hook 就绪后协调已声明扩展。</p>
+<p>订阅随插件代次结束。</p>
+<p><code>{ game: Game / null, connection: disconnected / legacy / ready, session_id: string }</code></p>
+<h3 id="section-66">game.extensions.event — 游戏扩展事件</h3>
+<p>宿主校验的插件代次及游戏会话事件。</p>
+<p>订阅随插件代次结束。</p>
+<p><code>{ plugin_id: string, handle: string, name: string, payload: object }</code></p>
+<h3 id="section-67">services.providers_changed — 可用提供者变化</h3>
+<p>启用、失败、停止或重载后重新发现；可选依赖消费者继续运行。</p>
+<p>订阅随插件代次结束。</p>
+<p><code>{ service: string, providers: string[] }</code></p>
+<h3 id="section-68">plugin.config.changed — 插件配置变化</h3>
+<p>只传归属、游戏和版本；context.config.subscribe 读取自身新值，不广播密码。</p>
+<p>订阅随插件代次结束。</p>
+<p><code>{ plugin_id: string, game_id: string, revision: integer }</code></p>
+<p>示例: <a href="../examples/application-command/index.html">application-command</a>.</p>
+<h3 id="section-69">session.text — 当前显示对白</h3>
+<p>game_id/session_id 标识会话，display_id 随游戏翻页改变，sequence 排序更新。state 区分待译、流式、完成、失败与清空；reason 区分显示、更新、刷新与清空，origin 标记来源。预取不会触发此事件。</p>
+<p>订阅随插件代次结束。</p>
+<p><code>{ game_id: string, session_id: string, display_id: string, sequence: integer, source: string, translation: string, speaker: string, kind: dialogue / screen, state: pending / partial / complete / failed / cleared, reason: advance / update / refresh / clear, choices: string[], target_lang: string, origin?: game / cache / translation / stream / refresh }</code></p>
+<p>示例: <a href="../examples/current-text/index.html">current-text</a>.</p>
+<h3 id="section-70">translation.presentation.changed — 翻译显示模式变化</h3>
+<p>当前游戏的实际模式、记忆偏好、运行时可用性、切换状态及最近错误。</p>
+<p>订阅随插件代次结束；视图接入时先读取 snapshot。</p>
+<p><code>{ game_id: string, mode: overlay / embedded, preferred_mode: overlay / embedded, available: boolean, switching: boolean, error: string, overlay_fallback?: boolean }</code></p>
+<h3 id="section-71">plugin.task.changed — 插件任务变化</h3>
+<p>任务状态与进度带插件归属；所属代次停止后失效。</p>
+<p>订阅随插件代次结束。</p>
+<p><code>{ plugin_id: string, task: object }</code></p>
+<p>示例: <a href="../examples/application-command/index.html">application-command</a>.</p>
+<h3 id="section-72">overlay.connection — 字幕连接状态变化</h3>
+<p>不含显示内容的原生字幕连接状态。</p>
+<p>订阅随插件代次结束。</p>
+<p><code>{ connected: boolean }</code></p>
+<h3 id="section-73">fonts.changed — 翻译字体变化</h3>
+<p>字体资源、游戏分类或预览就绪状态变化。</p>
+<p>订阅随插件代次结束。</p>
+<p><code>{ game_id: string }</code></p>
+<h2 id="section-74">界面位置</h2>
+<table>
+<thead>
+<tr>
+<th>位置</th>
+<th>上下文</th>
+<th>用途</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>home</code></td>
+<td>application</td>
+<td>应用操作或面板；是否需要游戏由引用的命令决定。</td>
+</tr>
+<tr>
+<td><code>library.game</code></td>
+<td>game</td>
+<td>对选中的游戏安装版本执行操作，触发时固定游戏 ID。</td>
+</tr>
+<tr>
+<td><code>library.details</code></td>
+<td>game</td>
+<td>针对详情页当前展示的安装版本提供操作和面板。</td>
+</tr>
+<tr>
+<td><code>workbench</code></td>
+<td>game</td>
+<td>工作台中的游戏处理操作，兼容旧 toolbar 声明。</td>
+</tr>
+<tr>
+<td><code>texts</code></td>
+<td>text</td>
+<td>对固定的选中文本及其游戏、语言执行操作。</td>
+</tr>
+<tr>
+<td><code>translation.services</code></td>
+<td>application</td>
+<td>在现有翻译服务旁提供配置操作和面板。</td>
+</tr>
+<tr>
+<td><code>settings</code></td>
+<td>application</td>
+<td>无需游戏上下文的应用设置操作和面板。</td>
+</tr>
+</tbody></table>
+<p>操作引用清单中已声明的命令或窗口；面板引用已声明面板。缺少游戏或文本上下文时不显示相应操作。停止插件后统一撤销贡献。</p>
+</article></body></html>

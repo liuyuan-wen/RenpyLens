@@ -1,0 +1,55 @@
+{
+  "id": "renpylens.workbench",
+  "entrypoint": "builtin_plugins.workbench:activate",
+  "provides": [
+    "workbench",
+    "texts",
+    "tasks"
+  ],
+  "requires": [
+    "settings",
+    "store.texts",
+    "store.library",
+    "store.records",
+    "engines",
+    "translation.batch",
+    "session",
+    "translation.live"
+  ],
+  "subscribes": [
+    "settings.changed",
+    "engines.packet",
+    "session.selected",
+    "session.invalidating",
+    "session.exited",
+    "session.message",
+    "translation.texts"
+  ],
+  "events": {
+    "workflow.task": {
+      "type": "object",
+      "properties": {
+        "active": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "active"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "category": "core",
+  "name": "Workbench service",
+  "optional": false,
+  "locales": {
+    "zh_CN": {
+      "name": "译文工作台服务",
+      "description": "搜索、校对和编辑游戏文本。"
+    }
+  },
+  "modules": [
+    "workbench",
+    "workbench_service"
+  ]
+}

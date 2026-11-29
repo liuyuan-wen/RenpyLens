@@ -1,0 +1,34 @@
+{
+  "id": "renpylens.translation.batch",
+  "entrypoint": "builtin_plugins.batch:activate",
+  "provides": [
+    "translation.batch",
+    "translation.schedule"
+  ],
+  "requires": [
+    "settings",
+    "translation.batch"
+  ],
+  "subscribes": [
+    "kernel.scope_stopped",
+    "settings.changed",
+    "services.providers_changed"
+  ],
+  "optional_requires": [
+    "builtin.channel",
+    "translation.names"
+  ],
+  "category": "core",
+  "management_group": "basic",
+  "name": "Batch translation",
+  "optional": false,
+  "locales": {
+    "zh_CN": {
+      "name": "批量翻译",
+      "description": "集中翻译多条文本。"
+    }
+  },
+  "modules": [
+    "batch"
+  ]
+}

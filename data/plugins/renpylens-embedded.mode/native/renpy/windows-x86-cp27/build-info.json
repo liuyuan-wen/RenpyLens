@@ -1,0 +1,25 @@
+{
+  "plugin_id": "renpylens-embedded.renpy-guest",
+  "python": "2.7.18 (default, Sep  7 2023, 21:59:53)  [GCC Clang 15.0.0 (https://github.com/llvm/llvm-project.git 4ba6a9c9f65bbc8bd06",
+  "platform": "windows-x86",
+  "cython": "0.29.37",
+  "source_sha256": "58c2b4f4cb209d0264b5b7ace336943b58854ef142cc61b506e369b2878ad7df",
+  "binary_sha256": "9c3acaec803ef4296a279d26a1154d4bc1a969cf2708d548a65e3d893e4789c6",
+  "binary": "rl_renpy_embedded.pyd",
+  "runtime": {
+    "kind": "renpy-guest",
+    "python_abi": "cp27",
+    "bits": 32,
+    "maxunicode": 65535,
+    "extension_suffix": ".pyd",
+    "protocols": {
+      "story_cache": 1
+    }
+  },
+  "renpy": "Ren'Py 7.6.3.23091805",
+  "python_dll_sha256": "321bc35a754feaaff89fee9efb16ab0ee23e38c059e16c579020b9d3105395a6",
+  "header_source": {
+    "url": "https://codeload.github.com/python/cpython/zip/refs/tags/v2.7.18",
+    "sha256": "1264481385ecacf37e67cc2b68e40093b50b3c2aed9e82ff15ffa2e71c83ba19"
+  }
+}

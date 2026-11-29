@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:"><title>Plugin examples</title><style>:root{color-scheme:light dark;font:16px/1.75 system-ui,sans-serif;background:#f6f7fb;color:#242938}*{box-sizing:border-box}body{margin:0}a{color:#5653c7;text-underline-offset:.2em}header{display:flex;flex-wrap:wrap;gap:8px 22px;padding:18px 28px;border-bottom:1px solid #dddfea;background:white}header a{white-space:nowrap}article{max-width:920px;margin:auto;padding:28px 36px 80px}h1,h2,h3{line-height:1.4;scroll-margin-top:24px}h1{font-size:2rem}h2{margin-top:2.4em;border-bottom:1px solid #d8dbe8;padding-bottom:8px}pre{overflow:auto;padding:18px;border:1px solid #d8dbe8;border-radius:8px;background:#eceef7}code{font: .9em/1.6 ui-monospace,Consolas,monospace}p code,li code,td code{background:#e9eaf5;padding:2px 4px;border-radius:3px}table{border-collapse:collapse;width:100%;display:block;overflow:auto}th,td{border:1px solid #d8dbe8;padding:9px 13px;text-align:left}nav.contents{background:#eceef7;padding:18px 24px;border-radius:8px}nav.contents ul{columns:2;margin-bottom:0;padding-left:20px}blockquote{border-left:3px solid #7069dd;margin-left:0;padding-left:20px}img{max-width:100%}@media(max-width:650px){article{padding:20px}nav.contents ul{columns:1}header{padding:16px}}@media(prefers-color-scheme:dark){:root{background:#191c25;color:#e5e7f2}a{color:#b5adff}header{background:#222633;border-color:#383e50}h2,th,td,pre{border-color:#383e50}pre,nav.contents,p code,li code,td code{background:#252a3b}}</style></head><body><header><a href="plugin-sdk-guide.zh-CN.html">中文指南</a><a href="plugin-sdk-guide.html">English guide</a><a href="plugin-ui.html">UI SDK</a><a href="../index.en.html">Development kit</a></header><article><h1 id="section-1">Plugin examples</h1>
+<p><a href="plugin-examples.zh-CN.html">简体中文</a> · <a href="plugin-quickstart.html">Quickstart</a> · <a href="plugin-sdk-guide.html">SDK guide</a></p>
+<p>Start with the example closest to your task. Copy its source from the offline development kit&#39;s <code>examples/</code> directory into your own workspace.</p>
+<table>
+<thead>
+<tr>
+<th>Example</th>
+<th>What it demonstrates</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><a href="../examples/application-command/index.html">Application command</a></td>
+<td>Run a Home action without selecting a game, using plugin settings and data</td>
+</tr>
+<tr>
+<td><a href="../examples/text-roundtrip/index.html">Text round-trip</a></td>
+<td>Export JSONL from Workbench and import translations by entry ID while preserving manual edits</td>
+</tr>
+<tr>
+<td><a href="../examples/http-translator/index.html">HTTP translator</a></td>
+<td>Register an engine, send batch HTTP requests and return translations</td>
+</tr>
+<tr>
+<td><a href="../examples/current-text/index.html">Current text subscriber</a></td>
+<td>Process completed dialogue once per display for tasks like speech or logging</td>
+</tr>
+<tr>
+<td><a href="../examples/media-source/index.html">Artwork search</a></td>
+<td>Connect an HTTP image source to the library&#39;s existing search</td>
+</tr>
+<tr>
+<td><a href="../examples/declarative-panel/index.html">Declarative text checker</a></td>
+<td>Use shared controls for settings, commands and change previews</td>
+</tr>
+<tr>
+<td><a href="../examples/react-panel/index.html">React text browser</a></td>
+<td>Reuse a page in an embedded view and a separate window, with typed plugin service calls</td>
+</tr>
+<tr>
+<td><a href="../examples/settings-provider/index.html">Settings service replacement</a></td>
+<td>Validate and commit settings through the kernel configuration service</td>
+</tr>
+</tbody></table>
+<h2 id="section-2">Extend an example</h2>
+<ul>
+<li>Build on the text round-trip to <a href="plugin-sdk-guide.html#protected-translation">choose providers and save protected results</a>.</li>
+<li>Extend the dialogue subscriber with <a href="plugin-sdk-guide.html#background-tasks">cancellable background tasks</a>.</li>
+<li>Use the <a href="plugin-ui.html#plain-html">SDK&#39;s plain HTML template</a> for custom UI without a frontend build.</li>
+</ul>
+</article></body></html>

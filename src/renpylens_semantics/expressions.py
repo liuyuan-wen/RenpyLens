@@ -1,13 +1,15 @@
 """Expression parsing and symbol extraction shared by the kernel layers."""
 
 import ast
+from .runtime_compat import text as text_value, string_types, python_source, parse_python
+from .runtime_compat import unparse
 
 from .model import ExprIR, SymbolRef
 
 
 def _source(node):
     try:
-        return ast.unparse(node)
+        return unparse(node)
     except Exception:
         return ""
 
@@ -17,14 +19,14 @@ def literal(node):
         value = ast.literal_eval(node)
     except Exception:
         return None, False
-    if value is None or type(value) in (bool, int, float, str):
+    if value is None or type(value) in (bool, int, float) or isinstance(value, string_types):
         return value, True
     return None, False
 
 
 def parse(source, mode="eval"):
     try:
-        return ast.parse(str(source or ""), mode=mode), None
+        return parse_python(source, mode=mode), None
     except Exception as error:
         return None, error
 
@@ -158,7 +160,7 @@ def statement_reads(source_text, local_names=(), local_owner=""):
 
 
 def parse_expression_ir(source, local_names=(), local_owner=""):
-    source = str(source or "")
+    source = python_source(source)
     symbols, precision, error = read_symbols(source, local_names, local_owner)
     value, known = (None, False)
     tree, parse_error = parse(source, "eval")
@@ -192,7 +194,7 @@ class _ReadNames(ast.NodeVisitor):
 
     def visit_Call(self, node):
         try:
-            name = ast.unparse(node.func)
+            name = unparse(node.func)
         except Exception:
             name = type(node.func).__name__
         self.calls.append(name)
@@ -222,7 +224,7 @@ def expression_reads(source):
 def content_reads(text):
     result = set()
     import re
-    for expression in re.findall(r"(?<!\[)\[([^\[\]]+)\]", str(text or "")):
+    for expression in re.findall(r"(?<!\[)\[([^\[\]]+)\]", text_value(text or "")):
         result.update(read_names(expression.split("!")[0].split(":")[0]))
     return sorted(result)
 

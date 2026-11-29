@@ -1,0 +1,2166 @@
+{
+  "version": 1,
+  "categories": [
+    "sans",
+    "serif",
+    "hand",
+    "heavy",
+    "pixel",
+    "fantasy"
+  ],
+  "assets": {
+    "aref-ruqaa": {
+      "id": "aref-ruqaa",
+      "name": "Aref Ruqaa",
+      "family": "Aref Ruqaa",
+      "version": "Version 1.003",
+      "url": "https://raw.githubusercontent.com/google/fonts/8c3ea249848f15b7ff6092b3e16d44ef91771cad/ofl/arefruqaa/ArefRuqaa-Regular.ttf",
+      "source": "https://fonts.google.com/specimen/Aref+Ruqaa",
+      "sha256": "ceb786d83ba92f35e96efcd8623c2858d288e0c543c8761ba35b1020989464f9",
+      "download_sha256": "ceb786d83ba92f35e96efcd8623c2858d288e0c543c8761ba35b1020989464f9",
+      "size": 110696,
+      "member": "",
+      "suffix": ".ttf",
+      "face": 0,
+      "axes": {},
+      "license": "OFL-1.1",
+      "license_file": "aref-ruqaa.txt",
+      "exclude": ""
+    },
+    "bakudai": {
+      "id": "bakudai",
+      "name": "Bakudai",
+      "family": "Bakudai",
+      "version": "Version 1.48",
+      "url": "https://raw.githubusercontent.com/max32002/bakudaifont/f1eb195cfd665d95311f2fd720068ef5b1cf6115/tw/Bakudai-Regular.ttf",
+      "source": "https://github.com/max32002/bakudaifont",
+      "sha256": "19fad0c294f3d3013bdee7471cd5e79015ee7a03acb2c47d9955937fc3dc8e4e",
+      "download_sha256": "19fad0c294f3d3013bdee7471cd5e79015ee7a03acb2c47d9955937fc3dc8e4e",
+      "size": 14232448,
+      "member": "",
+      "suffix": ".ttf",
+      "face": 0,
+      "axes": {},
+      "license": "OFL-1.1",
+      "license_file": "bakudai.txt",
+      "exclude": ""
+    },
+    "caveat": {
+      "id": "caveat",
+      "name": "Caveat",
+      "family": "Caveat",
+      "version": "Version 2.000",
+      "url": "https://raw.githubusercontent.com/google/fonts/8c3ea249848f15b7ff6092b3e16d44ef91771cad/ofl/caveat/Caveat%5Bwght%5D.ttf",
+      "source": "https://fonts.google.com/specimen/Caveat",
+      "sha256": "0bdb6b660482d31531b3945849fba5916b3ef8695da7024a9e6b9ee3c4157988",
+      "download_sha256": "0bdb6b660482d31531b3945849fba5916b3ef8695da7024a9e6b9ee3c4157988",
+      "size": 403648,
+      "member": "",
+      "suffix": ".ttf",
+      "face": 0,
+      "axes": {
+        "wght": 400.0
+      },
+      "license": "OFL-1.1",
+      "license_file": "caveat.txt",
+      "exclude": ""
+    },
+    "charmonman": {
+      "id": "charmonman",
+      "name": "Charmonman",
+      "family": "Charmonman",
+      "version": "Version 1.000; ttfautohint (v1.6)",
+      "url": "https://raw.githubusercontent.com/google/fonts/8c3ea249848f15b7ff6092b3e16d44ef91771cad/ofl/charmonman/Charmonman-Regular.ttf",
+      "source": "https://fonts.google.com/specimen/Charmonman",
+      "sha256": "7ec5575c6c87a6be69de7839b3ecd1027b7ba6510ad3e49bc30b73cc9ee1bce0",
+      "download_sha256": "7ec5575c6c87a6be69de7839b3ecd1027b7ba6510ad3e49bc30b73cc9ee1bce0",
+      "size": 117644,
+      "member": "",
+      "suffix": ".ttf",
+      "face": 0,
+      "axes": {},
+      "license": "OFL-1.1",
+      "license_file": "charmonman.txt",
+      "exclude": ""
+    },
+    "chill-bitmap-7px": {
+      "id": "chill-bitmap-7px",
+      "name": "Chill Bitmap 7px",
+      "family": "Chill Bitmap",
+      "version": "Version 2.500",
+      "url": "https://raw.githubusercontent.com/Warren2060/ChillBitmap/f9e3b2f988a2c4107f866aa43c3d61a2b27254d5/ChillBitmap7x_v2.500.zip",
+      "source": "https://github.com/Warren2060/ChillBitmap",
+      "sha256": "a22c0fb431b99f282fc93e5a56276eb52d00b10c9d4cfc17c597a8537405dae0",
+      "download_sha256": "4aed0e7301bf56ce5670dbd2c422178edc77eaed0aac596a822eba85c20da3df",
+      "size": 3535920,
+      "member": "ChillBitmap7x.ttf",
+      "suffix": ".ttf",
+      "face": 0,
+      "axes": {},
+      "license": "ChillBitmap-permissive",
+      "license_file": "chill-bitmap-7px.txt",
+      "exclude": ""
+    },
+    "dela-gothic-one": {
+      "id": "dela-gothic-one",
+      "name": "Dela Gothic One",
+      "family": "Dela Gothic One",
+      "version": "Version 1.005",
+      "url": "https://raw.githubusercontent.com/google/fonts/8c3ea249848f15b7ff6092b3e16d44ef91771cad/ofl/delagothicone/DelaGothicOne-Regular.ttf",
+      "source": "https://fonts.google.com/specimen/Dela+Gothic+One",
+      "sha256": "4ff87a0965f1b0505e5a2c58424bc6ad3cff27e56a82f21c2fc9d6b0e3857ee2",
+      "download_sha256": "4ff87a0965f1b0505e5a2c58424bc6ad3cff27e56a82f21c2fc9d6b0e3857ee2",
+      "size": 2508848,
+      "member": "",
+      "suffix": ".ttf",
+      "face": 0,
+      "axes": {},
+      "license": "OFL-1.1",
+      "license_file": "dela-gothic-one.txt",
+      "exclude": ""
+    },
+    "fusion-12-ja": {
+      "id": "fusion-12-ja",
+      "name": "Fusion 12 ja",
+      "family": "Fusion Pixel 12px Prop ja",
+      "version": "2026.10.25",
+      "url": "https://github.com/TakWolf/fusion-pixel-font/releases/download/2026.10.25/fusion-pixel-font-12px-proportional-ttf-v2026.10.25.zip",
+      "source": "https://github.com/TakWolf/fusion-pixel-font",
+      "sha256": "7e7d9ae388efa8a7ff4e0efb13ac5cd7688cae43ec49a2178c9fa54f84a03013",
+      "download_sha256": "3d9b1b1a603919efe393ac17cbbb2ec7e33d5da619da23495998b48a1a7e6d90",
+      "size": 51100368,
+      "member": "fusion-pixel-12px-proportional-ja.ttf",
+      "suffix": ".ttf",
+      "face": 0,
+      "axes": {},
+      "license": "OFL-1.1",
+      "license_file": "fusion-12-ja.txt",
+      "exclude": ""
+    },
+    "fusion-12-ko": {
+      "id": "fusion-12-ko",
+      "name": "Fusion 12 ko",
+      "family": "Fusion Pixel 12px Prop ko",
+      "version": "2026.10.25",
+      "url": "https://github.com/TakWolf/fusion-pixel-font/releases/download/2026.10.25/fusion-pixel-font-12px-proportional-ttf-v2026.10.25.zip",
+      "source": "https://github.com/TakWolf/fusion-pixel-font",
+      "sha256": "c44c144095e53cc3068aa6413fb6ef4c25777146cefec0d52193f39a1e338d65",
+      "download_sha256": "3d9b1b1a603919efe393ac17cbbb2ec7e33d5da619da23495998b48a1a7e6d90",
+      "size": 51100368,
+      "member": "fusion-pixel-12px-proportional-ko.ttf",
+      "suffix": ".ttf",
+      "face": 0,
+      "axes": {},
+      "license": "OFL-1.1",
+      "license_file": "fusion-12-ko.txt",
+      "exclude": ""
+    },
+    "fusion-12-latin": {
+      "id": "fusion-12-latin",
+      "name": "Fusion 12 latin",
+      "family": "Fusion Pixel 12px Prop latin",
+      "version": "2026.10.25",
+      "url": "https://github.com/TakWolf/fusion-pixel-font/releases/download/2026.10.25/fusion-pixel-font-12px-proportional-ttf-v2026.10.25.zip",
+      "source": "https://github.com/TakWolf/fusion-pixel-font",
+      "sha256": "8f5cb6c7d823a7188bfc751876bc348c174b583bf1fd314699f18e5764d4b4ed",
+      "download_sha256": "3d9b1b1a603919efe393ac17cbbb2ec7e33d5da619da23495998b48a1a7e6d90",
+      "size": 51100368,
+      "member": "fusion-pixel-12px-proportional-latin.ttf",
+      "suffix": ".ttf",
+      "face": 0,
+      "axes": {},
+      "license": "OFL-1.1",
+      "license_file": "fusion-12-latin.txt",
+      "exclude": ""
+    },
+    "gowun-batang": {
+      "id": "gowun-batang",
+      "name": "Gowun Batang",
+      "family": "Gowun Batang",
+      "version": "Version 2.000",
+      "url": "https://raw.githubusercontent.com/google/fonts/8c3ea249848f15b7ff6092b3e16d44ef91771cad/ofl/gowunbatang/GowunBatang-Regular.ttf",
+      "source": "https://fonts.google.com/specimen/Gowun+Batang",
+      "sha256": "466c593e7147412e748af4856d5ad14709b5a860bdf62b9c2546f2c5874e9849",
+      "download_sha256": "466c593e7147412e748af4856d5ad14709b5a860bdf62b9c2546f2c5874e9849",
+      "size": 8433296,
+      "member": "",
+      "suffix": ".ttf",
+      "face": 0,
+      "axes": {},
+      "license": "OFL-1.1",
+      "license_file": "gowun-batang.txt",
+      "exclude": ""
+    },
+    "great-vibes": {
+      "id": "great-vibes",
+      "name": "Great Vibes",
+      "family": "Great Vibes",
+      "version": "Version 1.103; ttfautohint (v1.8.4.7-5d5b)",
+      "url": "https://raw.githubusercontent.com/google/fonts/8c3ea249848f15b7ff6092b3e16d44ef91771cad/ofl/greatvibes/GreatVibes-Regular.ttf",
+      "source": "https://fonts.google.com/specimen/Great+Vibes",
+      "sha256": "8d509802186f1b51572531ecf313e8098f9a5bfdfaca93f0c9b34467f9982d15",
+      "download_sha256": "8d509802186f1b51572531ecf313e8098f9a5bfdfaca93f0c9b34467f9982d15",
+      "size": 457588,
+      "member": "",
+      "suffix": ".ttf",
+      "face": 0,
+      "axes": {},
+      "license": "OFL-1.1",
+      "license_file": "great-vibes.txt",
+      "exclude": ""
+    },
+    "kanit": {
+      "id": "kanit",
+      "name": "Kanit",
+      "family": "Kanit",
+      "version": "Version 2.000; ttfautohint (v1.8.3)",
+      "url": "https://raw.githubusercontent.com/google/fonts/8c3ea249848f15b7ff6092b3e16d44ef91771cad/ofl/kanit/Kanit-ExtraBold.ttf",
+      "source": "https://fonts.google.com/specimen/Kanit",
+      "sha256": "70082870d1f5bb6ae9faa708572b2c36de3c076caae187edae753f709d0de984",
+      "download_sha256": "70082870d1f5bb6ae9faa708572b2c36de3c076caae187edae753f709d0de984",
+      "size": 177836,
+      "member": "",
+      "suffix": ".ttf",
+      "face": 0,
+      "axes": {},
+      "license": "OFL-1.1",
+      "license_file": "kanit.txt",
+      "exclude": ""
+    },
+    "klee-one": {
+      "id": "klee-one",
+      "name": "Klee One",
+      "family": "Klee One",
+      "version": "Version 1.100",
+      "url": "https://raw.githubusercontent.com/google/fonts/8c3ea249848f15b7ff6092b3e16d44ef91771cad/ofl/kleeone/KleeOne-Regular.ttf",
+      "source": "https://fonts.google.com/specimen/Klee+One",
+      "sha256": "bf4063f030cc2ae6adf0a11424a1888e5c0eb4438f1f6d02f52294af868e9b3a",
+      "download_sha256": "bf4063f030cc2ae6adf0a11424a1888e5c0eb4438f1f6d02f52294af868e9b3a",
+      "size": 8724204,
+      "member": "",
+      "suffix": ".ttf",
+      "face": 0,
+      "axes": {},
+      "license": "OFL-1.1",
+      "license_file": "klee-one.txt",
+      "exclude": ""
+    },
+    "lxgw-wenkai-gb": {
+      "id": "lxgw-wenkai-gb",
+      "name": "LXGW WenKai GB",
+      "family": "LXGW WenKai GB",
+      "version": "Version 1.530; October 18, 2026",
+      "url": "https://raw.githubusercontent.com/lxgw/LxgwWenKaiGB/c31577207a70e2f18a605ac0deca7d2973c4b731/fonts/TTF/LXGWWenKaiGB-Regular.ttf",
+      "source": "https://github.com/lxgw/LxgwWenKaiGB",
+      "sha256": "5561d48097d92e5ab99fe7b1459d381bbcdff533bfc479207b089c6860c3990e",
+      "download_sha256": "5561d48097d92e5ab99fe7b1459d381bbcdff533bfc479207b089c6860c3990e",
+      "size": 26170696,
+      "member": "",
+      "suffix": ".ttf",
+      "face": 0,
+      "axes": {},
+      "license": "OFL-1.1",
+      "license_file": "lxgw-wenkai-gb.txt",
+      "exclude": ""
+    },
+    "lxgw-wenkai-tc": {
+      "id": "lxgw-wenkai-tc",
+      "name": "LXGW WenKai TC",
+      "family": "LXGW WenKai TC",
+      "version": "Version 1.530; October 13, 2026",
+      "url": "https://raw.githubusercontent.com/lxgw/LxgwWenKaiTC/5bca2449aa2fb1ba3f825edd890731cbb8821352/fonts/TTF/LXGWWenKaiTC-Regular.ttf",
+      "source": "https://github.com/lxgw/LxgwWenKaiTC",
+      "sha256": "6662480a3f95b4a90c80b189c679617a48adce3a505118a6af63ce5a482b83fa",
+      "download_sha256": "6662480a3f95b4a90c80b189c679617a48adce3a505118a6af63ce5a482b83fa",
+      "size": 15341148,
+      "member": "",
+      "suffix": ".ttf",
+      "face": 0,
+      "axes": {},
+      "license": "OFL-1.1",
+      "license_file": "lxgw-wenkai-tc.txt",
+      "exclude": ""
+    },
+    "long-cang": {
+      "id": "long-cang",
+      "name": "Long Cang",
+      "family": "Long Cang",
+      "version": "",
+      "url": "https://raw.githubusercontent.com/google/fonts/8c3ea249848f15b7ff6092b3e16d44ef91771cad/ofl/longcang/LongCang-Regular.ttf",
+      "source": "https://fonts.google.com/specimen/Long+Cang",
+      "sha256": "e5bf2c3f24ef2327c6f136d8f73e2f9dfdf44896fdbeb35a9515f44777bb91bc",
+      "download_sha256": "e5bf2c3f24ef2327c6f136d8f73e2f9dfdf44896fdbeb35a9515f44777bb91bc",
+      "size": 5162508,
+      "member": "",
+      "suffix": ".ttf",
+      "face": 0,
+      "axes": {},
+      "license": "OFL-1.1",
+      "license_file": "long-cang.txt",
+      "exclude": ""
+    },
+    "masafont": {
+      "id": "masafont",
+      "name": "MasaFont",
+      "family": "正風毛筆",
+      "version": "Version 2.1 ",
+      "url": "https://raw.githubusercontent.com/max32002/masafont/8fa528cc22be3294af172634fc6ef70288d5f776/tw/MasaFont-Regular.ttf",
+      "source": "https://github.com/max32002/masafont",
+      "sha256": "f5a449d3a9ce2170e404050cc2b44bfa16ae48ef8fb06aa5968383ed74e5ed4d",
+      "download_sha256": "f5a449d3a9ce2170e404050cc2b44bfa16ae48ef8fb06aa5968383ed74e5ed4d",
+      "size": 17922528,
+      "member": "",
+      "suffix": ".ttf",
+      "face": 0,
+      "axes": {},
+      "license": "OFL-1.1",
+      "license_file": "masafont.txt",
+      "exclude": "虛徵粵絕閱"
+    },
+    "nanum-wairdeu": {
+      "id": "nanum-wairdeu",
+      "name": "Nanum WaIrDeu",
+      "family": "나눔손글씨 와일드",
+      "version": "Version 1.000",
+      "url": "https://ssl.pstatic.net/static/clova/service/clova_ai/event/handwriting/download/나눔손글씨 와일드.ttf",
+      "source": "https://clova.ai/handwriting",
+      "sha256": "bee856403112f0996fc71fd61848b95999feaf0196763e3258877730d204bada",
+      "download_sha256": "bee856403112f0996fc71fd61848b95999feaf0196763e3258877730d204bada",
+      "size": 5203196,
+      "member": "",
+      "suffix": ".ttf",
+      "face": 0,
+      "axes": {},
+      "license": "NAVER-handwriting",
+      "license_file": "nanum-wairdeu.txt",
+      "exclude": ""
+    },
+    "noto-naskh-arabic": {
+      "id": "noto-naskh-arabic",
+      "name": "Noto Naskh Arabic",
+      "family": "Noto Naskh Arabic",
+      "version": "Version 2.021",
+      "url": "https://raw.githubusercontent.com/google/fonts/8c3ea249848f15b7ff6092b3e16d44ef91771cad/ofl/notonaskharabic/NotoNaskhArabic%5Bwght%5D.ttf",
+      "source": "https://fonts.google.com/specimen/Noto+Naskh+Arabic",
+      "sha256": "67b5a525a661b607971fbd3f96a81b89d3a768e74534fca84f18ac97e6fab72f",
+      "download_sha256": "67b5a525a661b607971fbd3f96a81b89d3a768e74534fca84f18ac97e6fab72f",
+      "size": 307592,
+      "member": "",
+      "suffix": ".ttf",
+      "face": 0,
+      "axes": {
+        "wght": 400.0
+      },
+      "license": "OFL-1.1",
+      "license_file": "noto-naskh-arabic.txt",
+      "exclude": ""
+    },
+    "noto-sans": {
+      "id": "noto-sans",
+      "name": "Noto Sans",
+      "family": "Noto Sans",
+      "version": "Version 2.015",
+      "url": "https://raw.githubusercontent.com/google/fonts/8c3ea249848f15b7ff6092b3e16d44ef91771cad/ofl/notosans/NotoSans%5Bwdth%2Cwght%5D.ttf",
+      "source": "https://fonts.google.com/specimen/Noto+Sans",
+      "sha256": "bfb7bb691513f12e734dc346c03a03f784912432d7e3fa8e56efcf906fe86b3d",
+      "download_sha256": "bfb7bb691513f12e734dc346c03a03f784912432d7e3fa8e56efcf906fe86b3d",
+      "size": 2049096,
+      "member": "",
+      "suffix": ".ttf",
+      "face": 0,
+      "axes": {
+        "wght": 400.0,
+        "wdth": 100.0
+      },
+      "license": "OFL-1.1",
+      "license_file": "noto-sans.txt",
+      "exclude": ""
+    },
+    "noto-sans-arabic": {
+      "id": "noto-sans-arabic",
+      "name": "Noto Sans Arabic",
+      "family": "Noto Sans Arabic",
+      "version": "Version 2.012",
+      "url": "https://raw.githubusercontent.com/google/fonts/8c3ea249848f15b7ff6092b3e16d44ef91771cad/ofl/notosansarabic/NotoSansArabic%5Bwdth%2Cwght%5D.ttf",
+      "source": "https://fonts.google.com/specimen/Noto+Sans+Arabic",
+      "sha256": "63111b5b2e074dd48cc67692e0a2726d86ee94c1c37fe8598257b7b4e87e869e",
+      "download_sha256": "63111b5b2e074dd48cc67692e0a2726d86ee94c1c37fe8598257b7b4e87e869e",
+      "size": 844676,
+      "member": "",
+      "suffix": ".ttf",
+      "face": 0,
+      "axes": {
+        "wght": 400.0,
+        "wdth": 100.0
+      },
+      "license": "OFL-1.1",
+      "license_file": "noto-sans-arabic.txt",
+      "exclude": ""
+    },
+    "noto-sans-jp": {
+      "id": "noto-sans-jp",
+      "name": "Noto Sans JP",
+      "family": "Noto Sans JP",
+      "version": "Version 2.004-H2;hotconv 1.0.118;makeotfexe 2.5.65603",
+      "url": "https://raw.githubusercontent.com/google/fonts/8c3ea249848f15b7ff6092b3e16d44ef91771cad/ofl/notosansjp/NotoSansJP%5Bwght%5D.ttf",
+      "source": "https://fonts.google.com/specimen/Noto+Sans+JP",
+      "sha256": "c2f3b4d463500a2ddcd3849cded1fceeb9fd6d1c32e6cbecd568453ba50fc68f",
+      "download_sha256": "c2f3b4d463500a2ddcd3849cded1fceeb9fd6d1c32e6cbecd568453ba50fc68f",
+      "size": 9589900,
+      "member": "",
+      "suffix": ".ttf",
+      "face": 0,
+      "axes": {
+        "wght": 100.0
+      },
+      "license": "OFL-1.1",
+      "license_file": "noto-sans-jp.txt",
+      "exclude": ""
+    },
+    "noto-sans-kr": {
+      "id": "noto-sans-kr",
+      "name": "Noto Sans KR",
+      "family": "Noto Sans KR",
+      "version": "Version 2.004-H2;hotconv 1.0.118;makeotfexe 2.5.65603",
+      "url": "https://raw.githubusercontent.com/google/fonts/8c3ea249848f15b7ff6092b3e16d44ef91771cad/ofl/notosanskr/NotoSansKR%5Bwght%5D.ttf",
+      "source": "https://fonts.google.com/specimen/Noto+Sans+KR",
+      "sha256": "194018e6b2b293a7964f037b25c0249ce1418bc9ab3c971060a03aa57861e252",
+      "download_sha256": "194018e6b2b293a7964f037b25c0249ce1418bc9ab3c971060a03aa57861e252",
+      "size": 10414588,
+      "member": "",
+      "suffix": ".ttf",
+      "face": 0,
+      "axes": {
+        "wght": 100.0
+      },
+      "license": "OFL-1.1",
+      "license_file": "noto-sans-kr.txt",
+      "exclude": ""
+    },
+    "noto-sans-sc": {
+      "id": "noto-sans-sc",
+      "name": "Noto Sans SC",
+      "family": "Noto Sans SC",
+      "version": "Version 2.004-H2;hotconv 1.0.118;makeotfexe 2.5.65603",
+      "url": "https://raw.githubusercontent.com/google/fonts/8c3ea249848f15b7ff6092b3e16d44ef91771cad/ofl/notosanssc/NotoSansSC%5Bwght%5D.ttf",
+      "source": "https://fonts.google.com/specimen/Noto+Sans+SC",
+      "sha256": "a3041811a78c361b1de50f953c805e0244951c21c5bd412f7232ef0d899af0da",
+      "download_sha256": "a3041811a78c361b1de50f953c805e0244951c21c5bd412f7232ef0d899af0da",
+      "size": 17772300,
+      "member": "",
+      "suffix": ".ttf",
+      "face": 0,
+      "axes": {
+        "wght": 100.0
+      },
+      "license": "OFL-1.1",
+      "license_file": "noto-sans-sc.txt",
+      "exclude": ""
+    },
+    "noto-sans-tc": {
+      "id": "noto-sans-tc",
+      "name": "Noto Sans TC",
+      "family": "Noto Sans TC",
+      "version": "Version 2.004-H2;hotconv 1.0.118;makeotfexe 2.5.65603",
+      "url": "https://raw.githubusercontent.com/google/fonts/8c3ea249848f15b7ff6092b3e16d44ef91771cad/ofl/notosanstc/NotoSansTC%5Bwght%5D.ttf",
+      "source": "https://fonts.google.com/specimen/Noto+Sans+TC",
+      "sha256": "864727d210d54f2537bbe23b3a839436c3992af72de9322af5270897246bd44f",
+      "download_sha256": "864727d210d54f2537bbe23b3a839436c3992af72de9322af5270897246bd44f",
+      "size": 11941968,
+      "member": "",
+      "suffix": ".ttf",
+      "face": 0,
+      "axes": {
+        "wght": 100.0
+      },
+      "license": "OFL-1.1",
+      "license_file": "noto-sans-tc.txt",
+      "exclude": ""
+    },
+    "noto-sans-thai": {
+      "id": "noto-sans-thai",
+      "name": "Noto Sans Thai",
+      "family": "Noto Sans Thai",
+      "version": "Version 2.002",
+      "url": "https://raw.githubusercontent.com/google/fonts/8c3ea249848f15b7ff6092b3e16d44ef91771cad/ofl/notosansthai/NotoSansThai%5Bwdth%2Cwght%5D.ttf",
+      "source": "https://fonts.google.com/specimen/Noto+Sans+Thai",
+      "sha256": "5a1c559bb539583c8a1fd99d1c5b9491e5e14478c9cd2bd0970d5c3096cc9ef8",
+      "download_sha256": "5a1c559bb539583c8a1fd99d1c5b9491e5e14478c9cd2bd0970d5c3096cc9ef8",
+      "size": 218652,
+      "member": "",
+      "suffix": ".ttf",
+      "face": 0,
+      "axes": {
+        "wght": 400.0,
+        "wdth": 100.0
+      },
+      "license": "OFL-1.1",
+      "license_file": "noto-sans-thai.txt",
+      "exclude": ""
+    },
+    "noto-serif": {
+      "id": "noto-serif",
+      "name": "Noto Serif",
+      "family": "Noto Serif",
+      "version": "Version 2.015",
+      "url": "https://raw.githubusercontent.com/google/fonts/8c3ea249848f15b7ff6092b3e16d44ef91771cad/ofl/notoserif/NotoSerif%5Bwdth%2Cwght%5D.ttf",
+      "source": "https://fonts.google.com/specimen/Noto+Serif",
+      "sha256": "4d8e6761424656867019081a1a01336f3cb086982682698714054fc33f782713",
+      "download_sha256": "4d8e6761424656867019081a1a01336f3cb086982682698714054fc33f782713",
+      "size": 1887192,
+      "member": "",
+      "suffix": ".ttf",
+      "face": 0,
+      "axes": {
+        "wght": 400.0,
+        "wdth": 100.0
+      },
+      "license": "OFL-1.1",
+      "license_file": "noto-serif.txt",
+      "exclude": ""
+    },
+    "noto-serif-jp": {
+      "id": "noto-serif-jp",
+      "name": "Noto Serif JP",
+      "family": "Noto Serif JP",
+      "version": "Version 2.003-H1;hotconv 1.1.1;makeotfexe 2.6.0",
+      "url": "https://raw.githubusercontent.com/google/fonts/8c3ea249848f15b7ff6092b3e16d44ef91771cad/ofl/notoserifjp/NotoSerifJP%5Bwght%5D.ttf",
+      "source": "https://fonts.google.com/specimen/Noto+Serif+JP",
+      "sha256": "2fd527ba12b6a44ec30d796d633360da0aeba6c5d4af1304ce12bb4dc15a7dfc",
+      "download_sha256": "2fd527ba12b6a44ec30d796d633360da0aeba6c5d4af1304ce12bb4dc15a7dfc",
+      "size": 13574352,
+      "member": "",
+      "suffix": ".ttf",
+      "face": 0,
+      "axes": {
+        "wght": 200.0
+      },
+      "license": "OFL-1.1",
+      "license_file": "noto-serif-jp.txt",
+      "exclude": ""
+    },
+    "noto-serif-kr": {
+      "id": "noto-serif-kr",
+      "name": "Noto Serif KR",
+      "family": "Noto Serif KR",
+      "version": "Version 2.003-H1;hotconv 1.1.1;makeotfexe 2.6.0",
+      "url": "https://raw.githubusercontent.com/google/fonts/8c3ea249848f15b7ff6092b3e16d44ef91771cad/ofl/notoserifkr/NotoSerifKR%5Bwght%5D.ttf",
+      "source": "https://fonts.google.com/specimen/Noto+Serif+KR",
+      "sha256": "11f8d5de6f1b79195efba3828aaa2ec95c1178f5ae976fb23c8d53250a9938f3",
+      "download_sha256": "11f8d5de6f1b79195efba3828aaa2ec95c1178f5ae976fb23c8d53250a9938f3",
+      "size": 23795420,
+      "member": "",
+      "suffix": ".ttf",
+      "face": 0,
+      "axes": {
+        "wght": 200.0
+      },
+      "license": "OFL-1.1",
+      "license_file": "noto-serif-kr.txt",
+      "exclude": ""
+    },
+    "noto-serif-sc": {
+      "id": "noto-serif-sc",
+      "name": "Noto Serif SC",
+      "family": "Noto Serif SC",
+      "version": "Version 2.003-H1;hotconv 1.1.1;makeotfexe 2.6.0",
+      "url": "https://raw.githubusercontent.com/google/fonts/8c3ea249848f15b7ff6092b3e16d44ef91771cad/ofl/notoserifsc/NotoSerifSC%5Bwght%5D.ttf",
+      "source": "https://fonts.google.com/specimen/Noto+Serif+SC",
+      "sha256": "050080d9255a86808f2945bffac582b31ef32bc36411ce29563b4961670c66f9",
+      "download_sha256": "050080d9255a86808f2945bffac582b31ef32bc36411ce29563b4961670c66f9",
+      "size": 25125512,
+      "member": "",
+      "suffix": ".ttf",
+      "face": 0,
+      "axes": {
+        "wght": 200.0
+      },
+      "license": "OFL-1.1",
+      "license_file": "noto-serif-sc.txt",
+      "exclude": ""
+    },
+    "noto-serif-tc": {
+      "id": "noto-serif-tc",
+      "name": "Noto Serif TC",
+      "family": "Noto Serif TC",
+      "version": "Version 2.003-H1;hotconv 1.1.1;makeotfexe 2.6.0",
+      "url": "https://raw.githubusercontent.com/google/fonts/8c3ea249848f15b7ff6092b3e16d44ef91771cad/ofl/notoseriftc/NotoSerifTC%5Bwght%5D.ttf",
+      "source": "https://fonts.google.com/specimen/Noto+Serif+TC",
+      "sha256": "0077e18f57c6908f4a000969880940bdb0dad057c0e8d98b49dc364c3d1b09c6",
+      "download_sha256": "0077e18f57c6908f4a000969880940bdb0dad057c0e8d98b49dc364c3d1b09c6",
+      "size": 16851596,
+      "member": "",
+      "suffix": ".ttf",
+      "face": 0,
+      "axes": {
+        "wght": 200.0
+      },
+      "license": "OFL-1.1",
+      "license_file": "noto-serif-tc.txt",
+      "exclude": ""
+    },
+    "noto-serif-thai": {
+      "id": "noto-serif-thai",
+      "name": "Noto Serif Thai",
+      "family": "Noto Serif Thai",
+      "version": "Version 2.002",
+      "url": "https://raw.githubusercontent.com/google/fonts/8c3ea249848f15b7ff6092b3e16d44ef91771cad/ofl/notoserifthai/NotoSerifThai%5Bwdth%2Cwght%5D.ttf",
+      "source": "https://fonts.google.com/specimen/Noto+Serif+Thai",
+      "sha256": "34a7ad11647c845303aabdde639059806c56b84719e5d2ceb28eb038711bdf53",
+      "download_sha256": "34a7ad11647c845303aabdde639059806c56b84719e5d2ceb28eb038711bdf53",
+      "size": 292188,
+      "member": "",
+      "suffix": ".ttf",
+      "face": 0,
+      "axes": {
+        "wght": 400.0,
+        "wdth": 100.0
+      },
+      "license": "OFL-1.1",
+      "license_file": "noto-serif-thai.txt",
+      "exclude": ""
+    },
+    "patrick-hand": {
+      "id": "patrick-hand",
+      "name": "Patrick Hand",
+      "family": "Patrick Hand",
+      "version": "Version 1.003;PS 001.003;hotconv 1.0.70;makeotf.lib2.5.58329; ttfautohint (v0.94.20-1c74) -l 8 -r 50 -G 200 -x 14 -w \"gGD\" -c -f",
+      "url": "https://raw.githubusercontent.com/google/fonts/8c3ea249848f15b7ff6092b3e16d44ef91771cad/ofl/patrickhand/PatrickHand-Regular.ttf",
+      "source": "https://fonts.google.com/specimen/Patrick+Hand",
+      "sha256": "0f173b3e6cb6d1af25babf7f0057c5ac4ee11f9992b0469bb817e967ef4ad0fc",
+      "download_sha256": "0f173b3e6cb6d1af25babf7f0057c5ac4ee11f9992b0469bb817e967ef4ad0fc",
+      "size": 214772,
+      "member": "",
+      "suffix": ".ttf",
+      "face": 0,
+      "axes": {},
+      "license": "OFL-1.1",
+      "license_file": "patrick-hand.txt",
+      "exclude": ""
+    },
+    "press-start-2p": {
+      "id": "press-start-2p",
+      "name": "Press Start 2P",
+      "family": "Press Start 2P",
+      "version": "Version 3.000",
+      "url": "https://raw.githubusercontent.com/google/fonts/8c3ea249848f15b7ff6092b3e16d44ef91771cad/ofl/pressstart2p/PressStart2P-Regular.ttf",
+      "source": "https://fonts.google.com/specimen/Press+Start+2P",
+      "sha256": "034c77f1f05ec89421e4a63f0e3a4ca1ecf852cc6d2bf611f126f275728e017d",
+      "download_sha256": "034c77f1f05ec89421e4a63f0e3a4ca1ecf852cc6d2bf611f126f275728e017d",
+      "size": 118204,
+      "member": "",
+      "suffix": ".ttf",
+      "face": 0,
+      "axes": {},
+      "license": "OFL-1.1",
+      "license_file": "press-start-2p.txt",
+      "exclude": ""
+    },
+    "rubik-mono-one": {
+      "id": "rubik-mono-one",
+      "name": "Rubik Mono One",
+      "family": "Rubik Mono One",
+      "version": "Version 2.000",
+      "url": "https://raw.githubusercontent.com/google/fonts/8c3ea249848f15b7ff6092b3e16d44ef91771cad/ofl/rubikmonoone/RubikMonoOne-Regular.ttf",
+      "source": "https://fonts.google.com/specimen/Rubik+Mono+One",
+      "sha256": "b22624b6a36e543e942106edfccd198c50b57b65b924bfe02a6f0a5699429e6b",
+      "download_sha256": "b22624b6a36e543e942106edfccd198c50b57b65b924bfe02a6f0a5699429e6b",
+      "size": 141088,
+      "member": "",
+      "suffix": ".ttf",
+      "face": 0,
+      "axes": {},
+      "license": "OFL-1.1",
+      "license_file": "rubik-mono-one.txt",
+      "exclude": ""
+    },
+    "shantell-sans": {
+      "id": "shantell-sans",
+      "name": "Shantell Sans",
+      "family": "Shantell Sans",
+      "version": "Version 1.011;[c5ecc13dd]",
+      "url": "https://raw.githubusercontent.com/google/fonts/8c3ea249848f15b7ff6092b3e16d44ef91771cad/ofl/shantellsans/ShantellSans%5BBNCE%2CINFM%2CSPAC%2Cwght%5D.ttf",
+      "source": "https://fonts.google.com/specimen/Shantell+Sans",
+      "sha256": "d98a7913853f78d71aa0b86daf66b5eddb5a3266c07bfd51ef70632b88c41084",
+      "download_sha256": "d98a7913853f78d71aa0b86daf66b5eddb5a3266c07bfd51ef70632b88c41084",
+      "size": 1284736,
+      "member": "",
+      "suffix": ".ttf",
+      "face": 0,
+      "axes": {
+        "wght": 300.0,
+        "INFM": 0.0,
+        "BNCE": 0.0,
+        "SPAC": 0.0
+      },
+      "license": "OFL-1.1",
+      "license_file": "shantell-sans.txt",
+      "exclude": ""
+    },
+    "sriracha": {
+      "id": "sriracha",
+      "name": "Sriracha",
+      "family": "Sriracha",
+      "version": "Version 1.002g",
+      "url": "https://raw.githubusercontent.com/google/fonts/8c3ea249848f15b7ff6092b3e16d44ef91771cad/ofl/sriracha/Sriracha-Regular.ttf",
+      "source": "https://fonts.google.com/specimen/Sriracha",
+      "sha256": "c3128c30cb21e8724b792586c87059d1b5eceae10d9957ba2ab26c80bbed3669",
+      "download_sha256": "c3128c30cb21e8724b792586c87059d1b5eceae10d9957ba2ab26c80bbed3669",
+      "size": 319896,
+      "member": "",
+      "suffix": ".ttf",
+      "face": 0,
+      "axes": {},
+      "license": "OFL-1.1",
+      "license_file": "sriracha.txt",
+      "exclude": ""
+    },
+    "unifont-t": {
+      "id": "unifont-t",
+      "name": "Unifont T",
+      "family": "Unifont-T",
+      "version": "Version 18.0.01",
+      "url": "https://unifoundry.com/pub/unifont/unifont-18.0.01/font-builds/unifont_t-18.0.01.otf",
+      "source": "https://unifoundry.com/unifont/index.html",
+      "sha256": "f8bb29657956eeb7e395332c545d7329ae9e2aae0b241eda7361888cd7b74000",
+      "download_sha256": "f8bb29657956eeb7e395332c545d7329ae9e2aae0b241eda7361888cd7b74000",
+      "size": 5240260,
+      "member": "",
+      "suffix": ".otf",
+      "face": 0,
+      "axes": {},
+      "license": "OFL-1.1",
+      "license_file": "unifont-t.txt",
+      "exclude": ""
+    },
+    "yuji-mai": {
+      "id": "yuji-mai",
+      "name": "Yuji Mai",
+      "family": "Yuji Mai",
+      "version": "",
+      "url": "https://raw.githubusercontent.com/google/fonts/8c3ea249848f15b7ff6092b3e16d44ef91771cad/ofl/yujimai/YujiMai-Regular.ttf",
+      "source": "https://fonts.google.com/specimen/Yuji+Mai",
+      "sha256": "05d83b65204a5de6fc34c222057fc082f8c6e2e44c05a0d28f4189b3e54c54c2",
+      "download_sha256": "05d83b65204a5de6fc34c222057fc082f8c6e2e44c05a0d28f4189b3e54c54c2",
+      "size": 8496292,
+      "member": "",
+      "suffix": ".ttf",
+      "face": 0,
+      "axes": {},
+      "license": "OFL-1.1",
+      "license_file": "yuji-mai.txt",
+      "exclude": ""
+    }
+  },
+  "languages": [
+    {
+      "id": "zh",
+      "language": "简体中文",
+      "sample": "银色的树叶。",
+      "required_count": 6861,
+      "presets": {
+        "sans": {
+          "assets": [
+            "noto-sans-sc"
+          ],
+          "weight": 400,
+          "substitute": false,
+          "name": "Noto Sans SC",
+          "fallback_style": false
+        },
+        "serif": {
+          "assets": [
+            "noto-serif-sc"
+          ],
+          "weight": 400,
+          "substitute": false,
+          "name": "Noto Serif SC",
+          "fallback_style": false
+        },
+        "hand": {
+          "assets": [
+            "lxgw-wenkai-gb"
+          ],
+          "weight": 400,
+          "substitute": false,
+          "name": "LXGW WenKai GB",
+          "fallback_style": false
+        },
+        "heavy": {
+          "assets": [
+            "noto-sans-sc"
+          ],
+          "weight": 900,
+          "substitute": false,
+          "name": "Noto Sans SC",
+          "fallback_style": true
+        },
+        "pixel": {
+          "assets": [
+            "chill-bitmap-7px"
+          ],
+          "weight": 400,
+          "substitute": false,
+          "name": "Chill Bitmap 7px",
+          "fallback_style": false
+        },
+        "fantasy": {
+          "assets": [
+            "long-cang"
+          ],
+          "weight": 400,
+          "substitute": false,
+          "name": "Long Cang",
+          "fallback_style": false
+        }
+      }
+    },
+    {
+      "id": "zh_Hant",
+      "language": "繁體中文",
+      "sample": "銀色的樹葉。",
+      "required_count": 13162,
+      "presets": {
+        "sans": {
+          "assets": [
+            "noto-sans-tc"
+          ],
+          "weight": 400,
+          "substitute": false,
+          "name": "Noto Sans TC",
+          "fallback_style": false
+        },
+        "serif": {
+          "assets": [
+            "noto-serif-tc"
+          ],
+          "weight": 400,
+          "substitute": false,
+          "name": "Noto Serif TC",
+          "fallback_style": false
+        },
+        "hand": {
+          "assets": [
+            "lxgw-wenkai-tc"
+          ],
+          "weight": 400,
+          "substitute": false,
+          "name": "LXGW WenKai TC",
+          "fallback_style": false
+        },
+        "heavy": {
+          "assets": [
+            "noto-sans-tc"
+          ],
+          "weight": 900,
+          "substitute": false,
+          "name": "Noto Sans TC",
+          "fallback_style": true
+        },
+        "pixel": {
+          "assets": [
+            "unifont-t"
+          ],
+          "weight": 400,
+          "substitute": false,
+          "name": "Unifont T",
+          "fallback_style": false
+        },
+        "fantasy": {
+          "assets": [
+            "masafont",
+            "bakudai",
+            "lxgw-wenkai-tc"
+          ],
+          "weight": 400,
+          "substitute": false,
+          "name": "MasaFont + Bakudai + LXGW WenKai TC",
+          "fallback_style": false
+        }
+      }
+    },
+    {
+      "id": "en",
+      "language": "English",
+      "sample": "Silver leaves.",
+      "required_count": 81,
+      "presets": {
+        "sans": {
+          "assets": [
+            "noto-sans"
+          ],
+          "weight": 400,
+          "substitute": false,
+          "name": "Noto Sans",
+          "fallback_style": false
+        },
+        "serif": {
+          "assets": [
+            "noto-serif"
+          ],
+          "weight": 400,
+          "substitute": false,
+          "name": "Noto Serif",
+          "fallback_style": false
+        },
+        "hand": {
+          "assets": [
+            "caveat"
+          ],
+          "weight": 400,
+          "substitute": false,
+          "name": "Caveat",
+          "fallback_style": false
+        },
+        "heavy": {
+          "assets": [
+            "kanit"
+          ],
+          "weight": 900,
+          "substitute": false,
+          "name": "Kanit",
+          "fallback_style": false
+        },
+        "pixel": {
+          "assets": [
+            "press-start-2p"
+          ],
+          "weight": 400,
+          "substitute": false,
+          "name": "Press Start 2P",
+          "fallback_style": false
+        },
+        "fantasy": {
+          "assets": [
+            "great-vibes"
+          ],
+          "weight": 400,
+          "substitute": false,
+          "name": "Great Vibes",
+          "fallback_style": false
+        }
+      }
+    },
+    {
+      "id": "ja",
+      "language": "日本語",
+      "sample": "銀色の葉。",
+      "required_count": 6629,
+      "presets": {
+        "sans": {
+          "assets": [
+            "noto-sans-jp"
+          ],
+          "weight": 400,
+          "substitute": false,
+          "name": "Noto Sans JP",
+          "fallback_style": false
+        },
+        "serif": {
+          "assets": [
+            "noto-serif-jp"
+          ],
+          "weight": 400,
+          "substitute": false,
+          "name": "Noto Serif JP",
+          "fallback_style": false
+        },
+        "hand": {
+          "assets": [
+            "klee-one"
+          ],
+          "weight": 400,
+          "substitute": false,
+          "name": "Klee One",
+          "fallback_style": false
+        },
+        "heavy": {
+          "assets": [
+            "dela-gothic-one"
+          ],
+          "weight": 900,
+          "substitute": false,
+          "name": "Dela Gothic One",
+          "fallback_style": false
+        },
+        "pixel": {
+          "assets": [
+            "fusion-12-ja"
+          ],
+          "weight": 400,
+          "substitute": false,
+          "name": "Fusion 12 ja",
+          "fallback_style": false
+        },
+        "fantasy": {
+          "assets": [
+            "yuji-mai"
+          ],
+          "weight": 400,
+          "substitute": false,
+          "name": "Yuji Mai",
+          "fallback_style": false
+        }
+      }
+    },
+    {
+      "id": "ko",
+      "language": "한국어",
+      "sample": "은빛 나뭇잎.",
+      "required_count": 11253,
+      "presets": {
+        "sans": {
+          "assets": [
+            "noto-sans-kr"
+          ],
+          "weight": 400,
+          "substitute": false,
+          "name": "Noto Sans KR",
+          "fallback_style": false
+        },
+        "serif": {
+          "assets": [
+            "noto-serif-kr"
+          ],
+          "weight": 400,
+          "substitute": false,
+          "name": "Noto Serif KR",
+          "fallback_style": false
+        },
+        "hand": {
+          "assets": [
+            "gowun-batang"
+          ],
+          "weight": 400,
+          "substitute": false,
+          "name": "Gowun Batang",
+          "fallback_style": false
+        },
+        "heavy": {
+          "assets": [
+            "noto-sans-kr"
+          ],
+          "weight": 900,
+          "substitute": false,
+          "name": "Noto Sans KR",
+          "fallback_style": true
+        },
+        "pixel": {
+          "assets": [
+            "fusion-12-ko"
+          ],
+          "weight": 400,
+          "substitute": false,
+          "name": "Fusion 12 ko",
+          "fallback_style": false
+        },
+        "fantasy": {
+          "assets": [
+            "nanum-wairdeu",
+            "gowun-batang"
+          ],
+          "weight": 400,
+          "substitute": false,
+          "name": "Nanum WaIrDeu + Gowun Batang",
+          "fallback_style": false
+        }
+      }
+    },
+    {
+      "id": "fr",
+      "language": "Français",
+      "sample": "Des feuilles argentées.",
+      "required_count": 113,
+      "presets": {
+        "sans": {
+          "assets": [
+            "noto-sans"
+          ],
+          "weight": 400,
+          "substitute": false,
+          "name": "Noto Sans",
+          "fallback_style": false
+        },
+        "serif": {
+          "assets": [
+            "noto-serif"
+          ],
+          "weight": 400,
+          "substitute": false,
+          "name": "Noto Serif",
+          "fallback_style": false
+        },
+        "hand": {
+          "assets": [
+            "caveat"
+          ],
+          "weight": 400,
+          "substitute": false,
+          "name": "Caveat",
+          "fallback_style": false
+        },
+        "heavy": {
+          "assets": [
+            "kanit"
+          ],
+          "weight": 900,
+          "substitute": false,
+          "name": "Kanit",
+          "fallback_style": false
+        },
+        "pixel": {
+          "assets": [
+            "press-start-2p"
+          ],
+          "weight": 400,
+          "substitute": false,
+          "name": "Press Start 2P",
+          "fallback_style": false
+        },
+        "fantasy": {
+          "assets": [
+            "great-vibes"
+          ],
+          "weight": 400,
+          "substitute": false,
+          "name": "Great Vibes",
+          "fallback_style": false
+        }
+      }
+    },
+    {
+      "id": "de",
+      "language": "Deutsch",
+      "sample": "Silberne Blätter.",
+      "required_count": 89,
+      "presets": {
+        "sans": {
+          "assets": [
+            "noto-sans"
+          ],
+          "weight": 400,
+          "substitute": false,
+          "name": "Noto Sans",
+          "fallback_style": false
+        },
+        "serif": {
+          "assets": [
+            "noto-serif"
+          ],
+          "weight": 400,
+          "substitute": false,
+          "name": "Noto Serif",
+          "fallback_style": false
+        },
+        "hand": {
+          "assets": [
+            "shantell-sans"
+          ],
+          "weight": 400,
+          "substitute": false,
+          "name": "Shantell Sans",
+          "fallback_style": false
+        },
+        "heavy": {
+          "assets": [
+            "kanit"
+          ],
+          "weight": 900,
+          "substitute": false,
+          "name": "Kanit",
+          "fallback_style": false
+        },
+        "pixel": {
+          "assets": [
+            "fusion-12-latin"
+          ],
+          "weight": 400,
+          "substitute": false,
+          "name": "Fusion 12 latin",
+          "fallback_style": false
+        },
+        "fantasy": {
+          "assets": [
+            "great-vibes"
+          ],
+          "weight": 400,
+          "substitute": false,
+          "name": "Great Vibes",
+          "fallback_style": false
+        }
+      }
+    },
+    {
+      "id": "es",
+      "language": "Español",
+      "sample": "Hojas plateadas.",
+      "required_count": 95,
+      "presets": {
+        "sans": {
+          "assets": [
+            "noto-sans"
+          ],
+          "weight": 400,
+          "substitute": false,
+          "name": "Noto Sans",
+          "fallback_style": false
+        },
+        "serif": {
+          "assets": [
+            "noto-serif"
+          ],
+          "weight": 400,
+          "substitute": false,
+          "name": "Noto Serif",
+          "fallback_style": false
+        },
+        "hand": {
+          "assets": [
+            "caveat"
+          ],
+          "weight": 400,
+          "substitute": false,
+          "name": "Caveat",
+          "fallback_style": false
+        },
+        "heavy": {
+          "assets": [
+            "kanit"
+          ],
+          "weight": 900,
+          "substitute": false,
+          "name": "Kanit",
+          "fallback_style": false
+        },
+        "pixel": {
+          "assets": [
+            "press-start-2p"
+          ],
+          "weight": 400,
+          "substitute": false,
+          "name": "Press Start 2P",
+          "fallback_style": false
+        },
+        "fantasy": {
+          "assets": [
+            "great-vibes"
+          ],
+          "weight": 400,
+          "substitute": false,
+          "name": "Great Vibes",
+          "fallback_style": false
+        }
+      }
+    },
+    {
+      "id": "pt",
+      "language": "Português",
+      "sample": "Folhas prateadas.",
+      "required_count": 105,
+      "presets": {
+        "sans": {
+          "assets": [
+            "noto-sans"
+          ],
+          "weight": 400,
+          "substitute": false,
+          "name": "Noto Sans",
+          "fallback_style": false
+        },
+        "serif": {
+          "assets": [
+            "noto-serif"
+          ],
+          "weight": 400,
+          "substitute": false,
+          "name": "Noto Serif",
+          "fallback_style": false
+        },
+        "hand": {
+          "assets": [
+            "caveat"
+          ],
+          "weight": 400,
+          "substitute": false,
+          "name": "Caveat",
+          "fallback_style": false
+        },
+        "heavy": {
+          "assets": [
+            "kanit"
+          ],
+          "weight": 900,
+          "substitute": false,
+          "name": "Kanit",
+          "fallback_style": false
+        },
+        "pixel": {
+          "assets": [
+            "press-start-2p"
+          ],
+          "weight": 400,
+          "substitute": false,
+          "name": "Press Start 2P",
+          "fallback_style": false
+        },
+        "fantasy": {
+          "assets": [
+            "great-vibes"
+          ],
+          "weight": 400,
+          "substitute": false,
+          "name": "Great Vibes",
+          "fallback_style": false
+        }
+      }
+    },
+    {
+      "id": "ru",
+      "language": "Русский",
+      "sample": "Серебряные листья.",
+      "required_count": 147,
+      "presets": {
+        "sans": {
+          "assets": [
+            "noto-sans"
+          ],
+          "weight": 400,
+          "substitute": false,
+          "name": "Noto Sans",
+          "fallback_style": false
+        },
+        "serif": {
+          "assets": [
+            "noto-serif"
+          ],
+          "weight": 400,
+          "substitute": false,
+          "name": "Noto Serif",
+          "fallback_style": false
+        },
+        "hand": {
+          "assets": [
+            "caveat"
+          ],
+          "weight": 400,
+          "substitute": false,
+          "name": "Caveat",
+          "fallback_style": false
+        },
+        "heavy": {
+          "assets": [
+            "rubik-mono-one"
+          ],
+          "weight": 900,
+          "substitute": false,
+          "name": "Rubik Mono One",
+          "fallback_style": false
+        },
+        "pixel": {
+          "assets": [
+            "press-start-2p"
+          ],
+          "weight": 400,
+          "substitute": false,
+          "name": "Press Start 2P",
+          "fallback_style": false
+        },
+        "fantasy": {
+          "assets": [
+            "great-vibes"
+          ],
+          "weight": 400,
+          "substitute": false,
+          "name": "Great Vibes",
+          "fallback_style": false
+        }
+      }
+    },
+    {
+      "id": "it",
+      "language": "Italiano",
+      "sample": "Foglie argentate.",
+      "required_count": 93,
+      "presets": {
+        "sans": {
+          "assets": [
+            "noto-sans"
+          ],
+          "weight": 400,
+          "substitute": false,
+          "name": "Noto Sans",
+          "fallback_style": false
+        },
+        "serif": {
+          "assets": [
+            "noto-serif"
+          ],
+          "weight": 400,
+          "substitute": false,
+          "name": "Noto Serif",
+          "fallback_style": false
+        },
+        "hand": {
+          "assets": [
+            "caveat"
+          ],
+          "weight": 400,
+          "substitute": false,
+          "name": "Caveat",
+          "fallback_style": false
+        },
+        "heavy": {
+          "assets": [
+            "kanit"
+          ],
+          "weight": 900,
+          "substitute": false,
+          "name": "Kanit",
+          "fallback_style": false
+        },
+        "pixel": {
+          "assets": [
+            "press-start-2p"
+          ],
+          "weight": 400,
+          "substitute": false,
+          "name": "Press Start 2P",
+          "fallback_style": false
+        },
+        "fantasy": {
+          "assets": [
+            "great-vibes"
+          ],
+          "weight": 400,
+          "substitute": false,
+          "name": "Great Vibes",
+          "fallback_style": false
+        }
+      }
+    },
+    {
+      "id": "th",
+      "language": "ไทย",
+      "sample": "ใบไม้สีเงิน",
+      "required_count": 154,
+      "presets": {
+        "sans": {
+          "assets": [
+            "noto-sans-thai"
+          ],
+          "weight": 400,
+          "substitute": false,
+          "name": "Noto Sans Thai",
+          "fallback_style": false
+        },
+        "serif": {
+          "assets": [
+            "noto-serif-thai"
+          ],
+          "weight": 400,
+          "substitute": false,
+          "name": "Noto Serif Thai",
+          "fallback_style": false
+        },
+        "hand": {
+          "assets": [
+            "sriracha"
+          ],
+          "weight": 400,
+          "substitute": false,
+          "name": "Sriracha",
+          "fallback_style": false
+        },
+        "heavy": {
+          "assets": [
+            "kanit"
+          ],
+          "weight": 900,
+          "substitute": false,
+          "name": "Kanit",
+          "fallback_style": false
+        },
+        "pixel": {
+          "assets": [
+            "noto-sans-thai"
+          ],
+          "weight": 400,
+          "substitute": true,
+          "name": "Noto Sans Thai",
+          "fallback_style": false
+        },
+        "fantasy": {
+          "assets": [
+            "charmonman"
+          ],
+          "weight": 400,
+          "substitute": false,
+          "name": "Charmonman",
+          "fallback_style": false
+        }
+      }
+    },
+    {
+      "id": "vi",
+      "language": "Tiếng Việt",
+      "sample": "Những chiếc lá bạc.",
+      "required_count": 215,
+      "presets": {
+        "sans": {
+          "assets": [
+            "noto-sans"
+          ],
+          "weight": 400,
+          "substitute": false,
+          "name": "Noto Sans",
+          "fallback_style": false
+        },
+        "serif": {
+          "assets": [
+            "noto-serif"
+          ],
+          "weight": 400,
+          "substitute": false,
+          "name": "Noto Serif",
+          "fallback_style": false
+        },
+        "hand": {
+          "assets": [
+            "patrick-hand"
+          ],
+          "weight": 400,
+          "substitute": false,
+          "name": "Patrick Hand",
+          "fallback_style": false
+        },
+        "heavy": {
+          "assets": [
+            "kanit"
+          ],
+          "weight": 900,
+          "substitute": false,
+          "name": "Kanit",
+          "fallback_style": false
+        },
+        "pixel": {
+          "assets": [
+            "fusion-12-latin"
+          ],
+          "weight": 400,
+          "substitute": false,
+          "name": "Fusion 12 latin",
+          "fallback_style": false
+        },
+        "fantasy": {
+          "assets": [
+            "great-vibes"
+          ],
+          "weight": 400,
+          "substitute": false,
+          "name": "Great Vibes",
+          "fallback_style": false
+        }
+      }
+    },
+    {
+      "id": "id",
+      "language": "Bahasa Indonesia",
+      "sample": "Daun keperakan.",
+      "required_count": 81,
+      "presets": {
+        "sans": {
+          "assets": [
+            "noto-sans"
+          ],
+          "weight": 400,
+          "substitute": false,
+          "name": "Noto Sans",
+          "fallback_style": false
+        },
+        "serif": {
+          "assets": [
+            "noto-serif"
+          ],
+          "weight": 400,
+          "substitute": false,
+          "name": "Noto Serif",
+          "fallback_style": false
+        },
+        "hand": {
+          "assets": [
+            "caveat"
+          ],
+          "weight": 400,
+          "substitute": false,
+          "name": "Caveat",
+          "fallback_style": false
+        },
+        "heavy": {
+          "assets": [
+            "kanit"
+          ],
+          "weight": 900,
+          "substitute": false,
+          "name": "Kanit",
+          "fallback_style": false
+        },
+        "pixel": {
+          "assets": [
+            "press-start-2p"
+          ],
+          "weight": 400,
+          "substitute": false,
+          "name": "Press Start 2P",
+          "fallback_style": false
+        },
+        "fantasy": {
+          "assets": [
+            "great-vibes"
+          ],
+          "weight": 400,
+          "substitute": false,
+          "name": "Great Vibes",
+          "fallback_style": false
+        }
+      }
+    },
+    {
+      "id": "ar",
+      "language": "العربية",
+      "sample": "أوراق فضية.",
+      "required_count": 139,
+      "presets": {
+        "sans": {
+          "assets": [
+            "noto-sans-arabic"
+          ],
+          "weight": 400,
+          "substitute": false,
+          "name": "Noto Sans Arabic",
+          "fallback_style": false
+        },
+        "serif": {
+          "assets": [
+            "noto-naskh-arabic"
+          ],
+          "weight": 400,
+          "substitute": false,
+          "name": "Noto Naskh Arabic",
+          "fallback_style": false
+        },
+        "hand": {
+          "assets": [
+            "aref-ruqaa"
+          ],
+          "weight": 400,
+          "substitute": false,
+          "name": "Aref Ruqaa",
+          "fallback_style": false
+        },
+        "heavy": {
+          "assets": [
+            "noto-sans-arabic"
+          ],
+          "weight": 900,
+          "substitute": false,
+          "name": "Noto Sans Arabic",
+          "fallback_style": true
+        },
+        "pixel": {
+          "assets": [
+            "noto-sans-arabic"
+          ],
+          "weight": 400,
+          "substitute": true,
+          "name": "Noto Sans Arabic",
+          "fallback_style": false
+        },
+        "fantasy": {
+          "assets": [
+            "aref-ruqaa"
+          ],
+          "weight": 400,
+          "substitute": false,
+          "name": "Aref Ruqaa",
+          "fallback_style": false
+        }
+      }
+    },
+    {
+      "id": "tr",
+      "language": "Türkçe",
+      "sample": "Gümüş yapraklar.",
+      "required_count": 93,
+      "presets": {
+        "sans": {
+          "assets": [
+            "noto-sans"
+          ],
+          "weight": 400,
+          "substitute": false,
+          "name": "Noto Sans",
+          "fallback_style": false
+        },
+        "serif": {
+          "assets": [
+            "noto-serif"
+          ],
+          "weight": 400,
+          "substitute": false,
+          "name": "Noto Serif",
+          "fallback_style": false
+        },
+        "hand": {
+          "assets": [
+            "caveat"
+          ],
+          "weight": 400,
+          "substitute": false,
+          "name": "Caveat",
+          "fallback_style": false
+        },
+        "heavy": {
+          "assets": [
+            "kanit"
+          ],
+          "weight": 900,
+          "substitute": false,
+          "name": "Kanit",
+          "fallback_style": false
+        },
+        "pixel": {
+          "assets": [
+            "press-start-2p"
+          ],
+          "weight": 400,
+          "substitute": false,
+          "name": "Press Start 2P",
+          "fallback_style": false
+        },
+        "fantasy": {
+          "assets": [
+            "great-vibes"
+          ],
+          "weight": 400,
+          "substitute": false,
+          "name": "Great Vibes",
+          "fallback_style": false
+        }
+      }
+    },
+    {
+      "id": "pl",
+      "language": "Polski",
+      "sample": "Srebrne liście.",
+      "required_count": 99,
+      "presets": {
+        "sans": {
+          "assets": [
+            "noto-sans"
+          ],
+          "weight": 400,
+          "substitute": false,
+          "name": "Noto Sans",
+          "fallback_style": false
+        },
+        "serif": {
+          "assets": [
+            "noto-serif"
+          ],
+          "weight": 400,
+          "substitute": false,
+          "name": "Noto Serif",
+          "fallback_style": false
+        },
+        "hand": {
+          "assets": [
+            "caveat"
+          ],
+          "weight": 400,
+          "substitute": false,
+          "name": "Caveat",
+          "fallback_style": false
+        },
+        "heavy": {
+          "assets": [
+            "kanit"
+          ],
+          "weight": 900,
+          "substitute": false,
+          "name": "Kanit",
+          "fallback_style": false
+        },
+        "pixel": {
+          "assets": [
+            "press-start-2p"
+          ],
+          "weight": 400,
+          "substitute": false,
+          "name": "Press Start 2P",
+          "fallback_style": false
+        },
+        "fantasy": {
+          "assets": [
+            "great-vibes"
+          ],
+          "weight": 400,
+          "substitute": false,
+          "name": "Great Vibes",
+          "fallback_style": false
+        }
+      }
+    },
+    {
+      "id": "uk",
+      "language": "Українська",
+      "sample": "Срібне листя.",
+      "required_count": 148,
+      "presets": {
+        "sans": {
+          "assets": [
+            "noto-sans"
+          ],
+          "weight": 400,
+          "substitute": false,
+          "name": "Noto Sans",
+          "fallback_style": false
+        },
+        "serif": {
+          "assets": [
+            "noto-serif"
+          ],
+          "weight": 400,
+          "substitute": false,
+          "name": "Noto Serif",
+          "fallback_style": false
+        },
+        "hand": {
+          "assets": [
+            "caveat"
+          ],
+          "weight": 400,
+          "substitute": false,
+          "name": "Caveat",
+          "fallback_style": false
+        },
+        "heavy": {
+          "assets": [
+            "rubik-mono-one"
+          ],
+          "weight": 900,
+          "substitute": false,
+          "name": "Rubik Mono One",
+          "fallback_style": false
+        },
+        "pixel": {
+          "assets": [
+            "press-start-2p"
+          ],
+          "weight": 400,
+          "substitute": false,
+          "name": "Press Start 2P",
+          "fallback_style": false
+        },
+        "fantasy": {
+          "assets": [
+            "great-vibes"
+          ],
+          "weight": 400,
+          "substitute": false,
+          "name": "Great Vibes",
+          "fallback_style": false
+        }
+      }
+    },
+    {
+      "id": "cs",
+      "language": "Čeština",
+      "sample": "Stříbrné listy.",
+      "required_count": 111,
+      "presets": {
+        "sans": {
+          "assets": [
+            "noto-sans"
+          ],
+          "weight": 400,
+          "substitute": false,
+          "name": "Noto Sans",
+          "fallback_style": false
+        },
+        "serif": {
+          "assets": [
+            "noto-serif"
+          ],
+          "weight": 400,
+          "substitute": false,
+          "name": "Noto Serif",
+          "fallback_style": false
+        },
+        "hand": {
+          "assets": [
+            "caveat"
+          ],
+          "weight": 400,
+          "substitute": false,
+          "name": "Caveat",
+          "fallback_style": false
+        },
+        "heavy": {
+          "assets": [
+            "kanit"
+          ],
+          "weight": 900,
+          "substitute": false,
+          "name": "Kanit",
+          "fallback_style": false
+        },
+        "pixel": {
+          "assets": [
+            "press-start-2p"
+          ],
+          "weight": 400,
+          "substitute": false,
+          "name": "Press Start 2P",
+          "fallback_style": false
+        },
+        "fantasy": {
+          "assets": [
+            "great-vibes"
+          ],
+          "weight": 400,
+          "substitute": false,
+          "name": "Great Vibes",
+          "fallback_style": false
+        }
+      }
+    },
+    {
+      "id": "hu",
+      "language": "Magyar",
+      "sample": "Ezüst levelek.",
+      "required_count": 99,
+      "presets": {
+        "sans": {
+          "assets": [
+            "noto-sans"
+          ],
+          "weight": 400,
+          "substitute": false,
+          "name": "Noto Sans",
+          "fallback_style": false
+        },
+        "serif": {
+          "assets": [
+            "noto-serif"
+          ],
+          "weight": 400,
+          "substitute": false,
+          "name": "Noto Serif",
+          "fallback_style": false
+        },
+        "hand": {
+          "assets": [
+            "caveat"
+          ],
+          "weight": 400,
+          "substitute": false,
+          "name": "Caveat",
+          "fallback_style": false
+        },
+        "heavy": {
+          "assets": [
+            "kanit"
+          ],
+          "weight": 900,
+          "substitute": false,
+          "name": "Kanit",
+          "fallback_style": false
+        },
+        "pixel": {
+          "assets": [
+            "press-start-2p"
+          ],
+          "weight": 400,
+          "substitute": false,
+          "name": "Press Start 2P",
+          "fallback_style": false
+        },
+        "fantasy": {
+          "assets": [
+            "great-vibes"
+          ],
+          "weight": 400,
+          "substitute": false,
+          "name": "Great Vibes",
+          "fallback_style": false
+        }
+      }
+    },
+    {
+      "id": "nl",
+      "language": "Nederlands",
+      "sample": "Zilveren bladeren.",
+      "required_count": 102,
+      "presets": {
+        "sans": {
+          "assets": [
+            "noto-sans"
+          ],
+          "weight": 400,
+          "substitute": false,
+          "name": "Noto Sans",
+          "fallback_style": false
+        },
+        "serif": {
+          "assets": [
+            "noto-serif"
+          ],
+          "weight": 400,
+          "substitute": false,
+          "name": "Noto Serif",
+          "fallback_style": false
+        },
+        "hand": {
+          "assets": [
+            "caveat"
+          ],
+          "weight": 400,
+          "substitute": false,
+          "name": "Caveat",
+          "fallback_style": false
+        },
+        "heavy": {
+          "assets": [
+            "kanit"
+          ],
+          "weight": 900,
+          "substitute": false,
+          "name": "Kanit",
+          "fallback_style": false
+        },
+        "pixel": {
+          "assets": [
+            "press-start-2p"
+          ],
+          "weight": 400,
+          "substitute": false,
+          "name": "Press Start 2P",
+          "fallback_style": false
+        },
+        "fantasy": {
+          "assets": [
+            "great-vibes"
+          ],
+          "weight": 400,
+          "substitute": false,
+          "name": "Great Vibes",
+          "fallback_style": false
+        }
+      }
+    },
+    {
+      "id": "sv",
+      "language": "Svenska",
+      "sample": "Silverfärgade löv.",
+      "required_count": 91,
+      "presets": {
+        "sans": {
+          "assets": [
+            "noto-sans"
+          ],
+          "weight": 400,
+          "substitute": false,
+          "name": "Noto Sans",
+          "fallback_style": false
+        },
+        "serif": {
+          "assets": [
+            "noto-serif"
+          ],
+          "weight": 400,
+          "substitute": false,
+          "name": "Noto Serif",
+          "fallback_style": false
+        },
+        "hand": {
+          "assets": [
+            "caveat"
+          ],
+          "weight": 400,
+          "substitute": false,
+          "name": "Caveat",
+          "fallback_style": false
+        },
+        "heavy": {
+          "assets": [
+            "kanit"
+          ],
+          "weight": 900,
+          "substitute": false,
+          "name": "Kanit",
+          "fallback_style": false
+        },
+        "pixel": {
+          "assets": [
+            "press-start-2p"
+          ],
+          "weight": 400,
+          "substitute": false,
+          "name": "Press Start 2P",
+          "fallback_style": false
+        },
+        "fantasy": {
+          "assets": [
+            "great-vibes"
+          ],
+          "weight": 400,
+          "substitute": false,
+          "name": "Great Vibes",
+          "fallback_style": false
+        }
+      }
+    }
+  ],
+  "classifications": [
+    {
+      "sha256": "6ae1b5cc4c8404089bdd0539702d4a6461fb5250f0bad193267091c8f8f82163",
+      "family": "Ethnocentric",
+      "category": "heavy"
+    },
+    {
+      "sha256": "92babcb372c16c114a28bbf18ad5b4d02be836f8b410ef3055b95404632f4026",
+      "family": "Phonetic Cybertronian",
+      "category": "fantasy"
+    },
+    {
+      "sha256": "49b22767985171bce579307b21d98f4d35012fa39e316acc4ffcab8644dfb69b",
+      "family": "STIX Two Math",
+      "category": "fantasy"
+    },
+    {
+      "sha256": "c68f4146550f58fa99c81ea27e5663859b0627c00bdad9a53cff3fefd97acd3b",
+      "family": "Balgruf",
+      "category": "fantasy"
+    },
+    {
+      "sha256": "b6be03738ae8d89488a0942a4b46137260f7c0f13cabb1a446cea468d709249d",
+      "family": "LTR Beowolf R22",
+      "category": "fantasy"
+    },
+    {
+      "sha256": "01918d86cb163a715dcb97165b997256734dfcc9f550beeb7c142fa4a064cf1c",
+      "family": "VCR OSD Mono",
+      "category": "pixel"
+    },
+    {
+      "sha256": "aa1add5bef1dfdcfe3e3d0deee54bcf9f0869d7a2f6337955e79cb8d24f94bb9",
+      "family": "MB Thin Worms",
+      "category": "fantasy"
+    },
+    {
+      "sha256": "5c1d52063c61b3171d2487d2e594544698750d67d6dbab40a517b59852e2b9f8",
+      "family": "Glipervelz",
+      "category": "fantasy"
+    }
+  ]
+}

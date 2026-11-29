@@ -37,7 +37,7 @@ def plain_scalar(value):
 def plain_container(value):
     kind = type(value)
     return kind in (list, tuple, dict, set) or (
-        kind.__module__ == "renpy.revertable" and kind.__name__ in
+        kind.__module__ in ("renpy.revertable", "renpy.python") and kind.__name__ in
         ("RevertableList", "RevertableDict", "RevertableSet"))
 
 

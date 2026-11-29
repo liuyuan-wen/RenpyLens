@@ -1,0 +1,42 @@
+{
+  "id": "renpylens.data.records",
+  "entrypoint": "builtin_plugins.data_records:activate",
+  "provides": [
+    "store.records"
+  ],
+  "requires": [
+    "storage.database",
+    "kernel.storage_ready",
+    "settings"
+  ],
+  "events": {
+    "records.changed": {
+      "type": "object",
+      "properties": {
+        "game_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "game_id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "subscribes": [
+    "settings.changed",
+    "kernel.scope_stopped"
+  ],
+  "category": "core",
+  "name": "Play records",
+  "optional": false,
+  "locales": {
+    "zh_CN": {
+      "name": "游玩记录",
+      "description": "保存游玩进度和统计。"
+    }
+  },
+  "modules": [
+    "data_records"
+  ]
+}

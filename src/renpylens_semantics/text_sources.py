@@ -10,6 +10,19 @@ except NameError:
     string_types = (str,)
 
 
+def template_fields(renpy, text):
+    """Read interpolation expressions with the engine's bracket escaping rules."""
+    parser = getattr(getattr(renpy, 'substitutions', None), 'parse', None)
+    if parser is not None:
+        try:
+            return [{'source': field, 'conversion': conversion or '', 'format': spec or ''}
+                    for _, field, conversion, spec in parser(text) if field]
+        except (ValueError, SyntaxError):
+            return []
+    return [{'source': match.group(1), 'conversion': '', 'format': ''}
+            for match in re.finditer(r'(?<!\[)\[([^\[\]]+)\]', text)]
+
+
 def filtered_text(renpy, text):
     """Interpret common pure text filters without invoking game Python."""
     function = getattr(getattr(renpy, "config", None), "say_menu_text_filter", None)
@@ -64,14 +77,28 @@ def filtered_text(renpy, text):
     return text
 
 
-def say_segment(renpy, statement, clean, displayed=None):
+def character_properties(renpy, character):
+    kind = type(character)
+    if kind.__module__ == "renpy.character":
+        return character.__dict__
+    store = getattr(getattr(renpy, "store", None), "__dict__", {})
+    if kind is store.get("NVLCharacter"):
+        add = kind.__dict__.get("do_add")
+        code = getattr(add, "__code__", getattr(add, "func_code", None))
+        filename = getattr(code, "co_filename", "").replace("\\", "/")
+        if filename.endswith(("renpy/common/00nvl_mode.rpy", "renpy/common/00nvl_mode.rpyc")):
+            return character.__dict__
+    return None
+
+
+def say_segment(renpy, statement, clean, displayed=None, styled=None):
     """Keep character affixes out of the translation key, but preserve display."""
     raw = getattr(statement, "what", "") or ""
     filtered = filtered_text(renpy, raw)
     source = clean(filtered)
     character = getattr(renpy, "store", None)
     character = getattr(character, "__dict__", {}).get(getattr(statement, "who", None) or "narrator")
-    properties = character.__dict__ if type(character).__module__ == "renpy.character" else {}
+    properties = character_properties(renpy, character) or {}
     prefix = clean(properties.get("what_prefix", ""), strip=False)
     suffix = clean(properties.get("what_suffix", ""), strip=False)
     expected = (prefix + source + suffix).strip()
@@ -81,7 +108,16 @@ def say_segment(renpy, statement, clean, displayed=None):
         # An unsupported filter or custom character changed the actual content.
         # Keep that content rather than reusing a translation for different words.
         source, prefix, suffix = displayed, "", ""
-    styled = properties.get("what_prefix", "") + filtered + properties.get("what_suffix", "")
-    return {"source": source, "what": source, "display_text": displayed,
+    styled_source = styled(filtered) if styled and getattr(renpy,'_renpylens_fonts_enabled',False) else filtered
+    styled_line = properties.get("what_prefix", "") + filtered + properties.get("what_suffix", "")
+    result = {"source": source, "what": source, "display_text": displayed,
             "display_prefix": prefix, "display_suffix": suffix,
-            "italic": styled.strip().startswith("{i}") and styled.strip().endswith("{/i}")}
+            "italic": styled_line.strip().startswith("{i}") and styled_line.strip().endswith("{/i}")}
+    if getattr(renpy,'_renpylens_fonts_enabled',False):
+        from .typography import capture
+        result['typography'] = capture(renpy,styled_source,source,statement)
+    from .text_markup import capture_ranges
+    typography=capture_ranges(filtered,source,result.get('typography',{}))
+    if typography:
+        result['typography']=typography
+    return result

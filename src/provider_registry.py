@@ -6,6 +6,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Iterable, Optional
 
+from plugin_manager import PluginRegistry, is_plugin_provider, split_provider_id
+
 
 @dataclass(frozen=True)
 class ProviderSpec:
@@ -55,6 +57,14 @@ PROVIDER_SPECS: tuple[ProviderSpec, ...] = (
 _SPECS_BY_ID = {spec.id: spec for spec in PROVIDER_SPECS}
 
 
+def is_model_permission_marker(value: str) -> bool:
+    """LiteLLM access sentinels and wildcard routes are not callable model IDs."""
+    return isinstance(value, str) and (
+        value.strip() in {"all-team-models", "all-proxy-models", "no-default-models"}
+        or "*" in value
+    )
+
+
 def get_provider_spec(provider_id: str) -> Optional[ProviderSpec]:
     return _SPECS_BY_ID.get(str(provider_id or ""))
 
@@ -77,7 +87,7 @@ def find_custom_channel(config: dict, provider_id: str) -> Optional[dict]:
     return None
 
 
-def iter_provider_options(config: dict) -> Iterable[tuple[str, str, Optional[ProviderSpec]]]:
+def iter_provider_options(config: dict, registry=None) -> Iterable[tuple[str, str, Optional[ProviderSpec]]]:
     for spec in PROVIDER_SPECS:
         yield spec.id, spec.label, spec
     for channel in custom_channels(config):
@@ -87,9 +97,14 @@ def iter_provider_options(config: dict) -> Iterable[tuple[str, str, Optional[Pro
         name = str(channel.get("name", "")).strip()
         if provider_id and name:
             yield provider_id, name, None
+    for provider_id, name in (registry or PluginRegistry()).providers(config):
+        yield provider_id, name, ProviderSpec(provider_id, name, "plugin")
 
 
-def resolve_provider(config: dict, provider_id: str) -> Optional[ResolvedProvider]:
+def resolve_provider(config: dict, provider_id: str, registry=None) -> Optional[ResolvedProvider]:
+    if is_plugin_provider(provider_id):
+        name = next((name for key, name in (registry or PluginRegistry()).providers(config) if key == provider_id), provider_id)
+        return ResolvedProvider(provider_id, name, "plugin", "", "", "", "", (), "")
     spec = get_provider_spec(provider_id)
     if spec is not None:
         recommended = spec.recommended_models
@@ -102,7 +117,8 @@ def resolve_provider(config: dict, provider_id: str) -> Optional[ResolvedProvide
             name=spec.label,
             protocol=spec.protocol,
             url=str(config.get(f"{spec.id}_url", spec.default_url) or "").strip(),
-            api_key=str(config.get(f"{spec.id}_api_key", "") or "").strip(),
+            api_key=(str(config.get("builtin_api_key") or config.get("builtin_free_api_key") or "").strip() if spec.id == "builtin" else
+                     str(config.get(f"{spec.id}_api_key", "") or "").strip()),
             model=str(config.get(f"{spec.id}_model", spec.default_model) or "").strip(),
             profile=spec.id,
             recommended_models=recommended,
@@ -147,7 +163,19 @@ def update_provider(config: dict, provider_id: str, **values) -> bool:
 
 
 def provider_connection_signature(config: dict, provider_id: str) -> tuple:
+    if is_plugin_provider(provider_id):
+        plugin_id, _ = split_provider_id(provider_id)
+        return (provider_id, repr(config.get("plugins", {}).get(plugin_id, {})), config.get("plugins_revision", 0))
     provider = resolve_provider(config, provider_id)
     if provider is None:
         return ()
     return provider.url, provider.api_key, provider.model
+
+
+def provider_connection_fields_changed(fields: dict) -> bool:
+    """Internal provisioning and moving the same HWID key do not change a connection."""
+    keys = set(fields) - {'builtin_free_api_key'}
+    if (fields.get('builtin_api_key') == '' and fields.get('builtin_free_api_key')
+            and fields.get('builtin_key_info', {}).get('is_hwid_key')):
+        keys.discard('builtin_api_key')
+    return any(key.endswith(('_api_key', '_model', '_url')) for key in keys)

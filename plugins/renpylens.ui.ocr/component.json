@@ -1,0 +1,24 @@
+{
+  "id": "renpylens.ui.ocr",
+  "follows": "renpylens.ocr",
+  "requires": [
+    "ocr"
+  ],
+  "contributions": {
+    "pages": [
+      {
+        "id": "ocr",
+        "renderer": "ocr"
+      }
+    ]
+  },
+  "category": "core",
+  "name": "OCR settings page",
+  "optional": true,
+  "locales": {
+    "zh_CN": {
+      "name": "OCR 设置页面",
+      "description": "配置屏幕识别并预览结果。"
+    }
+  }
+}

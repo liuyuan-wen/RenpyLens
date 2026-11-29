@@ -1,0 +1,15 @@
+{
+  "version": "1.0.0",
+  "entrypoint": "plugin:Plugin",
+  "id": "example.background-events",
+  "name": "Session event recorder",
+  "subscribes": [
+    "session.message"
+  ],
+  "commands": [
+    {
+      "id": "summary",
+      "name": "Recorded events"
+    }
+  ]
+}

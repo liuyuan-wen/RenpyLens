@@ -4,6 +4,9 @@ import sys
 import shutil
 import argparse
 import tempfile
+from pathlib import Path
+
+from scripts.portable_resources import PRIVATE_CAPTURE_MODULES, PUBLIC_GUEST_ASSETS, source_plugin_host_imports
 
 
 def prepare_macos_icon(project_dir, work_dir):
@@ -102,7 +105,7 @@ for root in dict.fromkeys(roots):
 
 def select_output_name(version, output_dir):
     """Use a numbered name when the normal output executable is in use."""
-    base_name = f"RenpyLens_{version}"
+    base_name = f"RenpyLens_{version}_windows"
     target = os.path.join(output_dir, f"{base_name}.exe")
     if not os.path.isfile(target):
         return base_name
@@ -154,19 +157,19 @@ def build_exe():
     sys.path.append(os.path.join(os.getcwd(), "src"))
     try:
         from config import DEFAULT_CONFIG
-        version = DEFAULT_CONFIG.get("version", "v1.6.0")
+        version = DEFAULT_CONFIG.get("version", "v2.0.0")
     except ImportError:
-        version = "v1.6.0"
+        version = "v2.0.0"
 
     print(f"开始打包 RenpyLens {version}...")
-    
+
     # 确保在当前目录
     output_name = select_output_name(version, project_dir) if is_windows else f"RenpyLens_{version}"
     extension = ".app" if is_macos else ".exe" if is_windows else ""
     output_file = output_name + extension
-    if output_name != f"RenpyLens_{version}":
+    if is_windows and output_name != f"RenpyLens_{version}_windows":
         print(f"[WARN] 标准输出文件正在使用，将改为生成 {output_name}.exe")
-    
+
     # PyInstaller does not always search Conda's Library/bin when the selected
     # interpreter is invoked outside an activated environment. Add all runtime
     # DLL directories to its search path so extension-module dependencies such
@@ -216,14 +219,32 @@ def build_exe():
         "--windowed", # 隐藏控制台窗口
         "--onedir" if is_macos else "--onefile",
         "--paths", "src", # 将 src 目录添加到模块搜索路径
-        "--add-data", f"assets/_translator_hook.rpy{data_separator}.", # 包含必须的资源文件
-        "--add-data", f"assets/RenpyLensBridge.js{data_separator}.", # RPG Maker MV/MZ 运行时桥接
+        *(part for name in PUBLIC_GUEST_ASSETS for part in ('--add-data', f'assets/{name}{data_separator}assets')),
+        "--collect-submodules", "native_engines",
+        *(part for name in PRIVATE_CAPTURE_MODULES for part in ('--exclude-module', name)),
+        *(part for name in source_plugin_host_imports(Path(project_dir)) for part in ('--hidden-import', name)),
+        "--collect-submodules", "rgss3",
+        "--collect-submodules", "fonts",
+        "--collect-submodules", "fontTools",
+        "--collect-all", "Crypto",
+        "--hidden-import", "pefile",
         "--add-data", f"assets/icon.ico{data_separator}.", # 包含图标以便程序运行时提取
-        "--add-data", f"src/renpylens_semantics{data_separator}renpylens_semantics", # Semantic Kernel
+        "--add-data", f"src/renpylens_semantics{data_separator}assets/renpylens_semantics", # Semantic Kernel
         "--add-data", f"assets/icon.png{data_separator}.",
         "--add-data", f"assets/locales{data_separator}assets/locales",
+        "--add-data", f"assets/licenses{data_separator}assets/licenses",
+        "--add-data", f"assets/fonts{data_separator}assets/fonts",
+        "--add-data", f"assets/plugin_examples{data_separator}assets/plugin_examples",
+        "--add-data", f"assets/plugin_development{data_separator}assets/plugin_development",
+        "--collect-submodules", "renpylens_sdk",
+        # Public SDK standard-library surface, including dynamic plugin imports.
+        "--hidden-import", "csv",
+        "--hidden-import", "datetime",
+        "--hidden-import", "decimal",
+        "--hidden-import", "math",
+        "--hidden-import", "statistics",
         "--icon", "NONE" if is_macos else "assets/icon.ico",
-        
+
         # 排除体积巨大且程序明显用不到的科学计算和系统级大包
         "--exclude-module", "numpy",
         "--exclude-module", "pandas",
@@ -234,13 +255,12 @@ def build_exe():
         "--exclude-module", "notebook",
         "--exclude-module", "zmq",
         "--exclude-module", "tornado",
-        "--exclude-module", "PIL", # pillow 如果没用到
         "--exclude-module", "tkinter",
         "--exclude-module", "sklearn",
         "--exclude-module", "plotly",
         "--exclude-module", "dash",
         "--exclude-module", "pyinstaller",
-        
+
         # 排除不再使用的库和无用的庞大标准库
         "--exclude-module", "requests",
         "--exclude-module", "urllib3",
@@ -249,7 +269,7 @@ def build_exe():
         "--exclude-module", "http.server",
         "--exclude-module", "xmlrpc",
         "--exclude-module", "pydoc",
-        
+
         # PyQt5 优化：排除不使用的庞大模块
         "--exclude-module", "PyQt5.QtSql",
         "--exclude-module", "PyQt5.QtMultimedia",
@@ -270,10 +290,10 @@ def build_exe():
         "--exclude-module", "PyQt5.QtQuickWidgets",
         "--exclude-module", "PyQt5.QtQuick3D",
         "--exclude-module", "PyQt5.QtQml",
-        
+
         # Windows 默认启用 UPX；macOS 或使用 --noupx 时禁用。
         *upx_options,
-        
+
         "--clean",
         "--noconfirm",
         "--distpath", ".",  # 将输出目录修改为当前目录，不使用默认的 dist
@@ -293,7 +313,7 @@ def build_exe():
                     command[command.index("src/main.py"):command.index("src/main.py")] = [
                         "--add-data", f"{qm_path}{data_separator}assets/qt_translations"
                     ]
-    
+
     build_env["PYTHONIOENCODING"] = "utf-8"
     # Avoid sharing partially processed binaries or --clean operations with
     # other builds. Each invocation starts with an empty compression cache.
@@ -307,7 +327,7 @@ def build_exe():
                 return 1
         print(f"运行命令: {' '.join(command)}")
         returncode = run_pyinstaller(command, build_env, require_upx=require_upx)
-    
+
     if returncode == 0:
         print("\n[OK] 打包成功！")
         print(f"打包产物 '{output_file}' 已经直接放在当前代码目录下。")
@@ -317,7 +337,7 @@ def build_exe():
 
     # ========= 打包后清理临时文件 =========
     print("\n[清理] 正在清理打包过程中产生的临时文件...")
-    
+
     # 1. 清理 build/ 目录 (里面全是编译时的临时中间态对象)
     build_dir = os.path.join(os.getcwd(), "build")
     if os.path.exists(build_dir):
@@ -326,7 +346,7 @@ def build_exe():
             print(f"[OK] 已删除临时构建目录: {build_dir}")
         except Exception as e:
             print(f"[WARN] 删除 build 目录失败: {e}")
-            
+
     # 2. 清理产生的 .spec 文件
     spec_file = os.path.join(os.getcwd(), f"{output_name}.spec")
     if os.path.exists(spec_file):
@@ -350,4 +370,5 @@ def build_exe():
     return returncode
 
 if __name__ == "__main__":
-    sys.exit(build_exe())
+    from scripts.build_desktop import main
+    sys.exit(main())

@@ -1,0 +1,215 @@
+{
+  "id": "renpylens.gameplay",
+  "entrypoint": "builtin_plugins.gameplay:activate",
+  "provides": [
+    "session",
+    "translation.live"
+  ],
+  "requires": [
+    "settings",
+    "store.texts",
+    "store.library",
+    "store.records",
+    "engines",
+    "translation.batch",
+    "session",
+    "translation.live"
+  ],
+  "subscribes": [
+    "settings.changed",
+    "engines.packet",
+    "workflow.task",
+    "session.selected",
+    "session.invalidating",
+    "session.message",
+    "session.exited",
+    "overlay.connection",
+    "services.providers_changed",
+    "translation.index_changed"
+  ],
+  "events": {
+    "session.selected": {
+      "type": "object",
+      "properties": {
+        "game_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "game_id"
+      ],
+      "additionalProperties": false
+    },
+    "session.status": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "params": {
+          "type": "object"
+        }
+      },
+      "required": [
+        "key",
+        "params"
+      ],
+      "additionalProperties": false
+    },
+    "session.message": {
+      "type": "object",
+      "properties": {
+        "message": {
+          "type": "object"
+        }
+      },
+      "required": [
+        "message"
+      ],
+      "additionalProperties": false
+    },
+    "translation.display": {
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string"
+        },
+        "is_status": {
+          "type": "boolean"
+        },
+        "is_partial": {
+          "type": "boolean"
+        },
+        "diagnostic": {
+          "type": "object"
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "additionalProperties": false
+    },
+    "session.invalidating": {
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false
+    },
+    "session.exited": {
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false
+    },
+    "session.overlay": {
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false
+    },
+    "session.overlay_context": {
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false
+    },
+    "translation.texts": {
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false
+    },
+    "session.text": {
+      "type": "object",
+      "properties": {
+        "game_id": {
+          "type": "string"
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "display_id": {
+          "type": "string"
+        },
+        "sequence": {
+          "type": "integer"
+        },
+        "source": {
+          "type": "string"
+        },
+        "translation": {
+          "type": "string"
+        },
+        "speaker": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "dialogue",
+            "screen"
+          ]
+        },
+        "state": {
+          "enum": [
+            "pending",
+            "partial",
+            "complete",
+            "failed",
+            "cleared"
+          ]
+        },
+        "reason": {
+          "enum": [
+            "advance",
+            "update",
+            "refresh",
+            "clear"
+          ]
+        },
+        "choices": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "target_lang": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "game_id",
+        "session_id",
+        "display_id",
+        "sequence",
+        "source",
+        "translation",
+        "speaker",
+        "kind",
+        "state",
+        "reason",
+        "choices",
+        "target_lang"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "optional_requires": [
+    "builtin.channel",
+    "translation.prefetch"
+  ],
+  "category": "core",
+  "management_group": "basic",
+  "name": "Live translation",
+  "optional": false,
+  "locales": {
+    "zh_CN": {
+      "name": "实时翻译",
+      "description": "游玩时获取当前对白并生成译文。"
+    }
+  },
+  "modules": [
+    "gameplay",
+    "game_session",
+    "translation_service"
+  ]
+}

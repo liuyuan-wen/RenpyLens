@@ -1,0 +1,34 @@
+{
+  "id": "renpylens.plugin_api",
+  "entrypoint": "builtin_plugins.plugin_api:activate",
+  "provides": [
+    "plugin.config",
+    "plugin.session",
+    "plugin.ui",
+    "plugin.tasks",
+    "capabilities"
+  ],
+  "requires": [
+    "kernel.configuration"
+  ],
+  "optional_requires": [
+    "library"
+  ],
+  "restart_required": true,
+  "events": {
+    "plugin.config.changed": {},
+    "plugin.task.changed": {}
+  },
+  "category": "core",
+  "name": "Plugin services",
+  "optional": false,
+  "locales": {
+    "zh_CN": {
+      "name": "插件服务",
+      "description": "为插件提供设置、界面和后台任务。"
+    }
+  },
+  "modules": [
+    "plugin_api"
+  ]
+}

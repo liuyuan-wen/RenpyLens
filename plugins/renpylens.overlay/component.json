@@ -1,0 +1,91 @@
+{
+  "id": "renpylens.overlay",
+  "entrypoint": "builtin_plugins.overlay:activate",
+  "provides": [
+    "overlay"
+  ],
+  "requires": [
+    "settings",
+    "store.texts",
+    "engines",
+    "session",
+    "translation.live",
+    "translation.batch",
+    "translation.presentation"
+  ],
+  "subscribes": [
+    "settings.changed",
+    "engines.packet",
+    "ocr.state",
+    "session.selected",
+    "session.overlay",
+    "session.overlay_context",
+    "session.invalidating",
+    "session.exited",
+    "translation.display",
+    "fonts.changed",
+    "translation.presentation.changed",
+    "services.providers_changed"
+  ],
+  "events": {
+    "overlay.content": {
+      "type": "object",
+      "properties": {
+        "content": {
+          "type": "object"
+        },
+        "scope": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        }
+      },
+      "required": [
+        "content",
+        "scope"
+      ],
+      "additionalProperties": false
+    },
+    "overlay.disconnected": {
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false
+    },
+    "overlay.connection": {
+      "type": "object",
+      "properties": {
+        "connected": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "connected"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "optional_requires": [
+    "fonts",
+    "fonts.adaptation",
+    "presentation.embedded",
+    "ocr"
+  ],
+  "category": "display",
+  "management_group": "basic",
+  "name": "Translation overlay",
+  "optional": true,
+  "locales": {
+    "zh_CN": {
+      "name": "翻译浮窗",
+      "description": "在游戏上方显示原文和译文。"
+    }
+  },
+  "modules": [
+    "overlay",
+    "overlay_service"
+  ]
+}

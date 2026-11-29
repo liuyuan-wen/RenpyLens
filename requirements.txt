@@ -1,6 +1,21 @@
 PyQt5>=5.15
+jieba>=0.42.1,<0.43
 httpx>=0.24
+certifi>=2026.10.18
+packaging>=26,<27
+Babel>=2.17,<3
+fontTools>=4.60,<5
+Pillow>=13,<14
+av>=16,<20
+frida>=17.2,<18
+pefile>=2024.8.26
+pycryptodome>=3.21,<4
 pywin32; sys_platform == "win32"
 pyinstaller>=6.19.0
 psutil>=6.0
 pyobjc-framework-Cocoa>=10; sys_platform == "darwin"
+rapidocr==3.10.0
+onnxruntime==1.23.2
+opencv-python-headless==4.11.0.86
+pyobjc-framework-ScreenCaptureKit>=12.2,<13; sys_platform == "darwin"
+pyobjc-framework-Quartz>=12.2,<13; sys_platform == "darwin"

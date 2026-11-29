@@ -1,0 +1,24 @@
+{
+  "id": "renpylens.ocr.providers",
+  "entrypoint": "builtin_plugins.recognition:activate",
+  "provides": [
+    "ocr.recognition"
+  ],
+  "requires": [
+    "kernel.resources"
+  ],
+  "restart_required": false,
+  "related_to": "renpylens.ocr",
+  "category": "core",
+  "name": "OCR recognition",
+  "optional": true,
+  "locales": {
+    "zh_CN": {
+      "name": "OCR 识别器",
+      "description": "提供文字识别方式和模型。"
+    }
+  },
+  "modules": [
+    "recognition"
+  ]
+}

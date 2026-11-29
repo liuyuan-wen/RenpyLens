@@ -1,0 +1,56 @@
+{
+  "id": "renpylens-channel.builtin",
+  "name": "Built-in channel",
+  "version": "1.0.0",
+  "description": "Built-in translation transport and device credentials.",
+  "entrypoint": "rl_builtin_channel:Plugin",
+  "services": {
+    "provides": {
+      "builtin.channel": {},
+      "membership.features": {}
+    }
+  },
+  "subscribes": [
+    "kernel.scope_stopped"
+  ],
+  "usage": "Configure the node, key and model in Translation services.",
+  "locales": {
+    "en_US": {
+      "name": "Built-in channel",
+      "description": "Built-in translation access, device verification and membership status.",
+      "usage": "Configure the node, key and model in Translation services."
+    },
+    "zh_CN": {
+      "name": "内置通道",
+      "description": "提供内置翻译服务、设备验证及会员状态查询。",
+      "usage": "在翻译服务中配置节点、密钥和模型。"
+    },
+    "zh_TW": {
+      "name": "內建通道",
+      "description": "提供內建翻譯服務、裝置驗證及會員狀態查詢。",
+      "usage": "在翻譯服務中設定節點、金鑰和模型。"
+    },
+    "ja_JP": {
+      "name": "内蔵チャンネル",
+      "description": "内蔵翻訳サービス、端末認証、会員状態の確認を提供します。",
+      "usage": "翻訳サービスでノード、キー、モデルを設定します。"
+    },
+    "ko_KR": {
+      "name": "내장 채널",
+      "description": "내장 번역 서비스, 기기 인증 및 멤버십 상태 조회를 제공합니다.",
+      "usage": "번역 서비스에서 노드, 키, 모델을 설정하세요."
+    },
+    "ru_RU": {
+      "name": "Встроенный канал",
+      "description": "Доступ к встроенному переводу, проверке устройства и статусу подписки.",
+      "usage": "Настройте узел, ключ и модель в службах перевода."
+    }
+  },
+  "platforms": [
+    "windows-x64"
+  ],
+  "runtime": {
+    "kind": "python",
+    "python_abi": "cp312"
+  }
+}

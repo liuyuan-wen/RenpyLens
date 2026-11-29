@@ -1,0 +1,11 @@
+{
+  "id": "example.current-text",
+  "version": "1.0.0",
+  "entrypoint": "plugin:Plugin",
+  "requires_host": ">=2.0.0,<3.0.0",
+  "name": "Current text subscriber",
+  "description": "Record completed visible dialogue once per display.",
+  "subscribes": [
+    "session.text"
+  ]
+}

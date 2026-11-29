@@ -29,12 +29,8 @@ def formal_bindings(parameters, positional=(), keywords=None):
     return bindings
 
 
-def formal_entries(parameters):
-    """Return ``(name, default_source)`` pairs for a Ren'Py label.
-
-    The helper only enumerates the frame shape.  GraphMachine remains
-    responsible for evaluating defaults and mutating its shadow frame.
-    """
+def parameter_declarations(parameters):
+    """Normalize legacy and current Ren'Py parameter kinds without binding values."""
     if parameters is None:
         return None
     # Ren'Py's newer Parameters object exposes ``parameters`` while older
@@ -49,14 +45,31 @@ def formal_entries(parameters):
         if values and all(getattr(param, "position", None) is not None for param in values):
             values.sort(key=lambda param: getattr(param, "position"))
         for param in values:
-            if int(param.kind) not in (0, 1):
+            kind = int(param.kind)
+            if kind not in (0, 1, 2, 3, 4):
                 raise ValueError("unsupported-parameter-kind")
             default = param.default
-            entries.append((param.name, None if default is param.empty else default))
+            entries.append((param.name, None if default is param.empty else default, kind))
         return entries
-    if getattr(parameters, "extrapos", None) or getattr(parameters, "extrakw", None):
+    positional = getattr(parameters, 'positional', None)
+    positional_names = {item[0] if isinstance(item, (tuple, list)) else item for item in positional or ()}
+    entries = [(name, default, 1 if positional is None or name in positional_names else 3)
+               for name, default in params or ()]
+    for attribute, kind in (('extrapos', 2), ('extrakw', 4)):
+        name = getattr(parameters, attribute, None)
+        if name:
+            entries.append((name, None, kind))
+    return entries
+
+
+def formal_entries(parameters):
+    """Enumerate simple positional frames used when jumping without a call."""
+    declarations = parameter_declarations(parameters)
+    if declarations is None:
+        return None
+    if any(kind not in (0, 1) for name, default, kind in declarations):
         raise ValueError("unsupported-parameter-kind")
-    return list(params or [])
+    return [(name, default) for name, default, kind in declarations]
 
 
 class CallPlanError(ValueError):
@@ -95,14 +108,16 @@ def _target_ref(target):
 
 
 def plan_call(arguments, parameters, caller_locals=(), caller_owner="",
-              callee_owner="", target=None, continuation=None, dynamic_target=False):
+              callee_owner="", target=None, continuation=None, dynamic_target=False,
+              actual_arguments=None):
     """Build a CallSiteIR and never execute a game expression.
 
     Actual arguments and defaults are deliberately parsed in caller scope.  It
     matches GraphMachine's existing pre-bind evaluation order: all values are
     known before the callee local frame is written.
     """
-    actuals = argument_entries(arguments, caller_locals, caller_owner)
+    actuals = (argument_entries(arguments, caller_locals, caller_owner)
+               if actual_arguments is None else list(actual_arguments))
     topology = "unknown" if dynamic_target else "exact"
     state_values = [item.precision for item in actuals] or ["exact"]
     reason = "dynamic-call-target" if dynamic_target else ""
@@ -114,7 +129,7 @@ def plan_call(arguments, parameters, caller_locals=(), caller_owner="",
             PrecisionSet(topology, merge_precision(state_values), "exact"), reason,
         )
     try:
-        entries = formal_entries(parameters)
+        entries = parameter_declarations(parameters)
     except ValueError as error:
         entries = []
         reason = str(error)
@@ -140,24 +155,37 @@ def plan_call(arguments, parameters, caller_locals=(), caller_owner="",
             reason = reason or "unexpected-arguments"
             state_values.append("unknown")
         entries = []
-    elif len(positional) > len(entries):
+    positional_names = [name for name, default, kind in entries if kind in (0, 1)]
+    if len(positional) > len(positional_names) and not any(kind == 2 for name, default, kind in entries):
         reason = reason or "unexpected-arguments"
         state_values.append("unknown")
 
     used_keywords = set()
-    for index, entry in enumerate(entries):
-        name, default_source = entry
+    keyword_names = {name for name, default, kind in entries if kind in (1, 3)}
+    extra_keywords = [item for item in keyword_items if item.keyword not in keyword_names]
+    for name, default_source, kind in entries:
         formal = SymbolRef.local(name, callee_owner)
         source_kind = "missing"
         argument_index = None
         expression = None
         binding_reason = ""
-        if index < len(positional):
+        index = positional_names.index(name) if kind in (0, 1) else None
+        if kind == 2:
+            source_kind = 'positional_pack'
+            values = positional[len(positional_names):]
+            expression = parse_expression_ir('(%s)' % ''.join('(%s), ' % item.expression.source for item in values),
+                                             caller_locals, caller_owner)
+        elif kind == 4:
+            source_kind = 'keyword_pack'
+            expression = parse_expression_ir('{%s}' % ', '.join('%r: (%s)' % (item.keyword, item.expression.source)
+                                                               for item in extra_keywords), caller_locals, caller_owner)
+            used_keywords.update(item.keyword for item in extra_keywords)
+        elif index is not None and index < len(positional):
             actual = positional[index]
             source_kind, argument_index, expression = "positional", actual.index, actual.expression
-            if name in keywords or name in duplicate_keywords:
+            if kind != 0 and name in keywords:
                 binding_reason = "duplicate-argument"
-        elif name in keywords:
+        elif kind != 0 and name in keywords:
             actual = keywords[name]
             used_keywords.add(name)
             source_kind, argument_index, expression = "keyword", actual.index, actual.expression
@@ -204,6 +232,7 @@ def evaluate_call(site, evaluate):
         if argument.unpacking:
             raise CallPlanError("unsupported-argument-unpacking")
         evaluated[argument.index] = evaluate(argument.expression.source)
+    used = {binding.argument_index for binding in site.formal_bindings if binding.argument_index is not None}
     for binding in site.formal_bindings:
         if binding.reason:
             raise CallPlanError(binding.reason)
@@ -211,6 +240,12 @@ def evaluate_call(site, evaluate):
             values[binding.formal.name] = evaluated[binding.argument_index]
         elif binding.source_kind == "default":
             values[binding.formal.name] = evaluate(binding.expression.source)
+        elif binding.source_kind == 'positional_pack':
+            values[binding.formal.name] = tuple(evaluated[argument.index] for argument in site.arguments
+                                                if argument.keyword is None and argument.index not in used)
+        elif binding.source_kind == 'keyword_pack':
+            values[binding.formal.name] = {argument.keyword: evaluated[argument.index] for argument in site.arguments
+                                         if argument.keyword is not None and argument.index not in used}
         else:
             raise CallPlanError("missing-argument")
     return values

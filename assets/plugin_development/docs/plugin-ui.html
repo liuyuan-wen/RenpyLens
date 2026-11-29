@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:"><title>RenpyLens Plugin UI SDK</title><style>:root{color-scheme:light dark;font:16px/1.75 system-ui,sans-serif;background:#f6f7fb;color:#242938}*{box-sizing:border-box}body{margin:0}a{color:#5653c7;text-underline-offset:.2em}header{display:flex;flex-wrap:wrap;gap:8px 22px;padding:18px 28px;border-bottom:1px solid #dddfea;background:white}header a{white-space:nowrap}article{max-width:920px;margin:auto;padding:28px 36px 80px}h1,h2,h3{line-height:1.4;scroll-margin-top:24px}h1{font-size:2rem}h2{margin-top:2.4em;border-bottom:1px solid #d8dbe8;padding-bottom:8px}pre{overflow:auto;padding:18px;border:1px solid #d8dbe8;border-radius:8px;background:#eceef7}code{font: .9em/1.6 ui-monospace,Consolas,monospace}p code,li code,td code{background:#e9eaf5;padding:2px 4px;border-radius:3px}table{border-collapse:collapse;width:100%;display:block;overflow:auto}th,td{border:1px solid #d8dbe8;padding:9px 13px;text-align:left}nav.contents{background:#eceef7;padding:18px 24px;border-radius:8px}nav.contents ul{columns:2;margin-bottom:0;padding-left:20px}blockquote{border-left:3px solid #7069dd;margin-left:0;padding-left:20px}img{max-width:100%}@media(max-width:650px){article{padding:20px}nav.contents ul{columns:1}header{padding:16px}}@media(prefers-color-scheme:dark){:root{background:#191c25;color:#e5e7f2}a{color:#b5adff}header{background:#222633;border-color:#383e50}h2,th,td,pre{border-color:#383e50}pre,nav.contents,p code,li code,td code{background:#252a3b}}</style></head><body><header><a href="plugin-sdk-guide.zh-CN.html">中文指南</a><a href="plugin-sdk-guide.html">English guide</a><a href="plugin-ui.html">UI SDK</a><a href="../index.en.html">Development kit</a></header><article><h1 id="section-1">RenpyLens Plugin UI SDK</h1>
+<p><a href="plugin-sdk-guide.html">Plugin SDK Guide</a> · <a href="plugin-sdk-guide.zh-CN.html">插件 SDK 中文指南</a></p>
+<p>The Python and Web SDKs use one shared plugin contract. UI metadata
+is optional and discovery reads only <code>plugin.json</code>; it does not execute plugin
+Python code.</p>
+<p>Use a declarative page when shared controls and task results are sufficient. Use
+an isolated iframe sidebar page or a separate WebView for custom HTML/React. Both use the same SDK; custom pages do not receive the main document DOM or general Tauri permissions.</p>
+<nav class="contents" aria-label="Contents"><strong>Contents</strong><ul><li><a href="#section-2">Declarative pages</a></li><li><a href="#section-3">Custom Web windows</a></li><li><a href="#section-4">Plain HTML</a></li><li><a href="#section-5">React</a></li><li><a href="#section-6">Python backend and lifecycle</a></li><li><a href="#section-7">Build and package</a></li></ul></nav><h2 id="section-2">Declarative pages</h2>
+<p>Declare settings or command inputs, then compose a
+page from host-rendered nodes:</p>
+<pre><code class="language-json">{
+  &quot;ui&quot;: {
+    &quot;pages&quot;: [{
+      &quot;id&quot;: &quot;tools&quot;,
+      &quot;name&quot;: &quot;My tools&quot;,
+      &quot;capabilities&quot;: [&quot;settings.read&quot;, &quot;settings.write&quot;, &quot;commands.run&quot;],
+      &quot;command&quot;: &quot;process&quot;,
+      &quot;content&quot;: [
+        {&quot;type&quot;: &quot;field&quot;, &quot;field&quot;: &quot;endpoint&quot;},
+        {&quot;type&quot;: &quot;command&quot;, &quot;label&quot;: &quot;Run&quot;},
+        {&quot;type&quot;: &quot;progress&quot;},
+        {&quot;type&quot;: &quot;results&quot;}
+      ]
+    }]
+  }
+}
+</code></pre>
+<p>Layout nodes are <code>group</code>, <code>row</code>, <code>column</code>, <code>collapse</code>, and <code>tabs</code>. Content nodes
+are <code>field</code>, <code>command</code>, <code>cancel</code>, <code>summary</code>, <code>progress</code>, <code>texts</code>, <code>results</code>, and
+<code>preview</code>. Use <code>ui.pages</code> for sidebar pages and <code>ui.panels</code> for Workbench panels.
+The <a href="../examples/declarative-panel/index.html"><code>declarative-panel</code></a> example
+needs no frontend build.</p>
+<h2 id="section-3">Custom Web windows</h2>
+<p>Built HTML, JavaScript, and CSS live inside the plugin directory:</p>
+<pre><code class="language-json">{
+  &quot;ui&quot;: {
+    &quot;windows&quot;: [{
+      &quot;id&quot;: &quot;editor&quot;,
+      &quot;name&quot;: &quot;My editor&quot;,
+      &quot;entry&quot;: &quot;panel/index.html&quot;,
+      &quot;capabilities&quot;: [&quot;texts.read&quot;, &quot;changes.preview&quot;, &quot;changes.write&quot;]
+    }]
+  }
+}
+</code></pre>
+<p>Each window is a separate restricted WebView. It cannot use arbitrary local
+files, processes, application commands, or direct network access. Use the Web
+SDK for Workbench operations and the Python plugin for HTTP and file work. The
+host binds every call to the installed, enabled plugin and declared window.</p>
+<p>Capabilities grant only their matching APIs:</p>
+<table>
+<thead>
+<tr>
+<th>Capability</th>
+<th>API</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>settings.read</code></td>
+<td><code>host.settings.get()</code></td>
+</tr>
+<tr>
+<td><code>settings.write</code></td>
+<td><code>host.settings.patch()</code>; also requires <code>settings.read</code></td>
+</tr>
+<tr>
+<td><code>commands.run</code></td>
+<td><code>host.commands.run()</code> and <code>host.tasks.*</code></td>
+</tr>
+<tr>
+<td><code>texts.read</code></td>
+<td><code>host.texts.query()</code> and <code>host.texts.locate()</code></td>
+</tr>
+<tr>
+<td><code>changes.preview</code></td>
+<td><code>host.changes.preview()</code></td>
+</tr>
+<tr>
+<td><code>changes.write</code></td>
+<td><code>host.changes.commit()</code></td>
+</tr>
+<tr>
+<td><code>services.call</code></td>
+<td><code>host.services.require(service).call(method, params)</code></td>
+</tr>
+<tr>
+<td><code>events.subscribe</code></td>
+<td><code>host.events.subscribe(name, callback)</code></td>
+</tr>
+</tbody></table>
+<p>Query text in pages of at most 2000 entries. Tasks and previews are scoped to the
+current plugin, game, target language, and data generation. A scope change makes
+old tasks and previews unusable. Show users a preview before committing changes;
+<code>fill_missing</code> preserves existing translations and <code>replace_machine</code> still
+preserves manual edits.</p>
+<p><a id="plain-html"></a></p>
+<h2 id="section-4">Plain HTML</h2>
+<p>Generate a page with the SDK&#39;s <code>web</code> template:</p>
+<pre><code class="language-bash">python -m renpylens_sdk create my-panel --id author.my-panel --template web
+</code></pre>
+<p>The template includes the browser SDK in <code>panel/vendor/</code>. Import <code>host</code> from
+<code>./vendor/index.js</code> in the page&#39;s JavaScript module. Use <code>host.context()</code>,
+<code>host.subscribe()</code> and <code>host.followTheme()</code> for lifecycle updates. To browse texts,
+declare <code>texts.read</code> for the window or page and call <code>host.texts.query({ limit: 200 })</code>.</p>
+<p><code>theme.css</code>, <code>tokens.css</code>, and <code>controls.css</code> provide the same colors and control
+states as the host. Common classes include <code>button</code>, <code>button-primary</code>,
+<code>button-ghost</code>, <code>input</code>, <code>textarea</code>, <code>dropdown-trigger</code>, and <code>dropdown-arrow</code>.</p>
+<h2 id="section-5">React</h2>
+<p>The <a href="../examples/react-panel/index.html"><code>react-panel</code></a> example uses the
+workspace packages <code>@renpylens/ui</code> and <code>@renpylens/web-sdk</code>:</p>
+<pre><code class="language-jsx">import { createRoot } from &quot;react-dom/client&quot;;
+import { PluginProvider, DeclarativePanel } from &quot;@renpylens/web-sdk/react&quot;;
+import &quot;@renpylens/ui/styles.css&quot;;
+import definition from &quot;./definition.json&quot;;
+
+createRoot(document.getElementById(&quot;root&quot;)).render(
+  &lt;PluginProvider definition={definition}&gt;
+    &lt;DeclarativePanel /&gt;
+  &lt;/PluginProvider&gt;,
+);
+</code></pre>
+<p><code>PluginProvider</code> follows theme, locale, scope, tasks, and settings, and handles
+debounced saves and close guards. Custom layouts can use <code>SettingsForm</code>,
+<code>SettingControl</code>, <code>usePluginSettings</code>, <code>useCommand</code>, <code>useTexts</code>, and <code>useChanges</code>.
+Data tables and virtual lists are exported from <code>@renpylens/ui/data</code>. Use
+<code>createMockHost</code> from <code>@renpylens/web-sdk/mock</code> for browser development only.</p>
+<p><code>ImagePreview</code> accepts optional <code>caption</code> and <code>actions</code> nodes in its footer.
+Keep image-specific operations in the caller; the shared preview handles layout,
+keyboard navigation, loading, and retry.</p>
+<p>The shared React <code>Tabs</code> component accepts optional <code>value</code> and <code>onValueChange</code>
+props for keeping the selected section across data reloads. Omitting them keeps
+its existing internal selection behavior.</p>
+<p><code>ResizableTable</code> from <code>@renpylens/ui/data</code> accepts optional <code>sort</code> on each
+column: <code>direction</code> (<code>ascending</code> or <code>descending</code>), <code>ascendingLabel</code>,
+<code>descendingLabel</code>, and <code>onChange(direction)</code>. It renders two direct direction
+buttons and exposes <code>aria-sort</code>; the caller sorts its displayed rows and retains
+their stable keys. Omit <code>sort</code> for columns that should not be sortable.
+Set <code>variant=&quot;underline&quot;</code> for tabs with an active underline, as used in game
+details. The default <code>&quot;buttons&quot;</code> appearance remains available.</p>
+<h2 id="section-6">Python backend and lifecycle</h2>
+<p>Implement custom algorithms as a manifest-declared service registered by <code>activate(context)</code>. Generate its frontend declaration with <code>python -m renpylens_sdk types path/to/plugin --language typescript --output path/to/frontend/services.d.ts</code>, import it, and call through <code>host.services</code>. Add <code>services.call</code> to the page/window capabilities. <code>ServiceError</code> preserves <code>code</code>, <code>message</code> and <code>details</code> over both transports. No untyped custom backend dispatcher is used.</p>
+<p>For an embedded custom page, use <code>ui.pages</code> with <code>entry</code> instead of <code>content</code>. The host supplies a sandboxed iframe and binds its <code>MessageChannel</code> to the exact iframe window, instance and plugin generation. Page reload invalidates its channel; disabling/reloading a plugin revokes native resource grants, old calls and windows. Pages and windows use unique IDs across the manifest. UI settings sections, Workbench toolbar buttons and shortcuts are also runtime contributions (<code>ui.settings</code>, <code>ui.toolbar</code>, <code>ui.shortcuts</code>). All save handlers have distinct section/page identities.</p>
+<p>Use <code>host.onClose()</code>, <code>host.guardClose()</code>, and <code>host.close()</code> for native window
+closing. Keep keyboard navigation, focus states, compact windows, long text, and
+light/dark themes usable.</p>
+<h2 id="section-7">Build and package</h2>
+<p>Plain HTML and declarative pages need no frontend build. For React, copy the
+bundled development kit into your workspace, run <code>pnpm install</code> at its root,
+then run <code>pnpm --filter renpylens-react-panel-example build</code>. This workspace
+includes both public packages and does not require the application source.
+Package with the independently installed Python SDK:</p>
+<pre><code class="language-bash">python -m renpylens_sdk package path/to/my.plugin dist/my.plugin.zip
+</code></pre>
+<p>The package must contain built <code>panel/</code> assets, not <code>frontend/</code>, <code>node_modules</code>,
+source maps, caches, secrets, or development tools. Users install the ZIP from
+the Plugins page and do not need Node, pip, or a separate Python installation.</p>
+<p>The source schema is
+<a href="../protocol/plugin-ui.json"><code>protocol/plugin-ui.json</code></a>. It defines fields, pages, windows and UI context. See the <a href="../protocol/plugin.json">plugin manifest</a> and <a href="../protocol/services.json">public services and events</a> for the rest of the authoring contract.</p>
+</article></body></html>

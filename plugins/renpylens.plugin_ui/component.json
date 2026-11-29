@@ -1,0 +1,33 @@
+{
+  "id": "renpylens.plugin_ui",
+  "entrypoint": "builtin_plugins.plugin_ui:activate",
+  "provides": [
+    "plugins"
+  ],
+  "requires": [
+    "settings",
+    "store.texts",
+    "store.library",
+    "store.records",
+    "workbench",
+    "tasks",
+    "texts"
+  ],
+  "subscribes": [
+    "settings.changed",
+    "kernel.scope_stopped"
+  ],
+  "category": "core",
+  "name": "Plugin interface service",
+  "optional": false,
+  "locales": {
+    "zh_CN": {
+      "name": "插件界面服务",
+      "description": "管理插件页面、窗口和操作。"
+    }
+  },
+  "modules": [
+    "plugin_ui",
+    "plugin_ui_service"
+  ]
+}

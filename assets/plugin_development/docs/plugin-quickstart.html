@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:"><title>Your first RenpyLens plugin</title><style>:root{color-scheme:light dark;font:16px/1.75 system-ui,sans-serif;background:#f6f7fb;color:#242938}*{box-sizing:border-box}body{margin:0}a{color:#5653c7;text-underline-offset:.2em}header{display:flex;flex-wrap:wrap;gap:8px 22px;padding:18px 28px;border-bottom:1px solid #dddfea;background:white}header a{white-space:nowrap}article{max-width:920px;margin:auto;padding:28px 36px 80px}h1,h2,h3{line-height:1.4;scroll-margin-top:24px}h1{font-size:2rem}h2{margin-top:2.4em;border-bottom:1px solid #d8dbe8;padding-bottom:8px}pre{overflow:auto;padding:18px;border:1px solid #d8dbe8;border-radius:8px;background:#eceef7}code{font: .9em/1.6 ui-monospace,Consolas,monospace}p code,li code,td code{background:#e9eaf5;padding:2px 4px;border-radius:3px}table{border-collapse:collapse;width:100%;display:block;overflow:auto}th,td{border:1px solid #d8dbe8;padding:9px 13px;text-align:left}nav.contents{background:#eceef7;padding:18px 24px;border-radius:8px}nav.contents ul{columns:2;margin-bottom:0;padding-left:20px}blockquote{border-left:3px solid #7069dd;margin-left:0;padding-left:20px}img{max-width:100%}@media(max-width:650px){article{padding:20px}nav.contents ul{columns:1}header{padding:16px}}@media(prefers-color-scheme:dark){:root{background:#191c25;color:#e5e7f2}a{color:#b5adff}header{background:#222633;border-color:#383e50}h2,th,td,pre{border-color:#383e50}pre,nav.contents,p code,li code,td code{background:#252a3b}}</style></head><body><header><a href="plugin-sdk-guide.zh-CN.html">中文指南</a><a href="plugin-sdk-guide.html">English guide</a><a href="plugin-ui.html">UI SDK</a><a href="../index.en.html">Development kit</a></header><article><h1 id="section-1">Your first RenpyLens plugin</h1>
+<p><a href="plugin-quickstart.zh-CN.html">简体中文</a> · <a href="plugin-examples.html">Plugin examples</a> · <a href="plugin-sdk-guide.html">SDK guide</a> · <a href="plugin-api-reference.html">API reference</a></p>
+<p>A simple plugin needs <code>plugin.json</code> and <code>plugin.py</code>. Write code in your own directory and attach it to the running application. Python, public services and shared UI controls are supplied by RenpyLens.</p>
+<nav class="contents" aria-label="Contents"><strong>Contents</strong><ul><li><a href="#section-2">Prepare the development kit</a></li><li><a href="#section-3">Create a command that works without a game</a></li><li><a href="#section-4">Attach, edit and reload</a></li><li><a href="#section-5">Choose a template</a></li><li><a href="#section-6">Inspect capabilities and test</a></li><li><a href="#section-7">UI and dependencies</a></li><li><a href="#section-8">Package and distribute</a></li></ul></nav><h2 id="section-2">Prepare the development kit</h2>
+<p><strong>Plugins → Development docs</strong> opens the local quickstart. Follow <strong>Development kit</strong> at the top and copy the entire directory into your workspace.</p>
+<table>
+<thead>
+<tr>
+<th>Directory</th>
+<th>Contents</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>python-sdk/</code></td>
+<td>Independently installable Python SDK and CLI</td>
+</tr>
+<tr>
+<td><code>examples/</code></td>
+<td><a href="plugin-examples.html">Plugin examples</a>, from application commands to custom UI</td>
+</tr>
+<tr>
+<td><code>docs/</code></td>
+<td>Local Markdown/HTML guides and generated API reference</td>
+</tr>
+<tr>
+<td><code>packages/</code></td>
+<td>Web SDK, shared UI and prebuilt declarative renderer</td>
+</tr>
+<tr>
+<td><code>plugins/</code></td>
+<td>Full Ren’Py and RPGM tools sources</td>
+</tr>
+<tr>
+<td><code>protocol/</code></td>
+<td>Manifest, service, event, UI and capability definitions</td>
+</tr>
+</tbody></table>
+<p>In your Python 3.11+ environment, run from the kit root:</p>
+<pre><code class="language-bash">python -m pip install ./python-sdk
+python -m renpylens_sdk --help
+</code></pre>
+<p>This installs authoring tools. It does not replace the application runtime or require the application source tree.</p>
+<h2 id="section-3">Create a command that works without a game</h2>
+<pre><code class="language-bash">python -m renpylens_sdk create my-tool --id author.my-tool --template application
+python -m renpylens_sdk check my-tool
+python -m renpylens_sdk test my-tool
+</code></pre>
+<p><code>plugin.json</code> declares an application command and a Home action:</p>
+<pre><code class="language-json">{
+  &quot;id&quot;: &quot;author.my-tool&quot;,
+  &quot;name&quot;: &quot;My tool&quot;,
+  &quot;version&quot;: &quot;1.0.0&quot;,
+  &quot;requires_host&quot;: &quot;&gt;=2.0.0,&lt;3.0.0&quot;,
+  &quot;entrypoint&quot;: &quot;plugin:Plugin&quot;,
+  &quot;commands&quot;: [{&quot;id&quot;:&quot;run&quot;, &quot;name&quot;:&quot;Run&quot;, &quot;scope&quot;:&quot;application&quot;}],
+  &quot;ui&quot;: {&quot;actions&quot;:[{&quot;id&quot;:&quot;run&quot;, &quot;name&quot;:&quot;Run&quot;, &quot;placement&quot;:&quot;home&quot;, &quot;command&quot;:&quot;run&quot;}]}
+}
+</code></pre>
+<p>Implement <code>plugin.py</code>:</p>
+<pre><code class="language-python">class Plugin:
+    def run(self, command_id, context):
+        context.log(&quot;My tool is running&quot;)
+        context.progress(1, 1, &quot;Done&quot;)
+        return {&quot;done&quot;: True}
+</code></pre>
+<p><code>test_plugin.py</code> uses <code>renpylens_sdk.testing.PluginTestCase</code>. Generated types come from the manifest; run <code>types my-tool</code> after changing custom contracts.</p>
+<h2 id="section-4">Attach, edit and reload</h2>
+<p>Start RenpyLens normally, then run:</p>
+<pre><code class="language-bash">python -m renpylens_sdk doctor my-tool
+python -m renpylens_sdk dev my-tool --watch
+</code></pre>
+<p>Run the new Home button without selecting a game. The terminal shows plugin logs and lifecycle errors. Edit and save the message: <code>--watch</code> checks and reloads it. Without watching, enter <code>r</code> to reload. Enter <code>q</code> or press Ctrl+C to stop; the mount and its actions disappear while the source remains.</p>
+<p>Syntax or manifest check failures preserve the active version. Fix activation errors and reload again. Cleanup errors block further reloads and report when a restart is needed. Build custom Web frontends separately; the watcher observes generated resources.</p>
+<p>The authenticated channel binds only to localhost. CLI tools use the normal user configuration directory; pass <code>--config-dir PATH</code> to <code>doctor</code>, <code>inspect</code> and <code>dev</code> for another profile. They never launch a second application instance.</p>
+<p>An installed ID is rejected by default. Use <code>--replace</code> only for an explicit temporary replacement of a reloadable external plugin. Stopping restores the installed code and original enabled state. Development settings/data live under <code>plugin_development/&lt;id&gt;/</code> in the profile and are separate from installed settings/data.</p>
+<p>Manual installation also works: <strong>Plugins → More → Open plugins directory</strong>, add a folder containing <code>plugin.json</code>, refresh and enable. Edit the installed files and click <strong>Reload</strong>. This workflow executes the files in the installation directory.</p>
+<h2 id="section-5">Choose a template</h2>
+<p>Run <code>python -m renpylens_sdk create --help</code> to see templates for commands, translators, background tasks and web UI. To implement an existing capability, use <code>--template service --service library.media.source</code> to scaffold a cover provider.</p>
+<h2 id="section-6">Inspect capabilities and test</h2>
+<pre><code class="language-bash">python -m renpylens_sdk inspect --offline
+python -m renpylens_sdk inspect library.media.source
+python -m renpylens_sdk inspect --all
+python -m renpylens_sdk types my-tool
+python -m renpylens_sdk test my-tool
+</code></pre>
+<p><code>inspect</code> shows business services by default; <code>--all</code> includes infrastructure replacements. Online results include running providers and contract versions. <code>doctor</code> checks host compatibility, required dependency versions and resources. <code>check</code> is static; <code>test</code> executes your unittest tests, with mock services, HTTP, events, cancellation and temporary data helpers.</p>
+<p>Start with <code>context.config</code>, <code>context.session</code>, <code>context.tasks</code>, <code>context.ui</code>, <code>context.texts</code>, <code>context.translations</code> and <code>context.ocr</code>. Declare business dependencies as shown in the <a href="plugin-sdk-guide.html">full guide</a>. No whole-application configuration copying or low-level RPC handling is needed.</p>
+<table>
+<thead>
+<tr>
+<th>Symptom</th>
+<th>Next action</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>No running application</td>
+<td>Start RenpyLens; verify the profile and <code>--config-dir</code></td>
+</tr>
+<tr>
+<td><code>PLUGIN_CONFLICT</code></td>
+<td>Stop the other mount or explicitly use <code>--replace</code></td>
+</tr>
+<tr>
+<td><code>UNDECLARED_DEPENDENCY</code></td>
+<td>Add the service to <code>requires</code>, or <code>optional_requires</code> for an optional source</td>
+</tr>
+<tr>
+<td>Provider absent/incompatible</td>
+<td>Inspect live providers, enable one or correct the version range</td>
+</tr>
+<tr>
+<td><code>CONTEXT_REQUIRED</code></td>
+<td>Select a game/text, or declare independent commands as application scope</td>
+</tr>
+<tr>
+<td>Loading failure</td>
+<td>Read terminal file/line and call chain, fix and reload</td>
+</tr>
+<tr>
+<td>Imports work only in tests</td>
+<td>Bundle extra packages in the plugin’s <code>vendor/</code> directory</td>
+</tr>
+</tbody></table>
+<h2 id="section-7">UI and dependencies</h2>
+<p>Declarative panels reuse host controls. For React, run <code>pnpm install</code> at the kit root, followed by <code>pnpm --filter renpylens-react-panel-example build</code>. This writes <code>panel/</code>; attach that example with <code>dev</code>. The kit is an independent workspace.</p>
+<p>Python standard library, <code>renpylens_sdk</code> and <code>httpx</code> are available. Bundle other pure-Python packages in <code>vendor/</code>, which the plugin runner loads automatically:</p>
+<pre><code class="language-bash">python -m pip install --target my-tool/vendor some-package
+</code></pre>
+<p>Native dependencies must match the runtime platform, architecture and Python ABI. Recipients do not run pip.</p>
+<h2 id="section-8">Package and distribute</h2>
+<pre><code class="language-bash">python -m renpylens_sdk check my-tool
+python -m renpylens_sdk test my-tool
+python -m renpylens_sdk package my-tool dist/my-tool.zip
+</code></pre>
+<p>Packaging includes code, resources, <code>vendor/</code> and built UI, excluding frontend dependency trees, virtual environments and caches. Recipients choose <strong>Install plugin</strong>, read instructions, configure and enable. New installations are disabled by default.</p>
+<p><strong>Stop development</strong> removes only the mount. <strong>Uninstall</strong> deletes installed files and local changes but preserves settings and separate data. Reinstalled plugins remain disabled.</p>
+</article></body></html>

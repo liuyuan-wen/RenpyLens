@@ -1,0 +1,46 @@
+{
+  "id": "renpylens.application",
+  "entrypoint": "builtin_plugins.app_activation:application",
+  "provides": [
+    "application"
+  ],
+  "requires": [
+    "settings",
+    "store.texts",
+    "store.library",
+    "store.records",
+    "engines",
+    "translation.batch",
+    "session",
+    "translation.live",
+    "tasks",
+    "workbench",
+    "texts",
+    "translation",
+    "library",
+    "plugins"
+  ],
+  "subscribes": [
+    "settings.changed",
+    "engines.packet",
+    "session.status",
+    "session.selected"
+  ],
+  "category": "core",
+  "name": "Application session",
+  "optional": false,
+  "locales": {
+    "zh_CN": {
+      "name": "应用会话",
+      "description": "协调桌面状态和启动恢复。"
+    }
+  },
+  "modules": [
+    "app_activation",
+    "application"
+  ],
+  "optional_requires": [
+    "ocr",
+    "overlay"
+  ]
+}

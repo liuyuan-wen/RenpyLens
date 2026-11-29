@@ -4,41 +4,15 @@
 from __future__ import annotations
 
 import argparse
-import ast
 import io
 import json
 import pickle
-import re
 import sys
-import tokenize
 import zlib
 from dataclasses import asdict, dataclass
+from renpylens_sdk.renpy_source import _tokenize
+from renpylens_sdk.contracts import ServiceError
 from pathlib import Path
-from typing import Iterable
-
-
-_CHARACTER_CLASSES = {
-    "Character",
-    "DynamicCharacter",
-    "ADVCharacter",
-    "NVLCharacter",
-}
-_IGNORED_TOKEN_TYPES = {
-    tokenize.ENCODING,
-    tokenize.INDENT,
-    tokenize.DEDENT,
-    tokenize.NEWLINE,
-    tokenize.NL,
-}
-_CONSTANT_ASSIGNMENT_RE = re.compile(
-    r"(?m)^\s*(?:define|default)\s+([A-Za-z_]\w*)\s*=\s*(.+?)\s*$"
-)
-_ASSIGNMENT_PREFIX_RE = re.compile(
-    r"(?:(?:define|default)\s+)?([A-Za-z_]\w*)\s*=\s*(?:[A-Za-z_]\w*\s*\.\s*)*$"
-)
-_INTERPOLATION_RE = re.compile(
-    r"(?<!\[)\[([A-Za-z_]\w*)(?:![^\]:]+)?(?::[^\]]*)?\]"
-)
 
 
 class CharacterExtractionError(ValueError):
@@ -109,6 +83,7 @@ def _read_rpa_sources(
     path: Path,
     source_prefix: str = "",
     include_translations: bool = False,
+    check=lambda: None,
 ) -> list[_SourceFile]:
     try:
         archive_size = path.stat().st_size
@@ -132,6 +107,7 @@ def _read_rpa_sources(
 
             result: list[_SourceFile] = []
             for raw_name, raw_segments in index.items():
+                check()
                 internal_name = _archive_name(raw_name).replace("\\", "/")
                 lower_name = internal_name.lower()
                 if not lower_name.endswith(".rpy"):
@@ -145,6 +121,7 @@ def _read_rpa_sources(
 
                 chunks: list[bytes] = []
                 for raw_segment in raw_segments:
+                    check()
                     if not isinstance(raw_segment, (list, tuple)) or len(raw_segment) < 2:
                         raise CharacterExtractionError(
                             f"invalid entry for {internal_name} in {path}"
@@ -173,13 +150,14 @@ def _is_translation_path(relative_path: Path) -> bool:
     return "tl" in lowered
 
 
-def _collect_sources(path: Path, include_translations: bool) -> list[_SourceFile]:
+def _collect_sources(path: Path, include_translations: bool, check=lambda: None) -> list[_SourceFile]:
+    check()
     if path.is_file():
         suffix = path.suffix.lower()
         if suffix == ".rpy":
             return [_SourceFile(path.name, _decode_source(path.read_bytes()))]
         if suffix == ".rpa":
-            return _read_rpa_sources(path, include_translations=include_translations)
+            return _read_rpa_sources(path, include_translations=include_translations, check=check)
         raise CharacterExtractionError("input must be an .rpy file, an .rpa file, or a directory")
 
     if not path.is_dir():
@@ -187,12 +165,14 @@ def _collect_sources(path: Path, include_translations: bool) -> list[_SourceFile
 
     scan_root = path / "game" if (path / "game").is_dir() else path
     result: list[_SourceFile] = []
-    for source_path in sorted(scan_root.rglob("*.rpy")):
+    for source_path in scan_root.rglob("*.rpy"):
+        check()
         relative = source_path.relative_to(scan_root)
         if not include_translations and _is_translation_path(relative):
             continue
         result.append(_SourceFile(relative.as_posix(), _decode_source(source_path.read_bytes())))
-    for archive_path in sorted(scan_root.rglob("*.rpa")):
+    for archive_path in scan_root.rglob("*.rpa"):
+        check()
         relative = archive_path.relative_to(scan_root)
         prefix = relative.parent.as_posix()
         if prefix == ".":
@@ -203,299 +183,60 @@ def _collect_sources(path: Path, include_translations: bool) -> list[_SourceFile
             _read_rpa_sources(
                 archive_path,
                 source_prefix=prefix,
-                include_translations=include_translations,
+                include_translations=include_translations, check=check,
             )
         )
     return result
 
 
-def _static_string(node: ast.AST, constants: dict[str, str]) -> str | None:
-    if isinstance(node, ast.Constant):
-        return node.value if isinstance(node.value, str) else None
-    if isinstance(node, ast.Name):
-        return constants.get(node.id)
-    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
-        left = _static_string(node.left, constants)
-        right = _static_string(node.right, constants)
-        return left + right if left is not None and right is not None else None
-    if isinstance(node, ast.JoinedStr):
-        parts: list[str] = []
-        for value in node.values:
-            if not isinstance(value, ast.Constant) or not isinstance(value.value, str):
-                return None
-            parts.append(value.value)
-        return "".join(parts)
-    if isinstance(node, ast.Call) and node.args:
-        function_name = ""
-        if isinstance(node.func, ast.Name):
-            function_name = node.func.id
-        elif isinstance(node.func, ast.Attribute):
-            function_name = node.func.attr
-        if function_name in {"_", "__", "translate_string"}:
-            return _static_string(node.args[0], constants)
-    return None
+def _source_revision(path):
+    paths = [path] if path.is_file() else [value for value in path.rglob('*')
+        if value.is_file() and value.suffix.lower() in ('.rpy', '.rpa')]
+    return [(str(value), value.stat().st_mtime_ns, value.stat().st_size) for value in sorted(paths)]
 
 
-def _collect_constants(sources: Iterable[_SourceFile]) -> dict[str, str]:
-    expressions: dict[str, ast.AST] = {}
-    for source in sources:
-        for match in _CONSTANT_ASSIGNMENT_RE.finditer(source.text):
-            try:
-                expressions[match.group(1)] = ast.parse(match.group(2), mode="eval").body
-            except SyntaxError:
-                continue
-
-    constants: dict[str, str] = {}
-    pending = dict(expressions)
-    while pending:
-        changed = False
-        for variable, expression in list(pending.items()):
-            value = _static_string(expression, constants)
-            if value is not None:
-                constants[variable] = value
-                del pending[variable]
-                changed = True
-        if not changed:
-            break
-    return constants
-
-
-def _line_offsets(text: str) -> list[int]:
-    offsets = [0]
-    for match in re.finditer("\n", text):
-        offsets.append(match.end())
-    return offsets
-
-
-def _absolute_offset(offsets: list[int], position: tuple[int, int]) -> int:
-    row, column = position
-    return offsets[row - 1] + column
-
-
-def _find_closing_parenthesis(text: str, opening: int) -> int | None:
-    depth = 0
-    quote = ""
-    triple = False
-    escaped = False
-    comment = False
-    index = opening
-    while index < len(text):
-        char = text[index]
-        if comment:
-            if char == "\n":
-                comment = False
-            index += 1
-            continue
-        if quote:
-            if escaped:
-                escaped = False
-            elif char == "\\":
-                escaped = True
-            elif triple and text.startswith(quote * 3, index):
-                quote = ""
-                triple = False
-                index += 2
-            elif not triple and char == quote:
-                quote = ""
-            index += 1
-            continue
-        if char == "#":
-            comment = True
-        elif char in {"'", '"'}:
-            quote = char
-            triple = text.startswith(char * 3, index)
-            if triple:
-                index += 2
-        elif char == "(":
-            depth += 1
-        elif char == ")":
-            depth -= 1
-            if depth == 0:
-                return index
-        index += 1
-    return None
-
-
-def _tokenize(text: str) -> list[tokenize.TokenInfo]:
-    tokens: list[tokenize.TokenInfo] = []
-    generator = tokenize.generate_tokens(io.StringIO(text).readline)
-    try:
-        tokens.extend(generator)
-    except (IndentationError, tokenize.TokenError):
-        pass
-    return tokens
-
-
-def _previous_significant(tokens: list[tokenize.TokenInfo], index: int):
-    for token in reversed(tokens[:index]):
-        if token.type not in _IGNORED_TOKEN_TYPES and token.type != tokenize.COMMENT:
-            return token
-    return None
-
-
-def _next_significant(tokens: list[tokenize.TokenInfo], index: int):
-    for token in tokens[index + 1 :]:
-        if token.type not in _IGNORED_TOKEN_TYPES and token.type != tokenize.COMMENT:
-            return token
-    return None
-
-
-def _resolve_interpolation(value: str, constants: dict[str, str]) -> tuple[str, bool]:
-    dynamic = False
-
-    def replace(match: re.Match) -> str:
-        nonlocal dynamic
-        dynamic = True
-        return constants.get(match.group(1), match.group(0))
-
-    return _INTERPOLATION_RE.sub(replace, value), dynamic
-
-
-def _variable_before_call(text: str, absolute_call: int) -> str:
-    line_start = text.rfind("\n", 0, absolute_call) + 1
-    prefix = text[line_start:absolute_call]
-    match = _ASSIGNMENT_PREFIX_RE.search(prefix)
-    return match.group(1) if match else ""
-
-
-def _definitions_from_source(
-    source: _SourceFile,
-    constants: dict[str, str],
-) -> list[CharacterDefinition]:
-    text = source.text
-    offsets = _line_offsets(text)
-    tokens = _tokenize(text)
-    result: list[CharacterDefinition] = []
-
-    for index, token in enumerate(tokens):
-        if token.type != tokenize.NAME or token.string not in _CHARACTER_CLASSES:
-            continue
-        previous = _previous_significant(tokens, index)
-        if previous and previous.type == tokenize.NAME and previous.string in {"def", "class"}:
-            continue
-        following = _next_significant(tokens, index)
-        if following is None or following.type != tokenize.OP or following.string != "(":
-            continue
-
-        opening = _absolute_offset(offsets, following.start)
-        closing = _find_closing_parenthesis(text, opening)
-        if closing is None:
-            continue
-        arguments = text[opening + 1 : closing]
-        try:
-            call = ast.parse(f"_character({arguments})", mode="eval").body
-        except SyntaxError:
-            continue
-
-        name_node = call.args[0] if call.args else None
-        if name_node is None:
-            for keyword in call.keywords:
-                if keyword.arg == "name":
-                    name_node = keyword.value
-                    break
-        if name_node is None or (
-            isinstance(name_node, ast.Constant) and name_node.value is None
-        ):
-            continue
-
-        expression = ast.get_source_segment(f"_character({arguments})", name_node) or ""
-        value = _static_string(name_node, constants)
-        dynamic = token.string == "DynamicCharacter" or any(
-            keyword.arg == "dynamic" and isinstance(keyword.value, ast.Constant)
-            and keyword.value.value is True for keyword in call.keywords
-        )
-        if dynamic and value is not None:
-            try:
-                value = _static_string(ast.parse(value, mode="eval").body, constants)
-            except SyntaxError:
-                value = None
-        # Character applies name affixes before displaying the label.
-        for keyword in call.keywords:
-            if keyword.arg in {"who_prefix", "who_suffix"} and value is not None:
-                affix = _static_string(keyword.value, constants)
-                if affix is None:
-                    value = None
-                elif keyword.arg == "who_prefix":
-                    value = affix + value
-                else:
-                    value += affix
-        if value is not None:
-            value, interpolated = _resolve_interpolation(value, constants)
-            dynamic = dynamic or interpolated
-            # Attribute/index expressions also require runtime state.
-            unresolved = re.search(r"(?<!\[)\[(?!\[)[^\]]+\]", value)
-            dynamic = dynamic or bool(unresolved)
-            value = re.sub(r"\{[^{}]*\}", "", value).replace("[[", "[").strip()
-            if unresolved or not value:
-                value = None
-
-        absolute_call = _absolute_offset(offsets, token.start)
-        result.append(
-            CharacterDefinition(
-                name=value,
-                expression=expression.strip(),
-                variable=_variable_before_call(text, absolute_call),
-                character_class=token.string,
-                source=source.name,
-                line=token.start[0],
-                dynamic=dynamic,
-            )
-        )
+def _scan(path, include_translations, check, names_policy, kind):
+    from renpylens_sdk.automatic_names import NamesPolicy
+    from renpylens_sdk.contracts import ServiceError
+    policy = names_policy or NamesPolicy()
+    if not policy.available:
+        return []
+    token = policy.capture()
+    path = Path(path).expanduser().resolve()
+    revision = _source_revision(path)
+    sources = _collect_sources(path, include_translations, check)
+    def current():
+        check()
+        if _source_revision(path) != revision:
+            raise ServiceError('SCOPE_EXPIRED', 'Static source files changed during scan')
+    current()
+    result = policy.static_scan([asdict(source) for source in sources], kind, check=check, token=token)
+    current()
     return result
 
 
-def extract_character_definitions(
-    path: str | Path,
-    *,
-    include_translations: bool = False,
-) -> list[CharacterDefinition]:
-    """Return all statically discoverable name-bearing Character calls.
-
-    ``path`` may point to one ``.rpy`` file, one RPA-2.0/RPA-3.0 ``.rpa``
-    archive, a Ren'Py ``game`` directory, or a game root containing ``game``.
-    Compiled ``.rpyc`` files are intentionally ignored.
-    """
-
-    input_path = Path(path).expanduser().resolve()
-    sources = _collect_sources(input_path, include_translations)
-    constants = _collect_constants(sources)
-    definitions: list[CharacterDefinition] = []
-    for source in sources:
-        definitions.extend(_definitions_from_source(source, constants))
-    return definitions
+def extract_character_definitions(path: str | Path, *, include_translations=False, check=lambda:None, names_policy=None):
+    """Read supported source containers and stream frozen sources to native discovery."""
+    return [CharacterDefinition(**row) for row in _scan(path,include_translations,check,names_policy,'definitions')]
 
 
-def scan_character_profiles(path: str | Path) -> list[dict[str, str]]:
-    """Prepare game-local profiles without choosing between conflicting definitions."""
-    candidates: dict[str, set[str]] = {}
-    for definition in extract_character_definitions(path):
-        name = definition.name or ""
-        if not name and not definition.dynamic:
-            try:
-                if ast.literal_eval(definition.expression) in (None, ""):
-                    continue
-            except (ValueError, SyntaxError):
-                pass
-        key = definition.variable or ("name:" + name if name else "")
-        if key:
-            candidates.setdefault(key, set()).add(name)
-    return [
-        {"character_id": key, "who": next(iter(names)) if len(names) == 1 else ""}
-        for key, names in candidates.items()
-    ]
+def scan_character_profiles(path: str | Path, *, check=lambda:None, names_policy=None):
+    """Return native discovery plans; missing policy never creates automatic records."""
+    return _scan(path,False,check,names_policy,'profiles')
 
 
 def extract_character_names(
     path: str | Path,
     *,
     include_translations: bool = False,
+    names_policy=None,
 ) -> list[str]:
     """Return unique resolved display names, preserving source order."""
 
     names: list[str] = []
     seen: set[str] = set()
     for definition in extract_character_definitions(
-        path, include_translations=include_translations
+        path, include_translations=include_translations, names_policy=names_policy
     ):
         if definition.name is None or definition.name in seen:
             continue
@@ -509,6 +250,7 @@ def _main(argv: list[str] | None = None) -> int:
         description="Extract character names from Ren'Py .rpy/.rpa files."
     )
     parser.add_argument("path", help=".rpy/.rpa file, game directory, or game root")
+    parser.add_argument('--native-plugin-dir', type=Path, help='compiled automatic-names plugin directory')
     parser.add_argument(
         "--include-translations",
         action="store_true",
@@ -520,13 +262,21 @@ def _main(argv: list[str] | None = None) -> int:
         help="output definitions with source locations as JSON",
     )
     args = parser.parse_args(argv)
+    session = None
     try:
+        from core.automatic_names import StandaloneNames
+        session = StandaloneNames(args.native_plugin_dir)
         definitions = extract_character_definitions(
             args.path,
             include_translations=args.include_translations,
+            names_policy=session.policy,
         )
-    except CharacterExtractionError as exc:
+        if not session.policy.available:
+            raise CharacterExtractionError('Automatic names native service stopped during scan')
+    except (CharacterExtractionError, ServiceError, RuntimeError, OSError) as exc:
         parser.error(str(exc))
+    finally:
+        if session is not None: session.close()
 
     if args.json:
         print(json.dumps([asdict(item) for item in definitions], ensure_ascii=False, indent=2))

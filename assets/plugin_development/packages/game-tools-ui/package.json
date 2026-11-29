@@ -1,0 +1,15 @@
+{
+  "name": "@renpylens-tools/settings-ui",
+  "private": true,
+  "type": "module",
+  "exports": "./Settings.tsx",
+  "dependencies": {
+    "@renpylens/ui": "workspace:*",
+    "@renpylens/web-sdk": "workspace:*",
+    "lucide-react": "^0.468.0",
+    "react": "^19.2.0"
+  },
+  "devDependencies": {
+    "@types/react": "^19.2.2"
+  }
+}

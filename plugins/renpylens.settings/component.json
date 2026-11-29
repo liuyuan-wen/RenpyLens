@@ -1,0 +1,29 @@
+{
+  "id": "renpylens.settings",
+  "entrypoint": "builtin_plugins.settings:activate",
+  "provides": [
+    "settings"
+  ],
+  "requires": [
+    "kernel.configuration"
+  ],
+  "subscribes": [
+    "settings.changed"
+  ],
+  "optional_requires": [
+    "builtin.channel"
+  ],
+  "category": "core",
+  "name": "Settings service",
+  "optional": false,
+  "locales": {
+    "zh_CN": {
+      "name": "设置服务",
+      "description": "保存并同步应用设置。"
+    }
+  },
+  "modules": [
+    "settings",
+    "settings_service"
+  ]
+}

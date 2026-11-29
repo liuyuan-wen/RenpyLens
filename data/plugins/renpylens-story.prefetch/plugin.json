@@ -1,0 +1,70 @@
+{
+  "id": "renpylens-story.prefetch",
+  "name": "Advanced Story Prefetching",
+  "version": "1.0.0",
+  "description": "Future dialogue, route context and continuous translation buffers.",
+  "entrypoint": "rl_story_prefetch:Plugin",
+  "services": {
+    "provides": {
+      "translation.prefetch": {}
+    },
+    "optional_requires": {
+      "settings": ">=1.0.0,<2.0.0"
+    },
+    "requires": {
+      "membership.features": ">=1.0.0,<2.0.0"
+    }
+  },
+  "usage": "Set how many future lines to prepare in Translation settings. Zero turns prefetch off.",
+  "locales": {
+    "en_US": {
+      "name": "Advanced Story Prefetching",
+      "description": "Prepare future dialogue and preserve route context to reduce reading delays.",
+      "usage": "Set how many future lines to prepare in Translation settings. Zero turns prefetch off."
+    },
+    "zh_CN": {
+      "name": "高级剧情预取",
+      "description": "提前准备后文并保留路线语境，减少连续阅读和选择后的等待。",
+      "usage": "在翻译设置中调整预取条数，设为 0 可关闭预取。"
+    },
+    "zh_TW": {
+      "name": "進階劇情預取",
+      "description": "提前準備後文並保留路線語境，減少連續閱讀和選擇後的等待。",
+      "usage": "在翻譯設定中調整預取條數，設為 0 可關閉預取。"
+    },
+    "ja_JP": {
+      "name": "高度なストーリー先読み",
+      "description": "後続の台詞とルートの文脈を準備し、読み進める際の待ち時間を減らします。",
+      "usage": "翻訳設定で先読み件数を調整します。0 にすると先読みを停止します。"
+    },
+    "ko_KR": {
+      "name": "고급 스토리 미리 읽기",
+      "description": "다음 대사와 경로 문맥을 준비하여 읽거나 선택한 뒤의 대기 시간을 줄입니다.",
+      "usage": "번역 설정에서 미리 읽을 줄 수를 조절합니다. 0이면 미리 읽기를 끕니다."
+    },
+    "ru_RU": {
+      "name": "Расширенная предзагрузка сюжета",
+      "description": "Подготавливает будущие реплики и сохраняет контекст маршрута, сокращая ожидание.",
+      "usage": "Задайте число будущих реплик в настройках перевода. Значение 0 отключает предзагрузку."
+    }
+  },
+  "native_guests": [
+    {
+      "service": "translation.prefetch",
+      "kind": "renpy-guest",
+      "root": "native/renpy"
+    },
+    {
+      "service": "translation.prefetch",
+      "kind": "nwjs-guest",
+      "root": "native/nwjs"
+    }
+  ],
+  "platforms": [
+    "windows-x64"
+  ],
+  "runtime": {
+    "kind": "python",
+    "python_abi": "cp312"
+  }
+}

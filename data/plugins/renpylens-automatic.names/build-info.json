@@ -1,0 +1,16 @@
+{
+  "plugin_id": "renpylens-automatic.names",
+  "python": "3.12.12",
+  "platform": "windows-x64",
+  "cython": "3.2.4",
+  "source_sha256": "b9897fca1230598aac5d12b6ab58cc588163be1a096f9347e0fa110e54acc3a9",
+  "binary_sha256": "89979273acdebb54bd7ab7ce157fef346f38c9a5254332534e03b2fe4148f120",
+  "binary": "rl_automatic_names.cp312-win_amd64.pyd",
+  "source_inputs": {
+    "rl_automatic_names.pyx": "84deff454139a17d50f28cee6381bc26cb8eae621bb86ca1e58e06026340322c",
+    "../feature_access.pxi": "adc21afdbb3b9b9d487d0edc2075ab55a2aaa1e42651d6a98ff86bccc25fe092",
+    "../../src/renpylens_sdk/feature_access.py": "2140eac10686f086cb1fedb4f22d8615f55349002b782a864da9b702686fe8e3",
+    "rl_automatic_names.py": "524f9b4ebd336136fd2f81a9f104e119d1bee47b6f9aea1c7ab7369476783ef5",
+    "source_entity_protocol.pxi": "023617ef146f87352ca2e7d6f64970dec7a775de61d46bfb5264840c5dc0576b"
+  }
+}

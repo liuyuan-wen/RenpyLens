@@ -1,0 +1,23 @@
+{
+  "id": "renpylens.ui.settings",
+  "requires": [
+    "settings"
+  ],
+  "contributions": {
+    "pages": [
+      {
+        "id": "application",
+        "renderer": "application"
+      }
+    ]
+  },
+  "category": "core",
+  "name": "Application settings page",
+  "optional": true,
+  "locales": {
+    "zh_CN": {
+      "name": "应用设置页面",
+      "description": "调整外观、快捷键和应用选项。"
+    }
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "name": "@renpylens-tools/rpgmaker-ui",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "vite build",
+    "check": "tsc --noEmit --jsx react-jsx --moduleResolution bundler --module esnext --target es2022 --skipLibCheck --esModuleInterop --lib es2022,dom main.tsx --resolveJsonModule"
+  },
+  "dependencies": {
+    "@renpylens-tools/settings-ui": "workspace:*",
+    "@renpylens/web-sdk": "workspace:*",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0"
+  },
+  "devDependencies": {
+    "@types/react": "^19.2.2",
+    "@types/react-dom": "^19.2.2",
+    "typescript": "^5.9.3",
+    "vite": "^7.1.10"
+  }
+}
