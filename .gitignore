@@ -80,7 +80,6 @@
 !/pnpm-workspace.yaml
 !/pnpm-lock.yaml
 !/requirements-core.txt
-!/requirements-overlay.txt
 !/requirements-build.txt
 !/requirements-native-build.txt
 !/pyproject.toml

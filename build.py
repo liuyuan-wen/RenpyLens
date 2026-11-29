@@ -150,7 +150,7 @@ def build_exe():
         return 1
     if probe.returncode:
         print("[ERROR] 所选 Python 环境缺少 PyInstaller，请先安装依赖：")
-        print(f'"{python_exe}" -m pip install -r requirements.txt')
+        print(f'"{python_exe}" -m pip install -r requirements-build.txt')
         return 1
 
     # 获取版本号
