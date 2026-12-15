@@ -1695,6 +1695,8 @@
   "desktop.update.download_full": "下载完整包",
   "desktop.update.resume": "继续下载",
   "desktop.update.restart": "重启并更新",
+  "desktop.update.update_now": "立即更新",
+  "desktop.update.later": "稍后再说",
   "desktop.update.progress": "更新下载进度",
   "desktop.update.bytes": "已下载 {received} / {total}",
   "desktop.update.ready": "{version} 已就绪，可以安装。",

@@ -1695,6 +1695,8 @@
   "desktop.update.download_full": "Download full package",
   "desktop.update.resume": "Resume download",
   "desktop.update.restart": "Restart and update",
+  "desktop.update.update_now": "Update now",
+  "desktop.update.later": "Later",
   "desktop.update.progress": "Update download progress",
   "desktop.update.bytes": "{received} of {total}",
   "desktop.update.ready": "{version} is ready to install.",

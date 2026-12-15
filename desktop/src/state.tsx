@@ -32,6 +32,7 @@ export function useDailyQuota() {
 }
 export type UpdateStatus = CommandResults["updates.status"];
 export const updateStatusKey = ["desktop-update-status"];
+export const updateOfferKey = ["desktop-update-offer"];
 export function mergeUpdateStatus(query: QueryClient, status: UpdateStatus) {
   query.setQueryData<UpdateStatus>(updateStatusKey, old =>
     old && old.seq > status.seq ? old : { ...status, last_result: status.last_result ?? old?.last_result });

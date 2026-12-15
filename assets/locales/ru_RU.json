@@ -1013,6 +1013,8 @@
     "desktop.update.download_full": "Скачать полный пакет",
     "desktop.update.resume": "Продолжить загрузку",
     "desktop.update.restart": "Перезапустить и обновить",
+    "desktop.update.update_now": "Обновить сейчас",
+    "desktop.update.later": "Позже",
     "desktop.update.progress": "Ход загрузки обновления",
     "desktop.update.bytes": "Загружено {received} из {total}",
     "desktop.update.ready": "Версия {version} готова к установке.",

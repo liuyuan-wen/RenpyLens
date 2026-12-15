@@ -58,6 +58,7 @@ import {
 import "./styles.css";
 import { DailyQuotaNotice } from "./components/DailyQuotaNotice";
 import { BuiltinExpiryDialog, useBuiltinExpiry } from "./components/BuiltinExpiryDialog";
+import { StartupUpdateDialog, useStartupUpdate } from "./components/StartupUpdateDialog";
 
 const query = new QueryClient({
   defaultOptions: {
@@ -148,6 +149,7 @@ function App() {
     [],
   );
   const expiry = useBuiltinExpiry(data, separate);
+  const startupUpdate = useStartupUpdate(data, separate);
   useCoreEvents(disconnect, notify, expiry.onExpired);
   const trayChecked = useRef(false);
   useEffect(() => {
@@ -636,6 +638,7 @@ function App() {
       </div>
       <BuiltinExpiryDialog open={expiry.open} onClose={expiry.close}
         onServices={() => openTranslationServices.current()} />
+      <StartupUpdateDialog open={startupUpdate.open && !expiry.open} onClose={startupUpdate.close} />
       {(notification || (!separate && !settingsRecoveryDismissed && data.settings_recovery)) && (
         <div className="notification" role="status">
           <span className="feedback-message">

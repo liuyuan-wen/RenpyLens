@@ -1014,6 +1014,8 @@
     "desktop.update.download_full": "完全パッケージをダウンロード",
     "desktop.update.resume": "ダウンロードを再開",
     "desktop.update.restart": "再起動して更新",
+    "desktop.update.update_now": "今すぐ更新",
+    "desktop.update.later": "あとで",
     "desktop.update.progress": "更新のダウンロード状況",
     "desktop.update.bytes": "{received} / {total} ダウンロード済み",
     "desktop.update.ready": "{version} をインストールできます。",

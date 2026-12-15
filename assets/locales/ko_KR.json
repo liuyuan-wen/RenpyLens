@@ -1013,6 +1013,8 @@
     "desktop.update.download_full": "전체 패키지 다운로드",
     "desktop.update.resume": "다운로드 재개",
     "desktop.update.restart": "다시 시작하고 업데이트",
+    "desktop.update.update_now": "지금 업데이트",
+    "desktop.update.later": "나중에",
     "desktop.update.progress": "업데이트 다운로드 진행률",
     "desktop.update.bytes": "{total} 중 {received} 다운로드",
     "desktop.update.ready": "{version} 설치 준비가 완료되었습니다.",

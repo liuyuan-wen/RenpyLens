@@ -820,6 +820,8 @@
     "desktop.update.download_full": "下載完整包",
     "desktop.update.resume": "繼續下載",
     "desktop.update.restart": "重新啟動並更新",
+    "desktop.update.update_now": "立即更新",
+    "desktop.update.later": "稍後再說",
     "desktop.update.progress": "更新下載進度",
     "desktop.update.bytes": "已下載 {received} / {total}",
     "desktop.update.ready": "{version} 已就緒，可以安裝。",

@@ -5,7 +5,7 @@ import { UpdateApplyContext } from "../../../desktop/src/useDesktopClose";
 import { ArrowUpRight, Check, RefreshCw } from "lucide-react";
 import { call, native, updateReason } from "../../../desktop/src/api";
 import { DISCORD_URL } from "../../../desktop/src/links";
-import { useApplication, useText, useUpdateStatus, mergeUpdateStatus } from "../../../desktop/src/state";
+import { useApplication, useText, useUpdateStatus, mergeUpdateStatus, updateOfferKey } from "../../../desktop/src/state";
 import {
   PageHeader,
   Group,
@@ -27,7 +27,6 @@ import {
 } from "../../../desktop/src/ui";
 import Logs from "../../../desktop/src/pages/Logs";
 import logo from "../../../assets/icon.png";
-import { OpenConfigDirectoryButton } from "../../../desktop/src/components/OpenConfigDirectoryButton";
 export default function Information({ page }: { page: string }) {
   const [error, setError] = useState("");
   const t = useText(),
@@ -84,9 +83,6 @@ export default function Information({ page }: { page: string }) {
             </Field>
           )}
         </Group>
-        <div className="about-actions">
-          <OpenConfigDirectoryButton onError={setError} />
-        </div>
         <OnlineUpdate />
         {error && <ErrorState message={error} />}
         <p className="about-signoff muted">{t("settings.enjoy")}</p>
@@ -103,13 +99,14 @@ export function formatUpdateSize(bytes: number, locale = "en-US") {
 function OnlineUpdate() {
   const t = useText(), {data} = useApplication(), query = useQueryClient();
   const status = useUpdateStatus().data;
-  const {data: offer} = useQuery<Offer>({queryKey: ["desktop-update-offer"], queryFn:()=>call("updates.online_check"), enabled: false});
+  const {data: offer} = useQuery<Offer>({queryKey: updateOfferKey, queryFn:()=>call("updates.online_check"), enabled: false});
   const applyUpdate = useContext(UpdateApplyContext);
   const [checking,setChecking] = useState(false), [pending,setPending] = useState(false);
   const [selected,setSelected] = useState<"patch" | "full">(), [error,setError] = useState("");
   const active = status && ["downloading","verifying","staging","cancelling","applying"].includes(status.phase);
   const ready = status?.phase === "ready";
-  const reason = error || (status?.reason === "cancelled" ? undefined : status?.reason) || offer?.reason;
+  const offerReason = offer?.status === "current" ? undefined : offer?.reason;
+  const reason = error || (status?.reason === "cancelled" ? undefined : status?.reason) || offerReason;
   const kind = selected ?? status?.kind ?? offer?.preferred_kind ?? "full";
   const summary = (offer?.notes_summary?.[data?.locale || ""] ?? offer?.notes_summary?.default ?? "").slice(0,4096);
   const size = (value:number) => formatUpdateSize(value, data?.locale);
@@ -119,7 +116,7 @@ function OnlineUpdate() {
   };
   const check = async () => {
     setChecking(true);setError("");
-    try {const value=await call("updates.online_check");query.setQueryData(["desktop-update-offer"],value);setSelected(value.preferred_kind);}
+    try {const value=await call("updates.online_check");query.setQueryData(updateOfferKey,value);setSelected(value.preferred_kind);}
     catch(error){setError(updateReason(error));}finally{setChecking(false);}
   };
   const start = (choice: "patch" | "full") => run(async()=>{
@@ -130,37 +127,48 @@ function OnlineUpdate() {
   const reasonKey = `desktop.update.reason.${reason}`;
   const reasonText = reason && (t(reasonKey) !== reasonKey ? t(reasonKey) :
     reason === t("desktop.close.save_failed") ? reason : t("desktop.update.reason.unknown"));
+  const showManual = Boolean(
+    (offer && offer.status !== "current") || reason || status?.last_result
+  );
+  const statusLine = ready
+    ? t("desktop.update.ready", { version: status.target_version || "" })
+    : offer && (offer.target_version || offer.status === "current")
+      ? t(offer.status === "current" ? "desktop.update_current" : "desktop.update_available", { version: offer.target_version || offer.current_version })
+      : data?.version || "";
   return <Group title={t("desktop.update.title")}>
     <div className="online-update">
-      <div className="about-actions">
-        <Button onClick={()=>void check()} disabled={checking || pending || Boolean(active) || ready} aria-busy={checking}>
-          <RefreshCw size={14} className={checking ? "spin" : undefined}/>{t(checking ? "desktop.update.checking" : "desktop.check_updates")}
-        </Button>
-        {(offer || reason || status?.last_result) && <Button variant="ghost" onClick={()=>void run(()=>native.open(offer?.release_url || "https://github.com/liuyuan-wen/RenpyLens/releases/latest"))}>
-          {t("desktop.update.manual")}<ArrowUpRight size={14}/>
-        </Button>}
+      <div className="update-header">
+        <p role="status" className={offer || ready ? undefined : "muted"}>{statusLine}</p>
+        <div className="about-actions">
+          <Button onClick={()=>void check()} disabled={checking || pending || Boolean(active) || ready} aria-busy={checking}>
+            <RefreshCw size={14} className={checking ? "spin" : undefined}/>{t(checking ? "desktop.update.checking" : "desktop.check_updates")}
+          </Button>
+          {showManual && <Button variant="ghost" onClick={()=>void run(()=>native.open(offer?.release_url || "https://github.com/liuyuan-wen/RenpyLens/releases/latest"))}>
+            {t("desktop.update.manual")}<ArrowUpRight size={14}/>
+          </Button>}
+          {ready && <Button variant="primary" disabled={pending || !applyUpdate} onClick={()=>void run(()=>applyUpdate!(status.job_id!))}>{t("desktop.update.restart")}</Button>}
+        </div>
       </div>
-      {offer && (offer.target_version || offer.status === "current") && <p role="status">{t(offer.status === "current" ? "desktop.update_current" : "desktop.update_available", {version:offer.target_version || offer.current_version})}</p>}
       {summary && <p className="update-notes">{summary}</p>}
-      {offer?.status === "available" && !active && !ready && <>
+      {offer?.status === "available" && !active && !ready && <div className="update-offer-row">
         <Select label={t("desktop.update.package")} value={kind} onChange={value=>setSelected(value as "full" | "patch")}
           disabled={pending} options={offer.packages.map(item=>({value:item.kind,label:`${t("desktop.update."+item.kind)} · ${size(item.size)}`}))}/>
-        <div className="about-actions"><Button variant="primary" disabled={pending} onClick={()=>void start(reason === "patch_base_changed" ? "full" : kind)}>
+        <Button variant="primary" disabled={pending} onClick={()=>void start(reason === "patch_base_changed" ? "full" : kind)}>
           {t(reason === "patch_base_changed" ? "desktop.update.download_full" : status?.phase === "cancelled" ? "desktop.update.resume" : "desktop.update.download")}
-        </Button></div>
-      </>}
-      {active && <div className="update-transfer">
-        <p role="status" aria-live="polite">{t("desktop.update.phase."+status.phase)}</p>
-        <progress aria-label={t("desktop.update.progress")} max={status.total_bytes || 1} value={status.received_bytes}/>
-        <p className="muted">{t("desktop.update.bytes",{received:size(status.received_bytes),total:size(status.total_bytes)})}</p>
-        {status.job_id && status.phase !== "applying" && <Button disabled={pending || status.phase === "cancelling"}
-          onClick={()=>void run(async()=>mergeUpdateStatus(query,await call("updates.cancel",{job_id:status.job_id!})))}>{t("common.cancel")}</Button>}
+        </Button>
       </div>}
-      {ready && <><p role="status">{t("desktop.update.ready",{version:status.target_version || ""})}</p>
-        <Button variant="primary" disabled={pending || !applyUpdate} onClick={()=>void run(()=>applyUpdate!(status.job_id!))}>{t("desktop.update.restart")}</Button></>}
-      {status?.phase === "cancelled" && <p role="status">{t("desktop.update.phase.cancelled")}</p>}
+      {active && <div className="update-transfer">
+        <div className="update-transfer-meta">
+          <p role="status" aria-live="polite">{t("desktop.update.phase."+status.phase)}</p>
+          <span className="muted">{t("desktop.update.bytes",{received:size(status.received_bytes),total:size(status.total_bytes)})}</span>
+        </div>
+        <progress aria-label={t("desktop.update.progress")} max={status.total_bytes || 1} value={status.received_bytes}/>
+        {status.job_id && status.phase !== "applying" && <div className="about-actions"><Button disabled={pending || status.phase === "cancelling"}
+          onClick={()=>void run(async()=>mergeUpdateStatus(query,await call("updates.cancel",{job_id:status.job_id!})))}>{t("common.cancel")}</Button></div>}
+      </div>}
+      {status?.phase === "cancelled" && <p role="status" className="muted">{t("desktop.update.phase.cancelled")}</p>}
       {reasonText && <ErrorState message={reasonText}/>}
-      {status?.last_result && <p role="status">{t("desktop.update.result."+status.last_result.result,{version:status.last_result.version})}</p>}
+      {status?.last_result && <p role="status" className="muted">{t("desktop.update.result."+status.last_result.result,{version:status.last_result.version})}</p>}
     </div>
   </Group>;
 }

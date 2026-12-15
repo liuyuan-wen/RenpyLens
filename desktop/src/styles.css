@@ -1806,6 +1806,7 @@ details[open] > summary .dropdown-arrow {
   flex: 1;
 }
 .builtin-expiry-dialog,
+.startup-update-dialog,
 .close-behavior-dialog {
   max-width: min(420px, 90vw);
 }
@@ -2747,9 +2748,13 @@ details[open] > summary .dropdown-arrow {
 [data-settings-section] { scroll-margin-top: 12px; }
 .online-update { display: grid; gap: 12px; min-width: 0; width: 100%; }
 .online-update p { margin: 0; overflow-wrap: anywhere; }
-.online-update .about-actions { margin: 0; display: flex; flex-wrap: wrap; gap: 8px; }
+.online-update .about-actions { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.update-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 12px; }
+.update-offer-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.update-offer-row > :first-child { flex: 1 1 220px; min-width: 0; }
 .update-notes { white-space: pre-wrap; max-height: 12em; overflow: auto; }
 .update-transfer { display: grid; gap: 8px; }
+.update-transfer-meta { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; }
 .update-transfer progress { width: 100%; height: 8px; accent-color: var(--accent); }
 .daily-quota-notice { display: flex; flex-direction: column; gap: 6px; min-width: 0; overflow-wrap: anywhere; }
 .daily-quota-notice .actions { flex-wrap: wrap; }
