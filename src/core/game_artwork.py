@@ -1,4 +1,5 @@
 """Profile-wide artwork files. Selections and gallery entries own references."""
+from contextlib import contextmanager
 import hashlib
 from io import BytesIO
 import json
@@ -17,18 +18,45 @@ IMAGE_SUFFIXES = {"JPEG": ".jpg", "PNG": ".png", "WEBP": ".webp", "BMP": ".bmp",
 _HASH = re.compile(r"[0-9a-f]{64}")
 _COVER_WIDTHS = (112, 140, 168, 224, 320, 480, 640, 720, 960, 1280)
 _COVER_ASPECTS = (4 / 3, 16 / 9, 11 / 5)
+_COVER_FILE = "json_extract(nullif(data,''),'$.cover_file')"
+_COVER_LEGACY = "json_extract(nullif(data,''),'$.cover_legacy')"
+_COVER_UPSERT = ("ON CONFLICT(game_id) DO UPDATE SET "
+                 "data=json_patch(coalesce(nullif(game_media_state.data,''),'{}'),excluded.data)")
 _locks = WeakValueDictionary()
 _guard = threading.Lock()
 
 
 class GameArtwork:
-    def __init__(self, cache):
+    def __init__(self, cache, *, game_active=lambda: False):
         self.cache = cache
         self.root = Path(cache.database_path).resolve().parent / "game_media"
         self.originals = self.root / "originals"
         self.thumbnails = self.root / "thumbnails"
+        self._game_active = game_active
+        self._background_slots = threading.Condition()
+        self._background_running = 0
         with _guard:
             self.lock = _locks.setdefault(self.root, threading.RLock())
+
+    def defer_discovery(self, path):
+        return self._game_active() and path.is_file()
+
+    @contextmanager
+    def background(self, check):
+        """Reserve local artwork work before taking any cover or database lock."""
+        while True:
+            check()
+            with self._background_slots:
+                if self._background_running < (1 if self._game_active() else 2):
+                    self._background_running += 1
+                    break
+                self._background_slots.wait(timeout=.2)
+        try:
+            yield
+        finally:
+            with self._background_slots:
+                self._background_running -= 1
+                self._background_slots.notify_all()
 
     def path(self, value):
         return self.root / Path(value)
@@ -69,8 +97,7 @@ class GameArtwork:
         if connection is None:
             with self.cache.connection() as conn:
                 return self.cover(game_id, conn)
-        row = connection.execute("SELECT json_extract(nullif(data,''),'$.cover_file'), "
-                                 "json_extract(nullif(data,''),'$.cover_legacy') FROM game_media_state WHERE game_id=?",
+        row = connection.execute(f"SELECT {_COVER_FILE}, {_COVER_LEGACY} FROM game_media_state WHERE game_id=?",
                                  (game_id,)).fetchone()
         if row and isinstance(row[0], str) and row[0]:
             path = self.path(row[0])
@@ -89,7 +116,7 @@ class GameArtwork:
                 raise ValueError("Cover original is outside the managed store or no longer exists")
             relative = path.relative_to(self.root).as_posix()
             conn.execute("INSERT INTO game_media_state VALUES(?,json_object('cover_file',?,'cover_legacy',?)) "
-                         "ON CONFLICT(game_id) DO UPDATE SET data=json_patch(coalesce(nullif(game_media_state.data,''),'{}'),excluded.data)",
+                         + _COVER_UPSERT,
                          (game_id, relative, int(legacy)))
         return previous
 
@@ -146,55 +173,85 @@ class GameArtwork:
         replacements = {}
         old_covers = {}
 
-        def copy(path, suffix):
+        def prepare(path, suffix=None):
             if path not in replacements:
                 data = path.read_bytes()
-                replacements[path] = self.put(data, suffix, verify=True)
+                try:
+                    with Image.open(BytesIO(data)) as image:
+                        detected = IMAGE_SUFFIXES.get(image.format)
+                        if not detected:
+                            return None
+                        image.load()
+                except (OSError, ValueError, Image.DecompressionBombError):
+                    return None
+                replacements[path] = self.put(data, suffix or detected, verify=True)
             return replacements[path]
 
         with self.lock:
-            with self.cache.transaction() as conn:
-                conn.execute("BEGIN IMMEDIATE")
-                for game_id, identity, raw in conn.execute("SELECT game_id,id,data FROM game_media").fetchall():
-                    if not raw:
-                        continue
-                    item = json.loads(raw)
-                    changed = False
-                    for field in ("file", "thumbnail_file"):
-                        value = item.get(field)
-                        if not isinstance(value, str) or not value:
-                            continue
-                        path = self.path(value)
-                        if self._legacy_media_file(path) and path.is_file() and path.resolve() == path:
-                            item[field] = copy(path, path.suffix).relative_to(self.root).as_posix()
-                            changed = True
-                    if changed:
-                        conn.execute("UPDATE game_media SET data=? WHERE game_id=? AND id=?",
-                                     (json.dumps(item, ensure_ascii=False), game_id, identity))
+            with self.cache.connection() as conn:
+                gallery = conn.execute("SELECT game_id,id,data FROM game_media").fetchall() if directories else ()
+                games = ()
                 if has_legacy_covers:
-                    games = conn.execute("SELECT game_id FROM games UNION SELECT game_id FROM game_media_state "
-                                         "UNION SELECT game_id FROM library_versions").fetchall()
-                    for (game_id,) in games:
-                        old = legacy_covers / (hashlib.sha256(game_id.encode()).hexdigest() + ".original")
-                        if not old.is_file():
-                            old = old.with_suffix(".jpg")
-                        if not old.is_file() or old.resolve() != old:
-                            continue
-                        try:
-                            with Image.open(old) as image:
-                                suffix = IMAGE_SUFFIXES.get(image.format)
-                        except Image.UnidentifiedImageError:
-                            continue
-                        if not suffix:
-                            continue
-                        current, _ = self.cover(game_id, conn)
-                        if current and current.is_file():
-                            if current.read_bytes() != old.read_bytes():
-                                continue
-                        else:
-                            current = copy(old, suffix)
-                            self.bind_cover(conn, game_id, current, legacy=old.suffix == ".jpg")
-                        old_covers[old] = current
+                    games = conn.execute(
+                        f"SELECT saved.game_id, {_COVER_FILE}, {_COVER_LEGACY} "
+                        "FROM (SELECT game_id FROM games UNION SELECT game_id FROM game_media_state "
+                        "UNION SELECT game_id FROM library_versions) AS saved "
+                        "LEFT JOIN game_media_state USING(game_id)").fetchall()
+            gallery_updates = []
+            for game_id, identity, raw in gallery:
+                if not raw:
+                    continue
+                item = json.loads(raw)
+                changed = False
+                for field in ("file", "thumbnail_file"):
+                    value = item.get(field)
+                    if not isinstance(value, str) or not value:
+                        continue
+                    path = self.path(value)
+                    if self._legacy_media_file(path) and path.is_file() and path.resolve() == path:
+                        destination = prepare(path, path.suffix)
+                        if destination:
+                            item[field] = destination.relative_to(self.root).as_posix()
+                            changed = True
+                if changed:
+                    gallery_updates.append((json.dumps(item, ensure_ascii=False), game_id, identity, raw))
+
+            cover_updates = []
+            for game_id, cover_file, cover_legacy in games:
+                old = legacy_covers / (hashlib.sha256(game_id.encode()).hexdigest() + ".original")
+                if not old.is_file():
+                    old = old.with_suffix(".jpg")
+                if not old.is_file() or old.resolve() != old:
+                    continue
+                current = self.path(cover_file) if isinstance(cover_file, str) and cover_file else None
+                if current and self.is_original(current) and current.is_file():
+                    if current.read_bytes() != old.read_bytes():
+                        continue
+                else:
+                    current = prepare(old)
+                    if current is None:
+                        continue
+                    cover_updates.append((game_id, current.relative_to(self.root).as_posix(),
+                                          int(old.suffix == ".jpg"), cover_file, cover_legacy))
+                old_covers[old] = (game_id, current)
+
+            if gallery_updates or cover_updates:
+                with self.cache.transaction() as conn:
+                    conn.execute("BEGIN IMMEDIATE")
+                    if gallery_updates:
+                        conn.executemany("UPDATE game_media SET data=? WHERE game_id=? AND id=? AND data=?",
+                                         gallery_updates)
+                    if cover_updates:
+                        conn.executemany(
+                            "WITH pending(game_id, file, legacy, previous_file, previous_legacy) AS (VALUES(?,?,?,?,?)) "
+                            "INSERT INTO game_media_state "
+                            "SELECT p.game_id, json_object('cover_file',p.file,'cover_legacy',p.legacy) FROM pending AS p "
+                            "WHERE EXISTS(SELECT 1 FROM games WHERE game_id=p.game_id "
+                            "UNION ALL SELECT 1 FROM game_media_state WHERE game_id=p.game_id "
+                            "UNION ALL SELECT 1 FROM library_versions WHERE game_id=p.game_id) "
+                            f"AND (SELECT {_COVER_FILE} FROM game_media_state WHERE game_id=p.game_id) IS p.previous_file "
+                            f"AND (SELECT {_COVER_LEGACY} FROM game_media_state WHERE game_id=p.game_id) IS p.previous_legacy "
+                            + _COVER_UPSERT, cover_updates)
 
             references = self._references()
             retired = 0
@@ -207,9 +264,14 @@ class GameArtwork:
                         retired += self._retire(path, [path.with_suffix(".thumb.png")])
                 if not any(directory.iterdir()):
                     directory.rmdir()
-            for path, destination in old_covers.items():
-                if path not in references and path.resolve() == path and destination in references and destination.is_file():
-                    if path.read_bytes() == destination.read_bytes():
+            if old_covers:
+                with self.cache.connection() as conn:
+                    bound = dict(conn.execute(f"SELECT game_id, {_COVER_FILE} FROM game_media_state").fetchall())
+                for path, (game_id, destination) in old_covers.items():
+                    value = bound.get(game_id)
+                    if (value and self.path(value) == destination and path not in references
+                            and path.resolve() == path and destination.is_file()
+                            and path.read_bytes() == destination.read_bytes()):
                         retired += self._retire(path, list(legacy_covers.glob(path.stem + ".thumbnail*.png")))
             if has_legacy_covers and not any(legacy_covers.iterdir()):
                 legacy_covers.rmdir()

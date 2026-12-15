@@ -41,7 +41,7 @@ def detect_unity_il2cpp(exe_path: str) -> tuple[Path, str] | None:
             asset = data / name
             if asset.is_file():
                 with asset.open("rb") as stream:
-                    match = re.search(rb"\b((?:20\d\d|[3456])\.\d+\.\d+[abfp]\d+)\x00", stream.read(256))
+                    match = re.search(rb"\b((?:6000|20\d\d|[3456])\.\d+\.\d+[abfp]\d+)\x00", stream.read(256))
                 if match:
                     version = match[1].decode("ascii")
                     break
@@ -52,6 +52,9 @@ def detect_unity_il2cpp(exe_path: str) -> tuple[Path, str] | None:
 
 class UnityIl2CppBridge(UnityBridge):
     engine_label = "Unity (IL2CPP)"
+
+    def _detect_player(self, exe_path):
+        return detect_unity_il2cpp(exe_path)
 
     def _spawn_guard(self, exe_path):
         from native_engines.fixed_image import reserve_fixed_image

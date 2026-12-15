@@ -55,6 +55,10 @@ def activate(context, host):
     def status(params):
         state = admission(params)
         with state.lock: delay = max(0,state.cooldown_until-time.time())
+        if params['provider_id']=='builtin':
+            from core.builtin_access import daily_quota_status
+            quota=daily_quota_status(settings,params.get('config',host.config))
+            if quota['blocked']:delay=max(delay,quota['retry_after'])
         return {'provider_id':params['provider_id'],'retry_after':delay,'ready':delay == 0}
     def revoke(payload):
         owner = CallIdentity(**payload)
@@ -124,7 +128,18 @@ def activate(context, host):
         inherited = {'priority':client.policy.options.priority,'purpose':client.policy.options.purpose,
             'quota':quota,'cancel':cancel,'deadline':cancel.deadline or time.monotonic()+host.config.get('api_timeout_seconds',120)}
         delegation_token = _delegation.set(inherited)
+        partial_at = {}
         def report_progress(event):
+            if event.state == 'partial':
+                if not event.text.strip():
+                    return
+                now = time.monotonic()
+                previous = partial_at.get(event.index)
+                if previous is not None and now - previous < .04:
+                    return
+                partial_at[event.index] = now
+            elif event.state == 'reset':
+                partial_at.pop(event.index, None)
             payload = asdict(event)
             if not payload['speaker_translation']:
                 payload.pop('speaker_translation')
@@ -141,7 +156,7 @@ def activate(context, host):
                 error.update(code=result.error.code, details=result.error.details or {})
             elif isinstance(result.error, KeyExpiredError): error['code'] = 'key_expired'
             elif isinstance(result.error, RateLimitError):
-                error['details'] = {key:getattr(result.error,key) for key in ('limit_type','current_limit','retry_after')}
+                error['details'] = result.error.as_details()
                 if result.error.pause:
                     error['details']['pause'] = True
             else:
@@ -159,6 +174,16 @@ def activate(context, host):
         cancel.stopped.set(); client.close()
     def priority(params):
         foreground.set() if params['waiting'] else foreground.clear()
+        with lock:
+            states = tuple(admissions.values())
+        for state in states:
+            # A transport may be validating ownership under this lock. Priority
+            # updates also originate on that owner's lane and must never wait for it.
+            if state.condition.acquire(blocking=False):
+                try:
+                    state.condition.notify_all()
+                finally:
+                    state.condition.release()
     context.provide('translation.batch', {'open':open_client, 'translate_batch':translate,'close':close_client,'priority':priority})
     context.provide('translation.schedule', {'status':status})
     def close():

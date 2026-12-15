@@ -16,9 +16,16 @@ def target(value):
 
 class SessionState:
     fields = {'target','executable','launch','installed','config_dirty','session_id','graph_id','running','restored_running'}
-    def __init__(self, service): object.__setattr__(self,'service',service)
+    def __init__(self, service):
+        object.__setattr__(self,'service',service)
+        object.__setattr__(self,'local',None)
+
+    def bind_local(self, state):
+        object.__setattr__(self,'local',state)
     def __getattr__(self, name):
         if name not in self.fields | {'process','bridge'}: raise AttributeError(name)
+        if self.local is not None and name in self.fields:
+            return getattr(self.local, name)
         return getattr(self.snapshot(),name)
 
     def snapshot(self):
@@ -69,6 +76,15 @@ class SessionClient:
     def send_control(self, command, payload): return self.service.call('control', {'command':command,'payload':payload})
     def is_running(self, executable): return self.service.call('is_running', {'executable':executable})
     def check_uninstall_target(self, game): return self.service.call('check_uninstall_target', {'target':asdict(game)})
+    def check_uninstall_targets(self, games):
+        try:
+            return self.service.call('check_uninstall_targets', {'targets':[asdict(game) for game in games]})
+        except ServiceError as error:
+            if error.code != 'UNKNOWN_METHOD':
+                raise
+            # Existing third-party session providers retain their single-target guard.
+            for game in games:
+                self.check_uninstall_target(game)
     def uninstall_target(self, game): return tuple(self.service.call('uninstall_target', {'target':asdict(game)}))
     def close(self, **_): pass  # The selected provider's deactivate owns its lifetime.
 

@@ -11,6 +11,7 @@ sys.path.insert(0,str(root/"src"))
 sys.path.insert(0,str(root/'scripts'))
 from portable_resources import (include_module, include_resource, PRIVATE_CAPTURE_MODULES,
                                 PUBLIC_GUEST_ASSETS, QT_LOCALES, source_plugin_host_imports)
+from upx_cache import reuse_upx_output
 upx_enabled=sys.platform=='win32' and bool(os.environ.get('RENPYLENS_BUILD_UPX_DIR'))
 translations=Path(QLibraryInfo.location(QLibraryInfo.TranslationsPath))
 qt_data=[(str(path),'assets/qt_translations') for locale in sorted(QT_LOCALES)
@@ -36,6 +37,7 @@ if sys.platform=='win32':
 hidden=['csv','decimal','asyncio','http.client','urllib.request','xml.etree.ElementTree','sqlite3','ssl','zipfile','statistics','dataclasses','hashlib','tempfile','pathlib']
 if sys.platform=='darwin':hidden.extend(['AppKit','Foundation','objc','ScreenCaptureKit','Quartz'])
 hidden.extend(collect_submodules('frida'))
+hidden.extend(['Crypto.Signature.eddsa', 'Crypto.PublicKey._edwards'])
 examples=[]
 examples_root = root/'assets/plugin_examples'
 for path in examples_root.rglob('*'):
@@ -69,6 +71,7 @@ a=Analysis([str(root/'src/runtime.py')],pathex=[str(root/'src')],binaries=binari
            (str(root/'assets/licenses'),'assets/licenses'),
            (str(root/'assets/fonts'),'assets/fonts'),
            (str(root/'assets/ui'),'assets/ui'),
+            (str(root/'assets/update-trust.json'),'assets'),
            (str(root/'assets/plugin_development'),'assets/plugin_development'),
            (str(root/'profiles/default.json'),'profiles'),
            *qt_data,*examples,*ocr_data,*sdk_data,*semantics_data,*ssl_data],
@@ -82,5 +85,6 @@ a.binaries=[(destination,msvc_libraries.get(Path(destination).name.lower(),sourc
 a.binaries=[row for row in a.binaries if include_resource(row[0])]
 a.datas=[row for row in a.datas if include_resource(row[0])]
 pyz=PYZ(a.pure)
-exe=EXE(pyz,a.scripts,[],exclude_binaries=True,name='RenpyLensRuntime',console=False,upx=upx_enabled)
-coll=COLLECT(exe,a.binaries,a.datas,name='RenpyLensRuntime',upx=upx_enabled)
+with reuse_upx_output(upx_enabled):
+    exe=EXE(pyz,a.scripts,[],exclude_binaries=True,name='RenpyLensRuntime',console=False,upx=upx_enabled)
+    coll=COLLECT(exe,a.binaries,a.datas,name='RenpyLensRuntime',upx=upx_enabled)

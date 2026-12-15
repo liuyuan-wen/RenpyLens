@@ -8,12 +8,14 @@ from pathlib import Path
 import re
 import struct
 import tempfile
+from managed_files import is_managed_file, managed_file
 
 
 AUTOLOAD = "RenpyLensGodotBridge"
 BEGIN = b"; RENPYLENS_GODOT_BEGIN"
 END = b"; RENPYLENS_GODOT_END"
 MAGIC = b"GDPC"
+OWNER = 'RenpyLens Godot bridge'
 
 
 def _pack_version(stream, offset):
@@ -90,14 +92,94 @@ def _state(target):
     return root / 'override.cfg', directory, directory / 'install.json'
 
 
-def _without_block(content, manifest):
+def _owned_block(block, script_path):
+    try:
+        lines = block.decode('utf-8').splitlines()
+        if lines and lines[0] == '': lines = lines[1:]
+        if (len(lines) not in (4, 5) or lines[0] != BEGIN.decode() or lines[-1] != END.decode()
+                or lines[1] != '[autoload]' or not lines[2].startswith(AUTOLOAD + '=')
+                or len(lines) == 5 and not re.fullmatch(r'\[[^\[\]\r\n]+\]', lines[3])):
+            return False
+        return json.loads(lines[2].split('=', 1)[1]) == '*' + script_path.resolve().as_posix()
+    except (ValueError, UnicodeError):
+        return False
+
+
+def _without_block(content, manifest, script_path=None):
     if manifest:
         block = base64.b64decode(manifest['block'])
         if content.count(block) == 1:
             return content.replace(block, b'', 1)
+    elif script_path is not None and BEGIN in content:
+        # Recover a lost receipt only from our exact, standalone registration.
+        # Shared override.cfg settings outside this block are never inferred.
+        pattern = rb'(?m)^; RENPYLENS_GODOT_BEGIN\r?\n(.*?)^; RENPYLENS_GODOT_END\r?\n?'
+        matches = list(re.finditer(pattern, content, re.S))
+        if len(matches) == 1 and content.count(BEGIN) == content.count(END) == 1:
+            match = matches[0]
+            if _owned_block(match[0], script_path):
+                return content[:match.start()] + content[match.end():]
     if BEGIN in content or END in content:
         raise ValueError('The RenpyLens block in override.cfg has been edited. Restore or remove that block before continuing.')
     return content
+
+
+def _owned_script(content):
+    if is_managed_file(content, 'godot-bridge'):
+        return True
+    if not content:
+        return False
+    content = content.replace(b'\r\n', b'\n')
+    return (content.startswith(b'extends Node\n## External Godot ') and
+            all(marker in content for marker in
+                (b'RenpyLens: missing Godot session configuration:', b'"session.json"',
+                 b'"session_id"', b'"hook_ready"')))
+
+
+def _deployment(directory, manifest_path):
+    script_path = directory/'GodotBridge.gd'
+    script = script_path.read_bytes() if script_path.exists() else None
+    if script is not None and not _owned_script(script):
+        raise ValueError('Godot bridge not fully removed: unowned GodotBridge.gd preserved.')
+    manifest = None
+    if manifest_path.exists():
+        try:
+            value = json.loads(manifest_path.read_text('utf-8'))
+            if (isinstance(value, dict) and isinstance(value.get('block'), str)
+                    and isinstance(value.get('override_existed'), bool)
+                    and isinstance(value.get('port'), int) and isinstance(value.get('session_id'), str)
+                    and _owned_block(base64.b64decode(value['block'], validate=True), script_path)):
+                manifest = value
+        except (ValueError, UnicodeError):
+            pass
+        if manifest is None and not _owned_script(script):
+            raise ValueError('Unowned Godot install.json preserved.')
+    config_path = directory/'session.json'
+    if config_path.exists():
+        config = json.loads(config_path.read_text('utf-8'))
+        legacy = (isinstance(config, dict) and _owned_script(script) and
+                  set(config) <= {'port', 'session_id', 'prefetch_count'} and
+                  isinstance(config.get('port'), int) and isinstance(config.get('session_id'), str))
+        if not (isinstance(config, dict) and config.get('owner') == OWNER or legacy):
+            raise ValueError('Unowned Godot session.json preserved.')
+    return manifest, script_path if _owned_script(script) else None
+
+
+def _apply(changes):
+    previous = {path: path.read_bytes() if path.exists() else None for path in changes}
+    try:
+        for path, content in changes.items():
+            if content is None:
+                path.unlink(missing_ok=True)
+            else:
+                _atomic_write(path, content)
+    except OSError:
+        for path, content in previous.items():
+            if content is None:
+                path.unlink(missing_ok=True)
+            else:
+                _atomic_write(path, content)
+        raise
 
 
 def _check_name(content):
@@ -116,19 +198,17 @@ def _check_name(content):
 def install(target, options, *, source=None):
     override, directory, manifest_path = _state(target)
     try:
-        manifest = json.loads(manifest_path.read_text('utf-8')) if manifest_path.exists() else None
+        manifest, owned_path = _deployment(directory, manifest_path)
         content = override.read_bytes() if override.exists() else b''
-        base = _without_block(content, manifest)
+        base = _without_block(content, manifest, owned_path)
         heading = _check_name(base)
         script_path = directory / 'GodotBridge.gd'
         config_path = directory / 'session.json'
-        if not manifest and any(path.exists() for path in (script_path, config_path)):
-            raise ValueError('The Godot bridge directory contains files not owned by this installation.')
         if source is None:
             from i18n import resource_path
             legacy = getattr(target, 'engine_version', '').startswith('3.5.')
             source = resource_path('assets', 'GodotBridge3.gd' if legacy else 'GodotBridge.gd')
-        script = Path(source).read_bytes()
+        script = managed_file(Path(source).read_bytes(), 'godot-bridge')
         newline = b'\r\n' if b'\r\n' in base else b'\n'
         prefix = newline if base and not base.endswith(b'\n') else b''
         script_literal = json.dumps('*' + script_path.resolve().as_posix(), ensure_ascii=False)
@@ -137,27 +217,20 @@ def install(target, options, *, source=None):
         if heading and heading != b'[autoload]':
             lines.append(heading)
         block = prefix + newline.join((*lines, END, b''))
-        state = {'version': 1, 'block': base64.b64encode(block).decode('ascii'),
+        state = {'owner': OWNER, 'version': 1, 'block': base64.b64encode(block).decode('ascii'),
                  'override_existed': manifest['override_existed'] if manifest else override.exists(),
                  'port': options.port, 'session_id': options.session_id}
         changes = {
             script_path: script,
-            config_path: json.dumps({'port': options.port, 'session_id': options.session_id,
+            config_path: json.dumps({'owner': OWNER, 'port': options.port, 'session_id': options.session_id,
                 'prefetch_count': getattr(options, 'prefetch_count', 10)}, ensure_ascii=False).encode('utf-8'),
             override: base + block,
             manifest_path: json.dumps(state, ensure_ascii=False, indent=2).encode('utf-8'),
         }
-        previous = {path: path.read_bytes() if path.exists() else None for path in changes}
         directory.mkdir(parents=True, exist_ok=True)
         try:
-            for path, data in changes.items():
-                _atomic_write(path, data)
+            _apply(changes)
         except OSError:
-            for path, data in previous.items():
-                if data is None:
-                    path.unlink(missing_ok=True)
-                else:
-                    _atomic_write(path, data)
             _remove_empty(directory)
             raise
         return True, 'Godot bridge installed'
@@ -175,20 +248,18 @@ def _remove_empty(directory):
 
 def uninstall(target):
     override, directory, manifest_path = _state(target)
-    if not manifest_path.exists():
-        return True, 'Godot bridge removed'
     try:
-        manifest = json.loads(manifest_path.read_text('utf-8'))
+        manifest, owned_path = _deployment(directory, manifest_path)
         content = override.read_bytes() if override.exists() else b''
-        base = _without_block(content, manifest)
-        from core.hook_transport import send_control
-        send_control(manifest['port'], 'shutdown', {'session_id': manifest['session_id']})
-        if base or manifest['override_existed']:
-            _atomic_write(override, base)
-        else:
-            override.unlink(missing_ok=True)
+        base = _without_block(content, manifest, owned_path)
+        if manifest:
+            from core.hook_transport import send_control
+            send_control(manifest['port'], 'shutdown', {'session_id': manifest['session_id']})
+        keep_override = bool(base) or (manifest['override_existed'] if manifest else override.exists())
+        changes = {override: base if keep_override else None}
         for name in ('GodotBridge.gd', 'session.json', 'install.json'):
-            (directory / name).unlink(missing_ok=True)
+            changes[directory/name] = None
+        _apply(changes)
         _remove_empty(directory)
         return True, 'Godot bridge removed'
     except (OSError, ValueError, KeyError) as error:

@@ -1,10 +1,11 @@
 """Capture a visible Windows application's pixels without affecting desktop streams."""
 from dataclasses import dataclass
-from contextlib import ExitStack
+from contextlib import closing
 import ctypes
 from ctypes import wintypes
 import os
 import sys
+from threading import Condition, Thread
 
 from PyQt5.QtCore import QRectF
 from PyQt5.QtGui import QImage
@@ -91,35 +92,93 @@ def window_capture_target(region, excluded_pids=()):
         return None
 
 
-def capture_target_window(target, region):
-    """Read the target's compositor content on a worker thread."""
-    import win32gui
-    import win32ui
+class _Bitmap:
+    def __init__(self, source, size):
+        import win32gui
 
-    handle = target.handle
-    left, top, right, bottom = target.bounds
-    width, height = right - left, bottom - top
-    if not _can_capture(handle) or win32gui.GetWindowRect(handle) != target.bounds:
-        return None
-    with ExitStack() as resources:
-        window_dc = win32gui.GetWindowDC(handle)
-        resources.callback(win32gui.ReleaseDC, handle, window_dc)
-        source = win32ui.CreateDCFromHandle(window_dc)
-        destination = source.CreateCompatibleDC()
-        resources.callback(destination.DeleteDC)
-        bitmap = win32ui.CreateBitmap()
-        bitmap.CreateCompatibleBitmap(source, width, height)
-        previous = destination.SelectObject(bitmap)
-        resources.callback(destination.SelectObject, previous)
+        self.size = size
+        self.dc = win32gui.CreateCompatibleDC(source)
+        self.handle = None
+        self.previous = None
+        try:
+            self.handle = win32gui.CreateCompatibleBitmap(source, *size)
+            self.previous = win32gui.SelectObject(self.dc, self.handle)
+        except Exception:
+            self.close()
+            raise
+
+    def close(self):
+        import win32gui
+
+        if self.previous:
+            win32gui.SelectObject(self.dc, self.previous)
+        if self.handle:
+            win32gui.DeleteObject(self.handle)
+        win32gui.DeleteDC(self.dc)
+
+
+class WindowCapture:
+    """Reuse the PrintWindow surface and read back only the selected pixels."""
+
+    def __init__(self):
+        self.window = self.roi = self.pixels = None
+
+    def close(self):
+        for bitmap in (self.roi, self.window):
+            if bitmap is not None:
+                bitmap.close()
+        self.window = self.roi = self.pixels = None
+
+    def capture(self, target):
+        import win32con
+        import win32gui
+
+        handle = target.handle
+        left, top, right, bottom = target.bounds
+        size = (right - left, bottom - top)
+        x, y, width, height = target.crop
+        if not _can_capture(handle) or win32gui.GetWindowRect(handle) != target.bounds:
+            return None
+        if self.window is None or self.window.size != size or self.roi is None or self.roi.size != (width, height):
+            window_dc = win32gui.GetWindowDC(handle)
+            try:
+                if self.window is None or self.window.size != size:
+                    old, self.window = self.window, None
+                    if old is not None:
+                        old.close()
+                    self.window = _Bitmap(window_dc, size)
+                if self.roi is None or self.roi.size != (width, height):
+                    old, self.roi = self.roi, None
+                    if old is not None:
+                        old.close()
+                    self.roi = _Bitmap(window_dc, (width, height))
+                    self.pixels = ctypes.create_string_buffer(width * height * 4)
+            finally:
+                win32gui.ReleaseDC(handle, window_dc)
         print_window = ctypes.windll.user32.PrintWindow
         print_window.argtypes = [wintypes.HWND, wintypes.HDC, wintypes.UINT]
         print_window.restype = wintypes.BOOL
-        if not print_window(handle, destination.GetSafeHdc(), 2):
+        # A successful PrintWindow can leave accelerated content blank.
+        win32gui.PatBlt(self.window.dc, x, y, width, height, win32con.BLACKNESS)
+        if not print_window(handle, self.window.dc, 2):
             return None
-        pixels = bitmap.GetBitmapBits(True)
-        if len(pixels) != width * height * 4:
+        win32gui.BitBlt(self.roi.dc, 0, 0, width, height, self.window.dc, x, y, win32con.SRCCOPY)
+        get_pixels = ctypes.windll.gdi32.GetBitmapBits
+        get_pixels.argtypes = [wintypes.HBITMAP, wintypes.LONG, ctypes.c_void_p]
+        get_pixels.restype = wintypes.LONG
+        if get_pixels(int(self.roi.handle), len(self.pixels), self.pixels) != len(self.pixels):
             return None
-        image = QImage(pixels, width, height, width * 4, QImage.Format_RGB32).copy(*target.crop)
+        return QImage(self.pixels.raw, width, height, width * 4, QImage.Format_RGB32).copy()
+
+
+def capture_target_window(target, region, capture=None):
+    """Read the target's compositor content on a worker thread."""
+    if capture is None:
+        with closing(WindowCapture()) as temporary:
+            return capture_target_window(target, region, temporary)
+    image = capture.capture(target)
+    if image is None:
+        return None
     if image.isNull():
         return None
     # Some accelerated windows return a black bitmap instead of their content.
@@ -127,3 +186,59 @@ def capture_target_window(target, region):
     if not any(sample.constBits().asstring(sample.byteCount())):
         return None
     return [(QRectF(region.toAlignedRect()), image)]
+
+
+class WindowCaptureWorker:
+    """A single native call can outlive its deadline, without stalling Qt."""
+
+    def __init__(self, capture, completed):
+        self.capture, self.completed = capture, completed
+        self._condition = Condition()
+        self._thread = self._job = None
+        self._closed = self._reset = False
+
+    def submit(self, job):
+        with self._condition:
+            self._job = job
+            if self._thread is None:
+                self._thread = Thread(target=self._run, name='ocr-window-capture', daemon=True)
+                self._thread.start()
+            self._condition.notify()
+
+    def reset(self):
+        with self._condition:
+            self._reset = True
+            self._condition.notify()
+
+    def close(self):
+        with self._condition:
+            self._closed = True
+            self._job = None
+            self.completed = None
+            self._condition.notify()
+
+    def _run(self):
+        with closing(WindowCapture()) as buffers:
+            while True:
+                with self._condition:
+                    self._condition.wait_for(lambda: self._closed or self._reset or self._job is not None)
+                    if self._closed:
+                        return
+                    job, self._job = self._job, None
+                    reset, self._reset = self._reset, False
+                if reset:
+                    buffers.close()
+                if job is None:
+                    continue
+                frames = None
+                try:
+                    if not job['cancel'].is_set():
+                        frames = self.capture(job['target'], job['region'], buffers)
+                except Exception:
+                    pass  # The controller can fall back to the desktop.
+                # A native capture can finish after the GUI has closed. Fence
+                # only the queued signal emission, never the native call.
+                with self._condition:
+                    if self._closed:
+                        return
+                    self.completed(job, frames)

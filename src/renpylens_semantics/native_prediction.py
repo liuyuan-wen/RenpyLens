@@ -63,12 +63,15 @@ def load_guest(kernel_archive, module_name, plugin_id, capability='prediction'):
                 raise ValueError(deployment['error'])
             if deployment.get('errors',{}).get(capability):
                 raise ValueError(deployment['errors'][capability])
-        with open(os.path.join(root, "index.json"), "rb") as stream:
+        index_path = os.path.join(root, "index.json")
+        if not os.path.isfile(index_path):
+            raise ValueError("guest-not-deployed")
+        with open(index_path, "rb") as stream:
             index = json.loads(stream.read().decode("utf-8"))
         if index.get("owner") != OWNER:
             raise ValueError("guest-installation-not-owned")
         targets = index.get('targets',{}) if capability == 'prediction' else index.get('capabilities',{}).get(capability,{})
-        if capability == 'prediction' and target == 'windows-x86-cp27':
+        if target == 'windows-x86-cp27':
             executable_dir = os.path.dirname(sys.executable)
             libraries = [name for name in ('python27.dll', 'libpython2.7.dll')
                          if os.path.isfile(guest_io_path(os.path.join(executable_dir, name)))]
@@ -137,7 +140,8 @@ def load_guest(kernel_archive, module_name, plugin_id, capability='prediction'):
         status.update(available=True, version=handshake["version"], sha256=entry["sha256"])
         return module, status
     except (IOError, OSError, ValueError, KeyError, ImportError, TypeError, AttributeError, zipfile.BadZipfile) as error:
-        status["reason"] = str(error)
+        reason = str(error)
+        status["reason"] = reason if reason.startswith("guest-") else "guest-load-failed"
         return None, status
 
 

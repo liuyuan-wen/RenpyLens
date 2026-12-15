@@ -1,5 +1,6 @@
 """Privacy-aware structured events; persistence belongs to the desktop host."""
-from collections import deque
+from collections import OrderedDict, deque
+from itertools import count
 from contextlib import contextmanager
 from contextvars import ContextVar
 from functools import wraps
@@ -42,9 +43,85 @@ def capture_status():
     return {**_capture, 'active': _capture['expires_at'] > time.time(), 'transport_failed': _transport_failed}
 
 
+# Host-local bridge between socket dispatch, deferred page publication and
+# presentation diagnostics. Values contain no packet, page text or wire IDs.
+_page_traces = OrderedDict()
+_trace_numbers = count(1)
+_page_lock = threading.Lock()
+
+
+def forget_page_traces(session):
+    with _page_lock:
+        for key in tuple(_page_traces):
+            if key[0] == session:
+                del _page_traces[key]
+
+
+def packet_trace(packet, kind, epoch):
+    if kind in ('visible_page', 'current'):
+        session, graph, version = packet.get('session_id'), packet.get('graph_id'), packet.get('state_version')
+        if (type(version) is int and isinstance(session, str) and 0 < len(session) <= 256
+                and isinstance(graph, str) and 0 < len(graph) <= 256):
+            key = (session, graph, version)
+            with _page_lock:
+                previous = _page_traces.get(key)
+                if previous and previous[0] is epoch:
+                    return previous[1]
+                number = next(_trace_numbers)
+                _page_traces[key] = epoch, number
+                if len(_page_traces) > 512:
+                    _page_traces.popitem(last=False)
+                return number
+    return next(_trace_numbers)
+
+
+def page_trace(page):
+    with _page_lock:
+        entry = _page_traces.get(page)
+        return entry[1] if entry else None
+
+
+def cancellation_fields():
+    return {key: _context.get()[key] for key in ('cancel_reason', 'cancel_stage') if _context.get().get(key)}
+
+
+def trace_fields():
+    number = _context.get().get('trace_id')
+    return {'trace_id': number} if number is not None else {}
+
+
+def startup_step(phase, started):
+    now = time.perf_counter()
+    emit('system', 'core.startup_timing', phase=phase, duration_ms=round((now-started)*1000),
+         monotonic_ms=round(now*1000))
+    return now
+
+
 def context_fields():
     return {key:value for key,value in _context.get().items() if key in
-            ('job_id','request_id','parent_request_id','operation_id','entry_ids','game_id','target_lang','purpose','generation')}
+            ('job_id','request_id','parent_request_id','operation_id','entry_ids','game_id','target_lang','purpose','generation',
+             'cleanup_id','cleanup_phase','span_id','parent_span_id')}
+
+
+@contextmanager
+def cleanup_stage(phase, **fields):
+    """One content-free span across local work and service round trips."""
+    started = time.perf_counter_ns()
+    parent = _context.get().get('span_id', '')
+    status = 'end'
+    error_code = ''
+    with scope(cleanup_phase=phase, span_id=uuid.uuid4().hex, parent_span_id=parent):
+        emit('library', 'games.cleanup_stage', phase=phase, state='start', **fields)
+        try:
+            yield
+        except BaseException as error:
+            status = 'failed'
+            error_code = getattr(error, 'code', type(error).__name__)
+            raise
+        finally:
+            emit('library', 'games.cleanup_stage', phase=phase, state=status,
+                 duration_ms=round((time.perf_counter_ns()-started)/1e6,3),
+                 error_code=error_code, **fields)
 
 
 def set_emergency_stream(stream):
@@ -89,7 +166,13 @@ def activity(callback):
 
 def stage(name, *, event='translation.stage', level='INFO', **fields):
     callback = _activity.get()
-    if callback: callback(name)
+    if callback:
+        if name == 'cancelled':
+            with scope(cancel_reason=fields.get('cancel_reason') or fields.get('reason') or 'cancelled',
+                       cancel_stage=fields.get('cancel_stage')):
+                callback(name)
+        else:
+            callback(name)
     if level == 'INFO' and name in ('failed','partial'):
         level = 'ERROR' if name == 'failed' else 'WARNING'
     return emit('translation', event, level=level, stage=name, **fields)
@@ -209,14 +292,22 @@ def emit(category, event, message="", *, level="INFO", body=False, summary=False
     return _emit_record(category, event, message, level, body, summary, fields)
 
 
+# Keep the guest transaction implementation independent of application imports.
+# This internal module is excluded from the distributed authoring SDK.
+from renpylens_sdk import native_guests as _native_guest_diagnostics
+_native_guest_diagnostics._timing_sink = lambda fields: emit('game', 'hook.transaction_timing', **fields)
+
+
 def _emit_record(category, event, message, level, body, summary, fields):
+    produced_at = time.perf_counter()
     details = _clean({**_context.get(), **fields}, body=body or summary)
     text = redact(message)
     if summary:
         marker = "… [truncated]"
         text = text[:160-len(marker)] + marker if len(text) > 160 else text
     item = {"time": time.time(), "level": level, "module": category, "source": fields.get("process", "core"),
-            "event": event, "message": text, "details": details, "body": body, "summary": summary}
+            "event": event, "message": text, "details": details, "body": body, "summary": summary,
+            "monotonic_at": produced_at}
     raw = json.dumps(item, ensure_ascii=False).encode("utf-8")
     if len(raw) > 65536:
         # JSON control characters can take six bytes each after escaping.
@@ -247,7 +338,8 @@ def exception(category, event, error, **fields):
         emit(category, event, level='INFO', reason=fields.pop('reason', 'cancelled'), **fields)
         return
     error_id = getattr(error, '_journal_error_id', None)
-    details = {} if error_id else exception_details(error)
+    cleanup_error = getattr(error, '_journal_cleanup_error', False)
+    details = {} if error_id or cleanup_error else exception_details(error)
     if not error_id:
         error_id = uuid.uuid4().hex
         error._journal_error_id = error_id
@@ -255,8 +347,9 @@ def exception(category, event, error, **fields):
     code = "EDIT_CONFLICT" if str(error).startswith("EDIT_CONFLICT:") else "TIMEOUT" if isinstance(error, TimeoutError) else type(error).__name__
     details.setdefault('error_code', code)
     emit(category, event, type(error).__name__, level="ERROR", **{**details, **fields, 'error_id': error_id})
-    emit(category, event + ".detail", "".join(traceback.format_exception(type(error), error, error.__traceback__)),
-         level="DEBUG", body=True, **fields)
+    if not cleanup_error:
+        emit(category, event + ".detail", "".join(traceback.format_exception(type(error), error, error.__traceback__)),
+             level="DEBUG", body=True, **fields)
 
 
 def install_exception_hooks(process='core'):
@@ -425,6 +518,7 @@ _ACTIVITY_EVENTS = frozenset("""
     translation.subtitle_submitted translation.subtitle_applied translation.observed ocr.result_applied
     translation.history_batch translation.predicted translation.queued translation.worker_started
     translation.worker_finished translation.waiting translation.batch_entered translation.started
+    translation.first_content translation.first_readable translation.plugin_admitted plugin.rpc_timing presentation.pack_worker_timing
     translation.names_prepared translation.http_attempt translation.http_completed
     translation.completed translation.validated translation.task_completed translation.claimed
     translation.ownership_timing translation.request_context_timing translation.provider_dispatched
@@ -438,7 +532,8 @@ _ACTIVITY_EVENTS = frozenset("""
 """.split())
 _ACTIVITY_PEAK_FIELDS = frozenset("""
     duration_ms queue_ms read_ms compile_and_validate_ms profile_ms copy_ms index_ms projection_ms
-    sql_ms commit_ms prepare_ms conflicts
+    sql_ms commit_ms prepare_ms lock_wait_ms encode_ms rpc_lock_wait_ms rpc_exec_ms
+    queue_wait_ms exec_ms admit_wait_ms first_content_ms conflicts
 """.split())
 
 
@@ -460,12 +555,16 @@ class Forwarder:
         self.thread = threading.Thread(target=self._run, name="core-logs", daemon=True)
         self.thread.start()
 
+    @staticmethod
+    def _can_write_emergency(item):
+        return item.get('level') in ('ERROR', 'WARNING') and not (item.get('body') or item.get('summary'))
+
     def append(self, item):
         with self.condition:
             if self.closed:
                 return
             if self.failed:
-                if item.get('level') in ('ERROR', 'WARNING') and not item.get('body'): emergency(item)
+                if self._can_write_emergency(item): emergency(item)
                 return
             if self._collect_activity(item):
                 return
@@ -494,7 +593,7 @@ class Forwarder:
                 or item.get('summary') or _capture['expires_at'] > time.time()):
             return False
         details = item.get('details') or {}
-        if (details.get('result') in ('failed', 'partial') or details.get('rollback')
+        if (details.get('result') in ('failed', 'partial', 'cancelled') or details.get('rollback')
                 or details.get('purpose') == 'retranslate'):
             return False
         if event in ('translation.completed', 'translation.task_completed', 'translation.saved') and details.get('purpose') not in (
@@ -503,6 +602,9 @@ class Forwarder:
         if event in ('translation.http_attempt', 'translation.http_completed', 'media.request', 'media.completed') and (
                 (details.get('attempt') or details.get('attempts') or 1) > 1):
             return False
+        if event == 'hook.dispatch_delayed' and details.get('lane') in (
+                'display', 'text', 'records', 'foreground', 'presentation', 'presentation_ack', 'background'):
+            event += '.' + details['lane']
         if event not in self.activity_seen:
             self.activity_seen.add(event)
             return False
@@ -516,6 +618,8 @@ class Forwarder:
             value = details[name]
             if isinstance(value, (int, float)):
                 key = 'max_' + name
+                if name in ('rpc_exec_ms', 'rpc_lock_wait_ms') and value > stats.get(key, 0):
+                    stats[key + '_source'] = {field:details.get(field) for field in ('plugin_id','rpc_method','rpc_lane')}
                 stats[key] = max(value, stats.get(key, 0))
         if details.get('result') == 'cancelled':
             stats['cancelled'] = stats.get('cancelled', 0) + 1
@@ -555,13 +659,14 @@ class Forwarder:
                 global _transport_failed
                 with self.condition:
                     self.failed = _transport_failed = True
-                    lost = len(batch)+len(self.pending)
+                    pending, self.pending = self.pending, deque()
+                    lost = len(batch) + len(pending)
                     self.total_dropped += lost
-                    self.pending.clear()
                     self.bytes = 0
                 emergency({'level':'ERROR','module':'system','event':'logs.forward_failed', 'details':{'dropped':lost}})
+                batch.extend(row for row, _ in pending)
                 for item in batch:
-                    if item.get('level') == 'ERROR' and not item.get('body'): emergency(item)
+                    if self._can_write_emergency(item): emergency(item)
                 return
 
     def close(self):

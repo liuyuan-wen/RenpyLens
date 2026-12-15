@@ -28,41 +28,19 @@ _LEGACY_TOOL_DIGESTS = {
         '088aed8ac46747094406297e4406a0fc3887d06861846015c00e2c99166636c5',
     },
 }
-_EMBEDDED_LEGACY_BUILDS = (
-    (Path('.'), '00c3d28936c89249b0527cfd62b44701c7b595673e37cea901bdb56f17f93a55'),
-    (Path('native/renpy/windows-x64-cp39'), 'bd75b6e7fd6350ec0b049e0f77b2b5961a4254436d5f2d3e65c1f08754ea190f'),
-)
-_EMBEDDED_VISIBLE_PAGE_BUILDS = (
-    (Path('.'), 'f2bef5fcb26d4cde640c2e1ebb2c16c2c6e83ecfcec160391a6d2dea16577465'),
-    (Path('native/renpy/windows-x64-cp39'), '1c52ac0edf10b86ffc5b68367d7c415b187bf12a9f07d00c0b92db8533c83e93'),
-    (Path('native/renpy/windows-x64-cp312'), 'd7367161527b65271984b6d785c547c1b4fd585a43335886633857fcb8e4e514'),
-)
-_EMBEDDED_SHARED_UI_BUILDS = (
-    (Path('.'), '0a92f74e3afb08a06e3336d61511aa891012de5e6215d19e8be5f42560b2280b'),
-    (Path('native/renpy/windows-x64-cp39'), (
-        'c85c8dd212f6f18b151a3331df74b8f8966b9d691fdb956532c2b5d141a950a4',
-        '98846802b13883e3e90b1a85c495972fce110b98fada04fd7f4402c3c5d3f060',
-    )),
-    (Path('native/renpy/windows-x64-cp312'), (
-        '7ba4a09b3d87507b09e2aedf734beec66b4683c6952390c899273332dc1c24dc',
-        '65494c2a5f0b3c8bd853ed36262e35964b1e6399660167ff996095fd7dbc75ee',
-    )),
-)
-_EMBEDDED_HOST_ONLY_BUILDS = (
-    (Path('.'), '4fa5e4973e7740d0e462b4a9f00078b690d40e31cf57f50ff03e0f27b4b19074'),
-)
-_EMBEDDED_LEGACY_ABI_BUILDS = (
-    (Path('native/renpy/windows-x64-cp27'), '3a98fbde73172009a1163745e5f4cda4d434b182fcbc661be40e7b498fc7f71a'),
-    (Path('native/renpy/windows-x86-cp27'), '3494c6910d69dd3d2c602dfe306abb40421c20fead065337529ff471a794c8e7'),
-)
+
 _AUTOMATIC_NAMES_PREVIOUS_BUILDS = (
-    (Path('.'), '6750fceb0dc0d2026e51a95982c4e59044303eb3f479b82b89fca2decb9bd1f2'),
+    (Path('.'), (
+        '6750fceb0dc0d2026e51a95982c4e59044303eb3f479b82b89fca2decb9bd1f2',
+        '89979273acdebb54bd7ab7ce157fef346f38c9a5254332534e03b2fe4148f120',
+    )),
 )
 _BUILTIN_CHANNEL_PREVIOUS_BUILDS = (
     (Path('.'), (
         'a06d7b92b692e99b46f27d19e89f74feb254cdc0dd08828b10d086cfd89546cc',
         'd3aa396b20cc176f54cc1ec846467a434c65056624421bba155a743a793fa113',
         '6f7a3362cfa9248d8a84301b00eb0ba6305a02edeecf9a4bde6b5c6b51518b36',
+        'ec59c7b99c0f0ec1995211db8897954c88772471fc3d8d9b3480739005628729',
     )),
 )
 
@@ -77,37 +55,426 @@ def ui_metadata(manifest):
     return locales, ui
 
 
-def _migrate_guest_resources(source, target):
-    """Add resources to matching official code/contracts, preserving saved text."""
-    packaged = json.loads((source/'plugin.json').read_text(encoding='utf-8'))
-    if not packaged.get('native_guests') or not (target/'plugin.json').is_file(): return False
-    installed = json.loads((target/'plugin.json').read_text(encoding='utf-8'))
-    # Help/localization can be added or edited independently of executable
-    # capabilities. They must neither block guest deployment nor be overwritten.
-    previous = {key: value for key, value in packaged.items()
-                if key not in ('native_guests', 'usage', 'locales')}
-    earlier = {key: value for key, value in installed.items() if key not in ('usage', 'locales')}
-    if earlier != previous or (target/'native').exists(): return False
-    info = source/'build-info.json'
-    if not info.is_file() or not (target/'build-info.json').is_file(): return False
-    build = json.loads(info.read_text(encoding='utf-8'))
-    if json.loads((target/'build-info.json').read_text(encoding='utf-8')) != build: return False
-    binary = target/build['binary']
-    if (not binary.is_file() or binary.parent != target or
-            hashlib.sha256(binary.read_bytes()).hexdigest() != build['binary_sha256']): return False
-    with tempfile.TemporaryDirectory(prefix='.guest-migration-', dir=target.parent) as temporary:
-        staged = Path(temporary)/'native'
-        shutil.copytree(source/'native', staged)
-        declaration = Path(temporary)/'plugin.json'
-        declaration.write_text(json.dumps({**installed, 'native_guests': packaged['native_guests']},
-                                         ensure_ascii=False, indent=2), encoding='utf-8')
-        staged.rename(target/'native')
-        try:
-            os.replace(declaration, target/'plugin.json')
-        except BaseException:
-            (target/'native').rename(staged)
-            raise
-    return True
+# Reviewed component receipts bind the entire build-info (including binary SHA and
+# source inputs) to the executable manifest, excluding independently editable help.
+# Old story host d94ade68237d1fd436a01b0b054addca66bab581375064b28ecae3364e816ab3
+# records source_sha256 508ebfd8c1c6952baaf0f6402c0148e30cc8224d686c9235416062d12220bb32.
+_OFFICIAL_RECEIPTS = {
+    'renpylens-automatic.names': {
+        '.': {
+            '9d39d96f3f4a0fa727081d53ec452be4158b657f9e3145a1f35f2b25f6ec00b9',
+            'ef3c8f5a4fbf57aec9b5ec709e884fd7005b5c07522c9239ff33c18cb90d538a',
+            'ff0469dee87a128432dd48323e68ad05b52d46846f2dff85bac1644fc587a116',
+            'b61d6a890e80963a5c36e548609acdf8bae9bf4ca47ac0c51c2d4dd7fc5db4a4',
+            '4881d1506e572393c5c73710ab68cfcfe5de36b80dc5b6d8e2923e30226a5999',
+        },
+    },
+    'renpylens-story.prefetch': {
+        '.': {
+            '1a892c9351e907369a41f9769e6b3875c7ce8195684fd705b2163c9c363dec83',
+            'ecd075ee33162f42cfa6593fd25cafc87480c080ee86ff83411d9755ad01fee1',
+            'a50f42460af39d02689cb5311bee2b6687582a5cd057b0d9e6c19523d33a185f',
+            '7d38b3433d17a06fc9295c00dcb7b57544d4237961c5e16e2be5acf0a0212c84',
+            '623e2ce0a5e3353aa9b82b2c04475d25b148366cea472e56f121900567944126',
+            'fdddfa24283b15da7babeb654dd5c19541d36eaefa5c83b08a402e4aeb8c71bc',
+        },
+        'native/nwjs/windows-ia32-napi1': {
+            '7298a559d976ba3203f7c2a4ae66f86830add822cbe707fcba0f543103fb26be',
+            'e4c8f5f4491d25f7bba9842e84ba66a01e5f90687a175c49e37a1fad1abfb120',
+            'e4c61c2eb67d742bb75aa658f417e85bf3d4d0f50db1a37d783b1c81b0eab888',
+            'bc9793fd64ace5166fb37c086f9748dab6fe7a6ae8b43cf67bce7e69ae0b2ecb',
+        },
+        'native/nwjs/windows-ia32-v8-modules43-profile3.32': {
+            '7a0895f31bf0ebcb9c5a62d8fac675c7b0af664c96d75eab1d19834c479f4e84',
+            'a8091370b6568b2316e6df084139b32f1040e1ee149934391b1aa938d3fc857f',
+            '9106ea689b6bdcef9c98a613f3b5e2959e31f784e21c88908c00ee14bfb79762',
+            '6cbeae01d0081b2d868f3109dea7ff63c8ff235fb1ecc7da388c045414eaf0db',
+        },
+        'native/nwjs/windows-x64-napi1': {
+            'cb6f752a7d6bcbfd57a6ba71187500578bf19d56ac8a4a2fb57121428b080e65',
+            'ae0abaf52cd8818412266b2984040221b7a776677d438b7de0a43dc5d21c25b7',
+            '3d7d28f07af611627cd70c188bc493656a5abd30d723a4d1447d6145c2d5bc18',
+            '1d19a6fc8b5e5b18cf4ea2a23bd2953a28ece740f1e0a3d30b8e72769921b890',
+        },
+        'native/renpy/windows-x64-cp27': {
+            'e45e14097642e6bd5ebb449f948910e8885d90e72db6d7b6bc8ef1dcc3ad8a0f',
+            '8a4535619c1e2ab5781c6a4751c11e77484d6a660031bba7f0591885bd6c71e4',
+            '4d71e2408a5d0e578f4f1caa408093006354f3c7e01b1ae791036c3e3b7c9405',
+            'c9f8cb8d42a2dd6731609854a53c6265f4844f0845789a3aa545a40f690ad0f1',
+            '7e1cfedcc55d1cff2648ae5fda7b651fe89c86b1ff44f1d04da90381bd5da762',
+            'adbe986de7b8f617139f5fc0476a39363fae026aa0815a5f70667802c652faab',
+        },
+        'native/renpy/windows-x64-cp312': {
+            'c9f665b564c990c226c6657c442726396fd8272ca0df2f0cec9818e1600f5bcb',
+            '215016ffe592443ff82f55051e70b22d4c0c58100490871466789a5be9d5a136',
+            'f32352c6a3f32798681b7fa7a48d6517373121f0dc9e82338f1eaf95919da1ed',
+            '334d3a85d1dfd2433a5c6eb9cdc81985af038daa37eafff2ecc3f707c1b56f16',
+            '241b6fc1b1583f38b7b1a0a6d0f4b8d2a65bec725f1a280a516f3d3f0a7c30fc',
+            'b6450e5d5e3753d9eed230f323da0aef8d06ff68585dd2c1cbaea0dacf1de898',
+        },
+        'native/renpy/windows-x64-cp39': {
+            '7352dd29be6816cf90e7c23bfc5d03e098b1e40aa096d2626ad12b1ea5623584',
+            'b7f2b99d91e9bc92f6851047aaba4339cda7869de59e03538a56691d45572c8e',
+            '3067cc79bb3a836986f6471aa45004297920d0588fb0c5ebb2e21a2383586270',
+            '684e1a50c9e0448f3bd716016a572872d03fc4bda694b39489298dbee632066e',
+            '9f9f1012706a20069181f233ab431d7324e93501365538d7ca368d1047576c28',
+            '0e17f8dbabdb862b0e038e9156af2d8c44531c7bd53fb8191103dcf182d9d430',
+        },
+        'native/renpy/windows-x86-cp27': {
+            '5b53fb0051a0b1bbea1cc6c7f163e670eda1842393ea7993fddbeb501ee02d08',
+            'd8be6317ec4ce0bd438f6166a4856f3e31fc3d356b2841e04cb7dbb60227e16a',
+            '8db2818932ff88065e258c9eab3a5ee7ee721395bd21fb5a2a6d89d3653cddc1',
+            '8cf39659bbca778ae3a03d111a6dd510999d45e2d5a0e670fce11d2d4da5586b',
+            '4ef41de19754ce76df3009ba83ead28d6a26fba9af52ac56a2e31027c97112a8',
+            '64b65a422fd69fe72f6be924fef4ac062e8a87cc30c2ff89984a76b613c881a1',
+        },
+        'native/renpy/windows-x86-cp27-python27': {
+            '0f57503a9574c0a6349e629562911c280b90c8f7fd4a6dc8fa78e2d153590f23',
+            '88008e1b9a9a7b400fdd58891d6038ec861bae1ae3105dd2ac6187e7da6a71b8',
+            'a4726965e46aaa1a496197fdaedb0b6ba87826f0634621a1307d741511938e74',
+            '9f08c39d701b1f176fa958d3e82bf4f3f895b07a6c0f7f828151b9a5c6854485',
+            '7c51c2e332aeada4cadd5b770945f07c5039a78d8c20b0acb83da193d5c5a6bf',
+            'c7e829991724aa52e94eb8e6851a9fee1df0f969e7acdff2e20452e7de5c618e',
+        },
+    },
+    'renpylens-embedded.mode': {
+        '.': {
+            '80841f32eb61cc7aa37586a85adee73b13f890a2fb9b7d95b739fb67c17a6cde',
+            'f1105fe1e9dbfb0ff54c5cacd08594f3c400ce04339bd8e85630b72b8b1b6dcd',
+            '2c6fdfc1700e3b98ce8a16326f10b12c4aa192ce910fcfe77fe5a8b738e59ad9',
+            '97e8e5f7c60cb74136567d14c1cb086004fa7dcc9bb73745876fb0997f2356b7',
+            '0ab7722739d8943bc61b29651e1449aab1c0ba2697817452c37bac7a30ab2fb2',
+            'ed0ce2aee527588751a1ffb9830cba1a72f1d96e4a45bb23a2bb18a4ffe3e1ac',
+            'b6972c422891a980da1cbc30548fde9938ae80ac655fd5c0077f6e2421755cce',
+            'c6861463bd431561bfa10622e1f67d40e9f78119a7e8b3c35cd0686fc573ab23',
+            '5f6a32ab8dc898cb1c9b59fbbdfd53a5858a9a02db31f091bd895032f787351f',
+            '12285ea30fb80ebd566d2948f84dd146abb9de9121cf5d04a20ab8922e8a37b7',
+            '90da90c135f6ccf278cc472285a98fe1318b308460751c1413a600575592dc4b',
+            'c0b08111e230221d391020dce8503aa039ba7bc0d845dbb24ec30ec2c28e17eb',
+            'b1965b54c209c7415876620821b1b675d325e296ad6e0d3373027017fb009aa3',
+        },
+        'native/nwjs/windows-ia32-napi1': {
+            'a4e7433fa925e9c2dd59f72a9261d1a7876d86706e86945048a44144dd74bad5',
+            '68b80c2cbc8093d0be9265fc11a966f5e5aef5497d5f8205875422d558ed616d',
+            '44a5045afd576bfa228036bb59e7adca205b8fdd35b9b066efc42d997b3720f9',
+            '54b127001f63942dea02efdbe83757bffa07f248429a8e8eb8de63caa5254a52',
+            '856383f371c9295927db3b403c3c17622c1c4bff247e08d8d29dad7bbc62610d',
+        },
+        'native/nwjs/windows-ia32-v8-modules43-profile3.32': {
+            '0bb6a6553a90f728aa1e0c67366f8384362a2d129704886bb35843b2fc3a63a3',
+            '4711115a3971490fc9d0161f44c662847b7aed5551a6ad6a844f65d21baaa823',
+            '6365a780189f6b03d7b49593167b1c957fd3ada04fb5818f03c2164c063209a2',
+            '61490f91360abbc4d54c2af12f846f16edd29e2fb1a3fedea2e8391270c4ef8b',
+            'f802ef5ced4b15a6e06619622b742a1750376417ad1366dc66696ce8316963e5',
+        },
+        'native/nwjs/windows-x64-napi1': {
+            'ae7fd8c5b1385c212528471115e808fd9c7141533119e51a4aa42c9367c8c193',
+            '2af5b85e271ed895e51c290b34d33c63bf4315829c44e0809757b606151ab427',
+            '23fd940bf1ad35f22714d7d08fdb07b63b7a64bae55e7a66d4485e51f81ad6e8',
+            '540caaa99f13d0715dee6d16c06a5b302b717f0ece58a25edd0e01e290a17542',
+            '9686d2f9c50f44b9ea0a1adfffc4f3050c8e8ae61aafddb9b6f6c82f4ae05713',
+        },
+        'native/renpy/windows-x64-cp27': {
+            '3ff5d27c2370b870f1e77f31bb4324056b1bee32896d8c7edd79990e9a1a19fd',
+            '91aca8396356c3618c5d12cec636a17214920f770f169fdeb3f0efb3b6ceba57',
+            '6abde81dd3e64002fe769de9a6e0b498d8957a4bbfefb8760cded90c3fdf7e4b',
+            '7796270412cdefe0b529ca4e26c69500153d51c50ea1715e617cd6503a7076ab',
+            'dfb9480c1e5afea660c4019bb614aebf941097709aeef96194a2c7f56380e3a2',
+            '2f43548ba823ea3bc92aecde26e074b824cad0d8d92bdc5996d26ff26f91ab45',
+            'c745662055dd01ae796a392abd93fcad6860110a892d328408b85883577a358f',
+            'd8ef43111bca03a43bec112cfd918d01e5dfc9188bad2cdff8e3b5d5b523d93d',
+            '345ea0f0358f3d83b5da6b2cbd9e6dc890edef55025b68987c7cfd318bbed82a',
+            '305f0128833fa9bd48b0cd8b7bb75d8035cdcc3079cafebfcfed320ad307adfb',
+            'b81ce45b9914811157ea337acde81cefde43cffb6b64752f0ecf1e32d643c657',
+        },
+        'native/renpy/windows-x64-cp312': {
+            'a89baa8ef98e550cebd8cdbe127439b2925427d86f3decb8159dd818a2c32aeb',
+            'ef07903dc024e086ada92deee7a63d17777f6f59a283ac6847b2e039f2d7e566',
+            'e3d45f65b807c93057e7699511190d68c5a3cc15621132fc3d0c5acac97436a6',
+            '43008b69bc31450d721129e412f8f1c01c42eed2fbef1b7a565a20b8228bd60f',
+            '02016ca697fd741cd4b0c6a60ddc964047f49db0c8c9bd617ee85b77c149ec08',
+            '91cb58415603301c5ffe3fe84c3c46e9f08afc71d92835f7e898d019004c4f6c',
+            '5802f07e7cbd0edf9f60f542fefcf7db3684c7a11a327c38d94b7d37c4a6dac3',
+            '596aee3b534b60096acb56960f350a3d50f28f55d9e55de5d337899572591f4d',
+            '8b7e8da9110a683f68629e06b2a48902290ec5fdd082906f0edf091c48f97534',
+            'cf09ddb419c5bbf111e619762de9e234124d64a246e608ac6db7f74c120ed758',
+            'edf51fd6f6ac8800a00cfc95e78db9428f6a4e9f3d53e5be5b4fd1b32cb48ddb',
+            '51cec3104b3f0b3ff22e6cc86253cf90e9f131112d347bbcee02b6ab4caec96c',
+            '10a185b53fa0e9d847a85bc9a87d923502d545b4367a71347b800951268d3e31',
+        },
+        'native/renpy/windows-x64-cp39': {
+            'aac008c4100c707f2fa82b2aa00b58ab88adac89d9faba41ec1a4a5eb6140385',
+            '819277148d7aa5e400c200557c93170eb3762b23c1b5da7233cb0dc781808e62',
+            'fc417dd741a471db02b03dfbc74f70c0948e75a20dee6b089d8b5bbfc5dc6bd7',
+            '74025acd7400c6fb42a5dec876ebe34e821505c066cd427ef1d3c496c03260f4',
+            '33820d1166334ab8a7c370a7498b4b0848c83eb82292ee10c8a992de09c43a1a',
+            '8f55dc57851558484ab11c512439607c9bc5894a421ffcb85da45dcb6ceb880a',
+            '6d704904430bbf9b72e1ea55f2ef54abb3f232da68e80aa63a01f00e8ca78487',
+            'a21db8c91b2eb9eed21c98bf57f467da26d2edc9b2d542e3db4cf94eb5d77ba0',
+            'e07c787164301097ba21f9bfd896a125a1a45754ddd796bc1f7fc2133af128ee',
+            'b27bdf6340999bbc0947100eea8f98a2c2de5800c740c41baddb7eb1e439eb2f',
+            '3918918845d9c35bc5d6a9999b78eddd40a1cb3aea031904747c3880fceef7d7',
+            'a43e8bb594fa3d401f21a02d5225db61d70594446d1e7c09ea1f8e2ec7745b28',
+            'ccebb7e8ffadcc95e3023392a6fb8ede4a8c6cfd7a7c0d58ec226e36bc386982',
+            '56a6c69eb19647db4ae10ed7d60fc2b227d327e7e9d9209bd509a649dab3316f',
+        },
+        'native/renpy/windows-x86-cp27': {
+            '51ba6556ef11750b2608b531bef4f768f53f3fc37f2725c3b4a9d40ab073bb9d',
+            'ce17acc8507329ce95b5db76030df1bb388947ed1a4f65231647e11e21dd5d3f',
+            '3329b1b9d8c62e6b8f5c0f221a03ecabe32f559b2345d01240d0ebec3124ea2c',
+            '543848de0470c60115ab4a7d0f4f7c37ba87bd373dc8c2f4b4ba9ba69d977fbc',
+            'f9d5e8cf0ec419e4813fd89509ccfe3d6a81c2f817d45d0ab8d1c15794b3be52',
+            '1e46ca17a42da86fad664b4234e9380dec39fca64ac773dc6372cb49389bfea9',
+            '7240d02119a756baa3149a2750126b640c0cd06dbbda2e55a5d13d8dc3d5094a',
+            'd8a1caaa6dc9c6090033dc3852412d4d7a3d7fea314b8bb13caaee67d346bbe2',
+            '610803ec9a18453e0f62a442710261fd8a502f24a826fede7c2a7c884604be6e',
+            'd4b21378919bf78f1a35e5524d8bda031487540d6cda5a92437cf6cea638ab38',
+            '22aaff7505bf90debb6b86cd3532d9898f4982c1765114ad692a0d0bb94b8262',
+        },
+        'native/renpy/windows-x86-cp27-python27': {
+            'cb0b5fff7cde9fff8a636f0d208a24bc562066fbb155d0e47c5edabcb1ab32bc',
+            '69a02e975f501b49bff856c40aacff8523ee79384a0bc88f735505fc2989e48d',
+            'e05953859089c834bfefeb05ab76782c757dcf189ad9144dbeadd5b6294f5568',
+            'f3d2d90b4867902a61ea87c3050b5937dde6452b844857a7b5e7d7216d4c6de1',
+            'faf0337c880d752d2e7227f19977b297db070b7a12e29ccffcae8349f8e25dd9',
+            '8a9ece4bbc8d0fd97889ac78e51aa7aab98c07533f0d0cf2984318d4a83adecd',
+            '3ac15d59ae65f2c1a50394a52b76415fc3bd03dcdff1c9cd3fddb215260b59e2',
+            '77c87e1ec633481ff212f70a9fab722ccd8e0204fb8722069360306a77bfcdd1',
+            'e87fa8e4e9cd729e0395a1e1659bff7e5a6af183d5d3d36fb96f028dc1ae237e',
+            'fb438abbf0984170976a83fbed3111f2bb4f0383e8d6baee98b17b35db42ca77',
+        },
+    },
+    'renpylens-font.adaptation': {
+        '.': {'67ca6a4823ffdc2c6966a18d4a087938be053564d26ca92d4c287a0f177aa812',
+              '513249c72ea7cc8c5b7a3369fa4779c389277b77146dc2874f19ce274ccbd82e',
+              '380557e340c898b7a6c5ac6c51e69e98c6bf7e94ed8c32d02ec4b63694c25a65'},
+    },
+    'renpylens-channel.builtin': {
+        '.': {
+            '532f197e1efdb5d80f2eba0ce3ca69a0f34a6f17ad119620e478fcade5ba072e',
+            'aafe8be0aa040c0a42d1c29b9550963b13dc47f82c41fa2b2e1b3ac9490a7401',
+            '43804f46727ba98d664349814662a24a8e0df5aeccc726212ab3c0e08c506e75',
+            '1cc99bec350db3a5d41d769f28938edae3d95a8c08cee0bee6702203969099f8',
+        },
+    },
+}
+
+
+MONITORED_PACKAGES = frozenset(_OFFICIAL_RECEIPTS)
+
+
+def _contract(manifest):
+    return {k:v for k,v in manifest.items() if k not in ('usage', 'locales')}
+
+
+def _receipt_id(info, manifest):
+    content = json.dumps([info, _contract(manifest)], sort_keys=True, separators=(',', ':'))
+    return hashlib.sha256(content.encode()).hexdigest()
+
+
+def _linked(path):
+    try:
+        status = path.lstat()
+    except FileNotFoundError:
+        return False
+    return stat.S_ISLNK(status.st_mode) or bool(
+        getattr(status, 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT)
+
+
+def _installed_stamp(root):
+    """Detect edits made while staging, including unowned files we must retain."""
+    result = {}
+    for directory, folders, files in os.walk(root):
+        for name in (*folders, *files):
+            path = Path(directory, name)
+            if _linked(path):
+                raise ValueError('linked installed resource')
+            status = path.stat()
+            result[path.relative_to(root)] = (status.st_ino, status.st_size, status.st_mtime_ns)
+    return result
+
+
+def _object(path):
+    value = json.loads(path.read_bytes())
+    if not isinstance(value, dict):
+        raise ValueError('invalid metadata: ' + path.name)
+    return value
+
+
+def _file_hash(path):
+    with path.open('rb') as stream:
+        return hashlib.file_digest(stream, 'sha256').hexdigest()
+
+
+def _receipt(directory, digests=None):
+    info = _object(directory / 'build-info.json')
+    name = info['binary']
+    if not name or Path(name).name != name or ':' in name:
+        raise ValueError('invalid binary filename')
+    binary = directory / name
+    digest = _file_hash(binary)
+    if digest != info['binary_sha256']:
+        raise ValueError('binary hash mismatch: ' + name)
+    if digests is not None:
+        digests[binary] = digest
+    return info
+
+
+def _verified_distribution(source, owner):
+    package = _object(source / 'plugin.json')
+    if package.get('id') != owner:
+        raise ValueError('distribution owner mismatch')
+    components = [Path('.')]
+    for guest in package.get('native_guests', ()):
+        root = Path(guest['root'])
+        if root.parts[:1] != ('native',) or '..' in root.parts:
+            raise ValueError('invalid guest root')
+        families = sorted(p.relative_to(source) for p in (source / root).iterdir() if p.is_dir())
+        if not families:
+            raise ValueError('distribution has no guest family')
+        components.extend(families)
+
+    return {relative: (_receipt(source / relative),
+                       _object(source / relative / 'plugin.json')) for relative in components}
+
+
+def _bundle_changes(distribution, target, owner, digests):
+    """Validate every installed component before proposing any replacements."""
+    files = {}
+    fresh = not target.exists()
+    for relative, (new, manifest) in distribution.items():
+        installed = target / relative
+        if any(_linked(path) for path in (installed, *installed.parents) if path.is_relative_to(target)):
+            raise ValueError('linked component: ' + relative.as_posix())
+        if fresh or (relative != Path('.') and not installed.exists()):
+            for name in (new['binary'], 'plugin.json', 'build-info.json'):
+                files[relative / name] = None
+            continue
+        old = _receipt(installed, digests)
+        if old['binary'] != new['binary']:
+            raise ValueError('unrecognized binary name: ' + relative.as_posix())
+        original = _object(installed / 'plugin.json')
+        known = _receipt_id(old, original) in _OFFICIAL_RECEIPTS[owner].get(relative.as_posix(), ())
+        if old != new:
+            if not known:
+                raise ValueError('unrecognized build receipt: ' + relative.as_posix())
+            if old['binary_sha256'] != new['binary_sha256']:
+                files[relative / new['binary']] = None
+            files[relative / 'build-info.json'] = None
+
+        if known:
+            merged = {**_contract(manifest), **{k: original[k] for k in ('usage', 'locales') if k in original}}
+        else:
+            merged = original.copy()
+            # An older installation with the current host binary may predate Guest deployment.
+            if relative == Path('.') and 'native_guests' in manifest:
+                merged.setdefault('native_guests', manifest['native_guests'])
+            if _contract(merged) != _contract(manifest):
+                raise ValueError('unrecognized manifest: ' + relative.as_posix())
+        if merged != original:
+            files[relative / 'plugin.json'] = (None if merged == manifest else
+                (json.dumps(merged, ensure_ascii=False, indent=2) + '\n').encode())
+    return files
+
+
+def _recover_bundle(transaction, target):
+    if not transaction.exists():
+        return
+    marker = transaction / ('owned-' + target.name)
+    previous, staged = transaction / 'previous', transaction / 'staged'
+    entries = set(transaction.iterdir())
+    if not entries:
+        transaction.rmdir()  # Interrupted before the marker or after cleanup.
+        return
+    if (entries - {previous, staged, marker} or not marker.is_file()
+            or any(_linked(path) for path in entries)):
+        raise ValueError('unrecognized upgrade directory')
+    if previous.exists() and not target.exists():
+        previous.rename(target)
+    elif previous.exists() and staged.exists():
+        raise ValueError('upgrade destination changed during recovery')
+    for directory in (staged, previous):
+        if directory.exists():
+            shutil.rmtree(directory)
+    marker.unlink()
+    transaction.rmdir()
+
+
+def sync_official_bundle(source, target, owner, *, verified=None):
+    """Check a trusted distribution against a profile before any worker starts."""
+    from profile_migration import _profile_write_lock
+    source, target = Path(source), Path(target)
+    transaction = target.with_name('.bundled-upgrade-' + target.name)
+    try:
+        if _linked(target) or _linked(target.parent) or _linked(transaction):
+            raise ValueError('linked package directory')
+        distribution = _verified_distribution(source, owner)
+        # Common path is read-only, including the lock and transaction directory.
+        if not transaction.exists():
+            installed = {}
+            if not _bundle_changes(distribution, target, owner, installed):
+                if verified is not None:
+                    verified.update(installed)
+                return 'current'
+        lock_id = hashlib.sha256(os.path.normcase(str(target.resolve())).encode()).hexdigest()
+        with _profile_write_lock(Path(tempfile.gettempdir()) / ('renpylens-bundle-' + lock_id)):
+            _recover_bundle(transaction, target)
+            installed = {}
+            changes = _bundle_changes(distribution, target, owner, installed)
+            if not changes:
+                if verified is not None:
+                    verified.update(installed)
+                return 'current'
+            fresh = not target.exists()
+            stamp = None if fresh else _installed_stamp(target)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            transaction.mkdir()
+            (transaction / ('owned-' + target.name)).touch(exist_ok=False)
+            stage = transaction / 'staged'
+            try:
+                if fresh:
+                    stage.mkdir()
+                    if (source / 'LICENSE').is_file():
+                        changes[Path('LICENSE')] = None
+                else:
+                    shutil.copytree(target, stage, symlinks=True)
+                for relative, content in changes.items():
+                    destination = stage / relative
+                    destination.parent.mkdir(parents=True, exist_ok=True)
+                    if content is None:
+                        shutil.copy2(source / relative, destination)
+                    else:
+                        destination.write_bytes(content)
+                staged = {}
+                if _bundle_changes(distribution, stage, owner, staged):
+                    raise ValueError('staged bundle changed during upgrade')
+                if not fresh:
+                    if _installed_stamp(target) != stamp:
+                        raise ValueError('installed files changed during upgrade')
+                    target.rename(transaction / 'previous')
+                stage.rename(target)
+                if verified is not None:
+                    verified.update((target / path.relative_to(stage), digest) for path, digest in staged.items())
+            finally:
+                _recover_bundle(transaction, target)
+            return 'installed' if fresh else 'updated'
+    except (OSError, ValueError, KeyError, TypeError, RuntimeError) as error:
+        # Only names/reason codes leave the installer, never absolute user paths.
+        if isinstance(error, OSError):
+            reason = type(error).__name__
+            if error.filename:
+                path = Path(error.filename)
+                for base in (target, source):
+                    if path.is_relative_to(base):
+                        reason += ': ' + path.relative_to(base).as_posix()
+                        break
+        elif isinstance(error, RuntimeError):
+            reason = 'another profile upgrade is in progress'
+        elif type(error) is ValueError:
+            reason = str(error)
+        else:
+            reason = 'invalid build metadata'
+        return 'skipped: ' + reason
 
 
 def _bundled_upgrade_files(source, target, builds):
@@ -144,36 +511,6 @@ def _same_bundled_manifest(source, target):
         k:v for k,v in installed.items() if k not in ('usage','locales')}
 
 
-def _upgrade_embedded_pack(source, target):
-    """Replace known bundled builds as a unit, preserving installed settings."""
-    if not _same_bundled_manifest(source, target):
-        return False
-    files = (_bundled_upgrade_files(source, target, _EMBEDDED_SHARED_UI_BUILDS)
-             or _bundled_upgrade_files(source, target, _EMBEDDED_VISIBLE_PAGE_BUILDS)
-             or _bundled_upgrade_files(source, target, _EMBEDDED_LEGACY_BUILDS)
-             or _bundled_upgrade_files(source, target, _EMBEDDED_HOST_ONLY_BUILDS)
-             or [])
-    legacy_abis = _bundled_upgrade_files(source, target, _EMBEDDED_LEGACY_ABI_BUILDS)
-    if legacy_abis:
-        # Old guest manifests predate story-cache negotiation. Keep any
-        # installed metadata and add only the capabilities this build ships.
-        for relative, _ in _EMBEDDED_LEGACY_ABI_BUILDS:
-            try:
-                old = json.loads((target/relative/'plugin.json').read_bytes())
-                new = json.loads((source/relative/'plugin.json').read_bytes())
-                old.setdefault('guest_protocols', new['guest_protocols'])
-                old['runtime'].setdefault('protocols', new['runtime']['protocols'])
-            except (OSError, ValueError, TypeError, KeyError, AttributeError):
-                legacy_abis = []
-                break
-            if old != new:
-                legacy_abis = []
-                break
-        files.extend(legacy_abis)
-        files.extend(dict.fromkeys(path.parent/'plugin.json' for path in legacy_abis))
-    return _replace_bundled_files(source, target, files)
-
-
 def _replace_bundled_files(source, target, files):
     if not files:
         return False
@@ -198,13 +535,13 @@ def _replace_bundled_files(source, target, files):
 
 def upgrade_legacy_preinstalled(source, target, plugin_id):
     """Preserve settings and custom code when migrating a known official build."""
-    _migrate_guest_resources(source, target)
-    if plugin_id == 'renpylens-embedded.mode':
-        _upgrade_embedded_pack(source, target)
-    elif plugin_id in ('renpylens-automatic.names', BUILTIN_CHANNEL_ID) and _same_bundled_manifest(source, target):
+    if plugin_id in ('renpylens-automatic.names', BUILTIN_CHANNEL_ID) and _same_bundled_manifest(source, target):
         previous = _BUILTIN_CHANNEL_PREVIOUS_BUILDS if plugin_id == BUILTIN_CHANNEL_ID else _AUTOMATIC_NAMES_PREVIOUS_BUILDS
         files = _bundled_upgrade_files(source, target, previous)
-        _replace_bundled_files(source, target, files)
+        if files:
+            return _replace_bundled_files(source, target, files)
+    if plugin_id in _OFFICIAL_RECEIPTS:
+        return sync_official_bundle(source, target, plugin_id)
 
 
 def tool_file_hashes(root):
@@ -282,7 +619,9 @@ def _seed_game_tool(registry, bundle, owner, existing, saved):
         except ValueError:
             # The manifest allows version labels that do not define an ordering.
             return values
-        if not newer:
+        # App releases can ship revised resources without changing the tool's
+        # own version. The complete prior receipt still proves an untouched copy.
+        if not newer and current.version != shipped.version:
             return values
     if current and not _known_tool_files(owner, current_files, values):
         registry.bundled_updates[owner] = shipped.version
@@ -298,6 +637,64 @@ def _seed_game_tool(registry, bundle, owner, existing, saved):
     return values
 
 
+def _prepare_official_packages(registry, settings):
+    from .feature_packages import NATIVE_PLUGIN_IDS
+    from .source_packages import official_root, native_distribution_directory, native_package_directory, native_package_label
+    from .source_packages import development_native_package
+    from .diagnostics import diagnostics
+    from importlib.machinery import EXTENSION_SUFFIXES
+    from profile_migration import _installed_preinstalled_paths
+    import sys
+
+    installed = _installed_preinstalled_paths(registry.root)
+    official = official_root()
+    frozen = getattr(sys, 'frozen', False)
+    owners = NATIVE_PLUGIN_IDS if frozen else _OFFICIAL_RECEIPTS.keys() | {
+        owner for owner in NATIVE_PLUGIN_IDS if development_native_package(owner) is not None}
+    for owner in sorted(owners):
+        verified = {}
+        source = native_distribution_directory(owner)
+        target = registry.root / owner
+        locations = installed.get(owner, [])
+        if development_native_package(owner) is not None:
+            result = 'using development package'
+        elif not (source / 'plugin.json').is_file():
+            result = 'distribution unavailable'
+        elif locations and locations != [target]:
+            result = 'skipped: noncanonical installation'
+        elif source.resolve() == target.resolve() or (frozen and source.parent == official) or (
+                source.parent == official and not target.exists() and
+                not target.with_name('.bundled-upgrade-' + target.name).exists()):
+            result = 'using shipped package'
+        elif (not target.exists() and owner in settings and
+              not target.with_name('.bundled-upgrade-' + target.name).exists()):
+            result = 'skipped: previously configured package absent'
+        else:
+            result = sync_official_bundle(source, target, owner, verified=verified)
+        active = native_package_directory(owner, profile=registry.config_dir)
+        if (active / 'plugin.json').is_file():
+            registry.bundled[owner] = active / 'plugin.json'
+        fields = {}
+        try:
+            manifest = _object(active / 'plugin.json')
+            fields['version'] = manifest['version']
+            module = manifest['entrypoint'].split(':')[0]
+            if not module.isidentifier():
+                raise ValueError('unexpected host module')
+            binary = next(active / (module + ext) for ext in EXTENSION_SUFFIXES
+                          if (active / (module + ext)).is_file())
+            fields.update(binary=binary.name, resolved_sha256=verified.get(binary) or _file_hash(binary))
+            receipt = _object(active / 'build-info.json')
+            if (receipt.get('binary') != binary.name or
+                    receipt.get('binary_sha256') != fields['resolved_sha256']):
+                fields['fingerprint_status'] = 'build receipt mismatch'
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, StopIteration):
+            fields['fingerprint_status'] = 'unverified'
+        diagnostics.emit('plugins', 'plugin.bundle.resolved', plugin_id=owner,
+                         directory=native_package_label(active, registry.config_dir),
+                         result=result, **fields)
+
+
 def seed(registry, configuration):
     from .source_packages import default_profile, official_root
     from .feature_packages import NATIVE_PLUGIN_IDS
@@ -309,6 +706,8 @@ def seed(registry, configuration):
         manifest = official_root() / owner / 'plugin.json'
         if manifest.is_file():
             registry.bundled[owner] = manifest
+    if registry.use_profile_bundles:
+        _prepare_official_packages(registry, plugins)
     installed = {}
     for item in registry.discover(force=True):
         installed.setdefault(item.id, []).append(item)

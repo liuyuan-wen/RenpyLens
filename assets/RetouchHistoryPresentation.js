@@ -76,7 +76,7 @@ function createRetouchHistoryPresentation(engine, hooks, host) {
   function fontFor(row,update,height) {
     const logFont=Memory.alloc(92);
     logFont.writeByteArray(row.logFont);
-    const chosen=update.fallback_fonts?.[0];
+    const chosen=update.single_face;
     if(chosen?.path&&chosen.family&&chosen.family.toLowerCase()!==row.font.family.toLowerCase()) {
       if(!fonts.has(chosen.path)) {
         const path=Memory.allocUtf16String(chosen.path);

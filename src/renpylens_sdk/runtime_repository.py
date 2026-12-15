@@ -7,6 +7,11 @@ from .repository import RepositoryClient as PublicRepositoryClient, clients as p
 class RuntimeRepositoryClient(PublicRepositoryClient):
     _name_policy = ''
 
+    def bind_session(self, game_id, *, preload=False):
+        """Mirror the session's selection, including deselection, on this handle."""
+        # Only the session owner registers installations and migrates legacy files.
+        self.set_game('', game_id=game_id, register=False, preload=preload and bool(game_id))
+
     @property
     def name_policy(self):
         return self._name_policy

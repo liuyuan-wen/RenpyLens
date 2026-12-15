@@ -3,7 +3,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { capabilityProvider, translationProviderAvailable } from '../../../desktop/src/features/availability';
 import { Plus, Trash2, ListFilter } from "lucide-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useApplication, useSettings, useText } from "../../../desktop/src/state";
+import { useApplication, useSettings, useText, useDailyQuota, dailyQuotaKey } from "../../../desktop/src/state";
+import { DailyQuotaNotice } from "../../../desktop/src/components/DailyQuotaNotice";
 import { call, native } from "../../../desktop/src/api";
 import { MembershipLinks } from "../../../desktop/src/components/MembershipLinks";
 import { membershipTierName } from "../../../desktop/src/features/membership";
@@ -50,6 +51,15 @@ export default function Services({
     { patch, flush, drafts, error: settingsError } = useSettings(),
     query = useQueryClient();
   const builtinProvider=capabilityProvider(data,'builtin.channel');
+  const dailyQuota=useDailyQuota();
+  const [quotaRetrying,setQuotaRetrying]=useState(false);
+  async function retryQuota() {
+    if (quotaRetrying)return;
+    setQuotaRetrying(true);
+    try {query.setQueryData(dailyQuotaKey,await call("translation.daily_quota.retry"));}
+    catch(error) {setError(String(error));}
+    finally {setQuotaRetrying(false);void dailyQuota.refetch();}
+  }
   const builtinReady=!!builtinProvider;
   const generation=`${builtinProvider?.plugin_id ?? ''}:${builtinProvider?.generation ?? ''}`;
   const currentGeneration=useRef(generation);currentGeneration.current=generation;
@@ -325,6 +335,21 @@ export default function Services({
       >
         {provider.id === "builtin" && (
           <>
+            <DailyQuotaNotice state={dailyQuota.data}>
+              <div className="actions">
+                <Button onClick={()=>{
+                  const target=document.getElementById("daily-quota-membership");
+                  target?.scrollIntoView?.({block:"center"});target?.focus();
+                }}>{t("rate.daily_quota_upgrade")}</Button>
+                <Button onClick={()=>{
+                  setError("");setInvalid({});setAddingModels(null);
+                  setAdding({name:"",url:"https://api.openai.com",api_key:"",model:"gpt-4o-mini"});
+                }}>{t("rate.daily_quota_own_api")}</Button>
+                <Button disabled={quotaRetrying || dailyQuota.data?.checking} onClick={()=>void retryQuota()}>
+                  {quotaRetrying || dailyQuota.data?.checking ? t("status.refreshing") : t("rate.daily_quota_retry")}
+                </Button>
+              </div>
+            </DailyQuotaNotice>
             <Field label={t("desktop.node")}>
               <Select
                 label={t("desktop.node")}
@@ -342,7 +367,7 @@ export default function Services({
                 onChange={(value) => patch("builtin_url", value, true)}
               />
             </Field>
-            <div className="field service-membership-field">
+            <div className="field service-membership-field" id="daily-quota-membership" tabIndex={-1}>
               <div className="field-label">
                 <span>{t("membership.get_api")}</span>
                 {trialStatus && (

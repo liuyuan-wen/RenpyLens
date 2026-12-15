@@ -1,4 +1,5 @@
 """Request-owned previews shared by foreground, lookahead and retranslation."""
+from collections import OrderedDict
 from copy import deepcopy
 from dataclasses import asdict, replace
 from contextlib import nullcontext
@@ -16,6 +17,89 @@ from renpylens_sdk.translation_types import BatchRequest, BatchResult, Translati
 from renpylens_sdk.names import checked_batch_name_updates
 from renpylens_sdk.contracts import CancellationSignal, call_cancelled
 from core import logging as journal
+from renpylens_semantics.story_identity import digest
+
+
+def prefetch_input(row):
+    source = row.get('source') or row.get('what')
+    return digest([source, row.get('display_text') or source, row.get('token_values') or {},
+                   row.get('story_scope') or (), row.get('typography') or {},
+                   row.get('who') or row.get('speaker') or '', row.get('character_id') or ''])
+
+
+class PrefetchBudget:
+    """Share active occurrence claims across both wire formats and page advances."""
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.active = {}
+        self.attempts = OrderedDict()
+        self.selection = ()
+
+    def open_menu(self, session, graph, menu):
+        with self.lock:
+            if self.selection[:3] == (session, graph, menu):
+                self.selection = ()
+
+    def select(self, session, graph, menu, index):
+        with self.lock:
+            self.selection = (session, graph, menu, index)
+
+    def reserve(self, host, page, rows, *, route=(), clear_epoch=(), storage_token=None, inputs=None):
+        limit = max(0, min(20, host.config.get('prefetch_count', 10)))
+        scope = (host.cache.scope_token() if storage_token is None else storage_token,
+                 host.branch_cache_epoch, host.prefetch_policy.generation, page[:2])
+        owner, keys, picked = object(), {}, []
+        with self.lock:
+            remaining = limit - sum(key[0] == scope for key in self.active)
+            selected = self.selection if self.selection[:2] == page[:2] else ()
+            for row in rows:
+                if remaining <= 0:
+                    break
+                identity = row['id']
+                path = tuple(map(tuple, row.get('choice_path') or route)) or selected
+                compatible = inputs[identity] if inputs is not None else prefetch_input(row)
+                key = (scope, path, identity, compatible, tuple(clear_epoch or ()))
+                attempts, retry_at, failed_page = self.attempts.get(key, (0, 0, None))
+                if identity in keys or key in self.active:
+                    continue
+                # Bound automatic retries on a stationary page. A real page
+                # advance brings the gap closer and earns one new attempt.
+                if attempts >= 2:
+                    if time.monotonic() >= retry_at:
+                        attempts = 0
+                    elif page[2] <= failed_page:
+                        continue
+                    else:
+                        attempts = 1
+                keys[identity] = (key, attempts)
+                picked.append(row)
+                remaining -= 1
+            self.active.update((key, owner) for key, _ in keys.values())
+        return (owner, keys, page[2]), picked
+
+    def finish(self, claim, ids, completed=(), *, refund=False):
+        if claim is None:
+            return False
+        owner, keys, page_version = claim
+        retryable = False
+        with self.lock:
+            for identity in ids:
+                key, previous = keys[identity]
+                if self.active.get(key) is not owner:
+                    continue
+                del self.active[key]
+                if refund:
+                    continue
+                if identity in completed:
+                    self.attempts.pop(key, None)
+                    continue
+                attempts = previous + 1
+                self.attempts[key] = attempts, time.monotonic() + 30, page_version
+                self.attempts.move_to_end(key)
+                retryable |= attempts < 2
+            while len(self.attempts) > 4096:
+                self.attempts.popitem(last=False)
+        return retryable
 
 
 class StoryRequestCancellation:
@@ -52,8 +136,8 @@ def _menu_choice_groups(groups, items, histories, contexts):
 
     def menu(index):
         item = items[index]
-        node = item.get('node_id')
         path = item.get('choice_path') or []
+        node = item.get('node_id') or (path[-1][0] if path else None)
         if item.get('entry_type') != 'choice' or not node or (path and path[-1][0] != node):
             return None
         return node, tuple(tuple(step) for step in path[:-1])
@@ -189,7 +273,7 @@ def stream_batch(host, translator, texts, *, force=False, preview_request=None, 
     source_entities=host.config.get('entity_protocol')=='source-v1'
     kwargs['entity_protocol']='source-v1' if source_entities else 'legacy'
     kwargs['extract_names'] = extract_names or source_entities
-    kwargs['collect_name_translations'] = source_entities or not host.config.get('keep_original_names', True)
+    kwargs['collect_name_translations'] = source_entities or not host.config.get('keep_original_names', False)
     versions_finished=time.perf_counter()
     name_snapshot = host.cache.characters.snapshot(scope[0]) if extract_names else None
     if extract_names and write_scope is None:

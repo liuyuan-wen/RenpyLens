@@ -172,13 +172,16 @@ class OcrPreview:
                     raw = previous['raw']
                     blocks = [OcrBlock(**b) for b in previous['blocks']]
                     if not blocks: return
+                    if service.quota_blocked():
+                        from core.builtin_access import require_daily_quota
+                        require_daily_quota(service.daily_quota)
                     options = RequestOptions(batch_service=service.batch_service, plugin_registry=service.plugin_registry, admission=service.admission,
                                              cancel_event=cancel, purpose="ocr")
                     client = create_translator(config["translation_engine"], config, options=options)
                     try:
                         outcome = client.translate_batch(BatchRequest.from_texts([b.source for b in blocks], source_lang=AUTO_SOURCE_LANGUAGE, target_lang=config['target_lang'], game_title=''))
                         for i,(b,value) in enumerate(zip(blocks,outcome.translations)):
-                            b.translation = value if i not in outcome.failures and i not in outcome.pending else ''
+                            if value and i not in outcome.failures and i not in outcome.pending:b.translation=value
                     finally: client.close()
                 else:
                     service.wait_backoff(cancel)

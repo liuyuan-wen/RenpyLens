@@ -1,0 +1,16 @@
+{
+  "id": "renpylens-prefetch.renpy-guest",
+  "name": "Ren'Py prediction guest",
+  "version": "1.0.0",
+  "entrypoint": "rl_renpy_prediction:predict",
+  "platforms": [
+    "windows-x64"
+  ],
+  "runtime": {
+    "kind": "renpy-guest",
+    "python_abi": "cp312",
+    "bits": 64,
+    "maxunicode": 1114111,
+    "extension_suffix": ".cp312-mingw_x86_64_ucrt_llvm.pyd"
+  }
+}

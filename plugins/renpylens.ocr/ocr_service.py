@@ -14,7 +14,7 @@ from ocr.pipeline import read_image
 from ocr.models import ModelStore
 from ocr.providers import Recognizer
 from translator import create_translator
-from request_policy import RequestOptions, retry_delay, pause_on_error
+from request_policy import RequestOptions, retry_delay, pause_on_error, translation_error_kind
 from translation_errors import describe_translation_error
 from renpylens_sdk.rpc import PluginError
 from core import logging as journal
@@ -22,6 +22,9 @@ from i18n import tr
 
 
 from renpylens_sdk.translation_types import BatchRequest
+
+
+MAX_CAPTURE_BYTES = 20 * 1024 * 1024
 
 
 class OcrService:
@@ -47,6 +50,7 @@ class OcrService:
         self.busy = False
         self.closed = False
         self.retry_until = 0
+        self.daily_quota = {}
         self.result_revision = 0
         self.previous_settings = deepcopy(config['ocr'])
         self.preview = OcrPreview(self)
@@ -56,6 +60,21 @@ class OcrService:
     def owns_pane(self):
         """Compatibility property: OCR output is always drawn at source positions."""
         return False
+
+    def quota_blocked(self):
+        return self.config.get('translation_engine')=='builtin' and bool(self.daily_quota.get('blocked'))
+
+    def set_daily_quota(self, state):
+        with self.lock:
+            self.daily_quota=dict(state)
+            s=self.session
+            if (not self.quota_blocked() and s and s['pause_reason']=='daily_quota'
+                    and s.get('region') and 'selection' not in s and not self.closed):
+                s.update(paused=False,pause_reason='',error='',error_phase='')
+                if s['blocks']:
+                    self._enqueue(s,s['frame'],s.get('result_png'),explicit=True,
+                        blocks=deepcopy(s['blocks']),image_size=s.get('image_size',[1,1]))
+                self.emit()
 
     def notify(self, method, params):
         overlay = self.overlay.process
@@ -132,7 +151,8 @@ class OcrService:
         return {'session_id':s['id'], 'automatic':s['automatic'], 'paused':s['paused'],
                 'display':'position', 'interval_ms':s['settings']['interval_ms'],
                 'automation':s['settings']['automation'], 'region':s['region'],
-                'frame_id':s['frame'], 'blocks':[b.payload() for b in rendered.get('blocks',s['blocks'])],
+                'frame_id':s['frame'], '_capture_revision':s.get('capture_revision', 0),
+                'blocks':[b.payload() for b in rendered.get('blocks',s['blocks'])],
                 'passthrough':s['passthrough'],
                 'exclude_windows':s.get('exclude_windows',[]),
                 'image_size':rendered.get('image_size',s.get('image_size',[1,1]))}
@@ -164,12 +184,13 @@ class OcrService:
                 'settings':settings, 'config':deepcopy(self.config),
                 'stage':'selecting','region':None,'elapsed_ms':0,
                 'frame':0,'cancel':threading.Event(),'last_sources':None,'blocks':[], 'error':'',
-                'working':False, 'error_phase':'', 'force':False, 'pause_reason':'','passthrough':False}
+                'working':False, 'error_phase':'', 'force':False, 'pause_reason':'','passthrough':False,
+                'capture_revision':0}
             exclusions = self.host_call('ocr.capture.begin',{})
             self.session['exclude_windows'] = exclusions if isinstance(exclusions,list) else []
             self.notify('ocr.start', {'session_id':self.session['id'],
                 'automatic':automatic, 'display':'position', 'interval_ms':settings['interval_ms'],
-                'automation':settings['automation'],
+                'automation':settings['automation'], '_capture_revision':0,
                 'exclude_windows':exclusions if isinstance(exclusions,list) else []})
             return self.emit()
 
@@ -232,8 +253,10 @@ class OcrService:
                 self._enqueue(s,s['frame'],s.get('result_png'),explicit=True,
                               blocks=deepcopy(s['blocks']), image_size=s.get('image_size',[1,1]))
                 return self.emit()
+            s['capture_revision'] = s.get('capture_revision', 0) + 1
             self.notify('ocr.control', {'action':action,'session_id':s['id'],
-                                       'automatic':s['automatic'],'paused':s['paused']})
+                                       'automatic':s['automatic'],'paused':s['paused'],
+                                       '_capture_revision':s['capture_revision']})
             return self.emit()
 
     def stop(self, *, restore=True, restore_window=False):
@@ -315,17 +338,37 @@ class OcrService:
             self.busy = True
             self.pool.submit(self._drain)
 
+    def _accepts_capture(self, session, params):
+        if not session or params['session_id'] != session['id'] or params['frame_id'] < session['frame']:
+            return False
+        revision = session.get('capture_revision', 0)
+        if params.get('_capture_revision', revision) != revision:
+            return False
+        explicit = session.get('force', False)
+        if params.get('_automatic_capture') and (explicit or (self.pending and self.pending['explicit'])):
+            return False
+        return not session['paused'] or explicit
+
     def submit(self, params):
-        if params.get('preview_id'):
-            self.preview.receive(params['preview_id'],base64.b64decode(params['png'],validate=True))
-            return {'accepted':True}
+        preview = params.get('preview_id')
         with self.lock:
             s = self.session
-            if not s or (s['paused'] and not s.get('force')) or params['session_id'] != s['id'] or params['frame_id'] < s['frame']:
+            accepted = self.preview.id == preview if preview else self._accepts_capture(s, params)
+            if not accepted:
                 return {'accepted':False}
-            png = base64.b64decode(params['png'],validate=True)
-            if len(png) > 20*1024*1024:
-                raise ValueError('OCR image exceeds transport limit')
+            cancel = s['cancel'] if not preview else None
+        encoded = params['png']
+        if len(encoded) > ((MAX_CAPTURE_BYTES + 2) // 3) * 4:
+            raise ValueError('OCR image exceeds transport limit')
+        png = base64.b64decode(encoded, validate=True)
+        if len(png) > MAX_CAPTURE_BYTES:
+            raise ValueError('OCR image exceeds transport limit')
+        if preview:
+            self.preview.receive(preview, png)
+            return {'accepted':True}
+        with self.lock:
+            if s is not self.session or cancel is not s['cancel'] or not self._accepts_capture(s, params):
+                return {'accepted':False}
             explicit = s.get('force',False)
             refresh = s.pop('refresh',False)
             if self.busy and png == s.get('png') and not explicit:
@@ -374,6 +417,7 @@ class OcrService:
                     previous = s.get('last_sources')
                     similar = previous is not None and SequenceMatcher(None,'\n'.join(sources),'\n'.join(previous)).ratio()*100 >= settings['automation']['text_similarity']
                     recent = s.get('last_translations',{}) if similar and not retranslate and not job['refresh'] else {}
+                    if self.quota_blocked():recent=s.get('last_translations',{})
                     translations = {source:recent[source] for source in sources if recent.get(source)}
                     previous_output = {b.source:b.translation for b in s.get('rendered',{}).get('blocks',[])
                                        if b.translation}
@@ -384,6 +428,11 @@ class OcrService:
                     with self.lock:
                         if not self._valid(s,frame,cancel): continue
                         s['stage'] = stage
+                        if self.quota_blocked():
+                            for block in blocks:block.translation=translations.get(block.source,previous_output.get(block.source,''))
+                            self._deliver(s,frame,blocks,completed=False)
+                            from core.builtin_access import require_daily_quota
+                            require_daily_quota(self.daily_quota)
                         self.emit()
                     options = RequestOptions(batch_service=self.batch_service, plugin_registry=self.plugin_registry,
                                              admission=self.admission,cancel_event=cancel,purpose='ocr')
@@ -428,9 +477,9 @@ class OcrService:
                         s.update(error_phase=stage,stage='error')
                         if not s['paused'] and (unavailable or pause_on_error(error)):
                             self._cancel_work(s)
-                            s.update(paused=True,pause_reason=stage)
+                            s.update(paused=True,pause_reason='daily_quota' if translation_error_kind(error)=='daily_quota' else stage)
                         self.notify('ocr.error',{'session_id':s['id'],'frame_id':frame,'message':s['error'],
-                            'paused':s['paused'],'retry_after':max(2,retry_delay(error))})
+                            'paused':s['paused'],'retry_after':0 if translation_error_kind(error)=='daily_quota' else max(2,retry_delay(error))})
                         self.emit()
             finally:
                 with self.lock:
@@ -514,6 +563,7 @@ class OcrService:
         return settings
 
     def record_backoff(self, error):
+        if translation_error_kind(error)=='daily_quota':return
         with self.lock:
             self.retry_until = max(self.retry_until,time.monotonic()+retry_delay(error))
 
@@ -547,9 +597,10 @@ class OcrService:
             changed = capture_changed or translator_changed
             if changed:
                 self._cancel_work(s)
+                s['capture_revision'] = s.get('capture_revision', 0) + 1
                 s['frame'] += 1  # Reject captures submitted before this configuration.
                 self.retry_until = 0
-                if ((s['pause_reason'] == 'translation' and translator_changed) or
+                if ((s['pause_reason'] in ('translation','daily_quota') and translator_changed) or
                         (s['pause_reason'] == 'recognition' and recognition_changed)):
                     s.update(paused=False,pause_reason='')
                 if 'selection' in s:
@@ -572,6 +623,7 @@ class OcrService:
             # recognition-only overrides must stay in the worker's settings.
             self.notify('ocr.configure', {'session_id':s['id'],'settings':deepcopy(self.config['ocr']),
                 'restart':capture_changed,'invalidate':changed,'frame_id':s['frame'],
+                '_capture_revision':s.get('capture_revision', 0),
                 'paused':s['paused'],'blocks':[block.payload() for block in output],
                 'image_size':image_size})
             self.emit()

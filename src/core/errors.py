@@ -5,6 +5,9 @@ from renpylens_sdk.contracts import ServiceError
 
 def describe_error(error):
     if isinstance(error,ServiceError): return error.to_dict()
+    from updater import UpdateError
+    if isinstance(error,UpdateError):
+        return {'code':'UPDATE_FAILED','message':error.reason,'details':{'reason':error.reason}}
     message = str(error)
     if isinstance(error, ValidationError):
         return {"code":"INVALID_ARGUMENT", "message":"Invalid request parameters",

@@ -1,4 +1,4 @@
-import { useRef, useState, type RefObject } from "react";
+import { createContext, useRef, useState, type RefObject } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { call, native } from "./api";
 import { useApplication, useSettings, useText } from "./state";
@@ -8,6 +8,7 @@ import type { InitialState, Settings, TextEntry } from "./domain";
 export type CloseIntent = "close" | "quit" | "replace";
 type Draft = { selected: TextEntry; draft: string };
 type Phase = "idle" | "request" | "choice" | "confirm" | "exiting";
+export const UpdateApplyContext = createContext<((jobId: string) => Promise<void>) | null>(null);
 
 /** Window hiding never enters the application's shutdown/session handoff path. */
 export function useDesktopClose({
@@ -276,5 +277,26 @@ export function useDesktopClose({
       </Dialog>
     </>
   );
-  return { requestClose, dialogs };
+  const applyUpdate = async (jobId: string) => {
+    if (phase.current !== "idle" || separate || disconnected || !data)
+      throw new Error(t("desktop.close.save_failed"));
+    phase.current = "request";
+    try {
+      if (!(await save())) throw new Error(t("desktop.close.save_failed"));
+      // The existing save-request handshake includes the detached workbench.
+      try { await native.window("update_save", {}); }
+      catch { throw new Error(t("desktop.close.save_failed")); }
+      const stored = await native.window("workbench_ready");
+      if (stored?.selected && stored.draft !== stored.selected.translation) {
+        const entry = stored.selected;
+        await call("texts.save", { game_id: entry.game_id, target_lang: entry.target_lang,
+          source: entry.source, id: entry.id, translation: stored.draft || "", expected_version: entry.version });
+      }
+      await call("updates.apply", { job_id: jobId });
+      phase.current = "exiting";
+    } finally {
+      if (phase.current === "request") phase.current = "idle";
+    }
+  };
+  return { requestClose, applyUpdate, dialogs };
 }

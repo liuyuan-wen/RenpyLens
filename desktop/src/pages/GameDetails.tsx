@@ -49,6 +49,7 @@ import {
 } from "../ui";
 import MediaGallery from "../components/MediaGallery";
 import DeleteGameDialog from "../components/DeleteGameDialog";
+import { useGameCleanup } from "../features/game-cleanup";
 
 export default function GameDetails({
   workId,
@@ -75,6 +76,7 @@ export default function GameDetails({
   const [nameSaving, setNameSaving] = useState(false);
   const nameSavePending = useRef(false);
   const nameEditButton = useRef<HTMLButtonElement>(null);
+  const cleanup = useGameCleanup();
   const [busy, setBusy] = useState(false),
     [error, setError] = useState("");
   const favorites = useWorkFavorite((message) => {
@@ -234,7 +236,7 @@ export default function GameDetails({
     setBusy(true);
     setError("");
     try {
-      await operation();
+      if ((await operation()) === false) return;
       if (resetVersion) {
         setVersion("");
       }
@@ -261,13 +263,14 @@ export default function GameDetails({
   const { duration, date } = usePlaytimeFormat();
   const versionName = (value: LibraryVersion) =>
     value.version_label || value.game_version || value.title;
-  const versionOptions = (data?.versions || []).map((v) => {
+  const installations = (data?.versions || []).filter((v) => !v.removed);
+  const versionOptions = installations.map((v) => {
     const name = versionName(v);
     const duplicate =
-      data!.versions.filter((other) => versionName(other) === name).length > 1;
+      installations.filter((other) => versionName(other) === name).length > 1;
     return {
       value: v.game_id,
-      label: `${name}${duplicate ? ` · ${v.directory || v.exe_path || v.game_id}` : ""}${v.removed ? ` · ${t("details.removed")}` : ""}`,
+      label: `${name}${duplicate ? ` · ${v.directory || v.exe_path || v.game_id}` : ""}`,
     };
   });
   const automaticVersion = versionOptions.find(
@@ -463,7 +466,7 @@ export default function GameDetails({
                 <Select
                   id={versionSelectId}
                   label={t("details.installation")}
-                  value={version || data.default_game_id}
+                  value={version || (installations.some((v) => v.game_id === data.default_game_id) ? data.default_game_id : "")}
                   disabled={busy}
                   options={[
                     {
@@ -714,7 +717,7 @@ export default function GameDetails({
                         {t("details.link_version")}
                       </Button>
                     </div>
-                    {data.versions.map((v) => (
+                    {installations.map((v) => (
                       <section
                         className="game-detail-panel game-detail-version"
                         key={v.game_id}
@@ -749,7 +752,6 @@ export default function GameDetails({
                           {data.default_game_id === v.game_id && (
                             <small>{t("details.default")}</small>
                           )}
-                          {v.removed && <small>{t("details.removed")}</small>}
                         </div>
                         <dl className="game-detail-facts">
                           <div>
@@ -805,7 +807,7 @@ export default function GameDetails({
                           <Button
                             size="small"
                             disabled={
-                              busy || v.removed || data.versions.length < 2
+                              busy || installations.length < 2
                             }
                             onClick={() =>
                               void run(async () => {
@@ -900,17 +902,16 @@ export default function GameDetails({
           {removing && (
             <DeleteGameDialog
               name={versionName(removing)}
-              busy={busy}
+              busy={busy || cleanup.feedback.busy}
               error={error}
-              onClose={() => setRemoving(null)}
+              feedback={cleanup.feedback}
+              onClose={() => { cleanup.reset(); setRemoving(null); }}
               onConfirm={(options) =>
                 void run(async () => {
-                  await call("games.delete", {
-                    game_id: removing.game_id,
-                    ...options,
-                  });
+                  if (!(await cleanup.execute([{ method: "games.delete",
+                    params: { game_id: removing.game_id } }], options))) return false;
                   setRemoving(null);
-                })
+                }, options.remove_from_library)
               }
             />
           )}

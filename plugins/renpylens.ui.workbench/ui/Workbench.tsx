@@ -34,6 +34,7 @@ import type {
 import { OpenConfigDirectoryButton } from "../../../desktop/src/components/OpenConfigDirectoryButton";
 import { PageNavigation } from "../../../desktop/src/components/PageNavigation";
 import DeleteGameDialog from "../../../desktop/src/components/DeleteGameDialog";
+import { useGameCleanup } from "../../../desktop/src/features/game-cleanup";
 import {
   CharacterPanel,
   CharacterFilterControl,
@@ -72,26 +73,24 @@ const tabLabels = {
   fonts: "fonts.workbench_tab",
 } satisfies Record<ViewState["tab"], string>;
 
-function speakerLabel({ speaker, character_id }: TextEntry, profiles?: Character[]) {
-  const name = speaker.trim();
-  if (!name || !profiles?.length) return name;
-  const spelling = name.toLowerCase();
-  const translatedSpelling = (profile: Character) =>
-    profile.display_name.trim().toLowerCase() === spelling
-      ? profile.translated_name
-      : profile.aliases?.find((alias) => alias.source.trim().toLowerCase() === spelling)?.translation;
-  const profile = character_id
-    ? profiles.find((item) => item.character_id === character_id) ??
-      profiles.find((item) => item.variable_ids?.includes(character_id) || item.promoted_from === character_id)
+function speakerInfo(entry: TextEntry, profiles?: Character[]) {
+  const { speaker, character_id } = entry;
+  const spelling = (profile: Character) => profile.display_name === speaker
+    ? profile.translated_name
+    : profile.aliases?.find((alias) => alias.source === speaker)?.translation;
+  let profile = character_id
+    ? profiles?.find((item) => item.character_id === character_id) ??
+      profiles?.find((item) => item.variable_ids?.includes(character_id) || item.promoted_from === character_id)
     : undefined;
-  let translated = profile && (translatedSpelling(profile) ?? profile.translated_name);
-  if (!profile && (!character_id || character_id.startsWith("name:"))) {
-    const matches = profiles.filter(({ entity_type }) =>
-      !entity_type || entity_type === "person" || entity_type === "unknown",
-    ).map(translatedSpelling).filter((value) => value !== undefined);
-    if (matches.length === 1) translated = matches[0];
+  if (!profile && speaker && (!character_id || character_id.startsWith("name:"))) {
+    const matches = profiles?.filter((item) =>
+      (!item.entity_type || item.entity_type === "person" || item.entity_type === "unknown") &&
+      (item.display_name === speaker || item.aliases?.some((alias) => alias.source === speaker)),
+    );
+    if (matches?.length === 1) profile = matches[0];
   }
-  return translated?.trim() ? `${name} · ${translated.trim()}` : name;
+  const translated = profile && spelling(profile)?.trim();
+  return { profile, label: translated ? `${speaker} · ${translated}` : speaker };
 }
 
 export default function Workbench({
@@ -136,6 +135,7 @@ export default function Workbench({
     retranslate,
   } = useTextEditor(currentView, update);
   const ready = useRef(false);
+  const cleanup = useGameCleanup();
   const [error, setError] = useState(""),
     [busy, setBusy] = useState(false),
     [focusedCharacter, setFocusedCharacter] = useState<string | null>(null),
@@ -675,12 +675,23 @@ export default function Workbench({
   });
   if (!data) return <Loading />;
   const searchLabel = t(characterTab ? "characters.search" : "workbench.search");
-  const displaySpeaker = (entry: TextEntry) => speakerLabel(entry,
+  const displaySpeaker = (entry: TextEntry) => speakerInfo(entry,
     entry.game_id === game && entry.target_lang === data.settings.target_lang ? speakerProfiles.data : undefined,
   );
-  const selectedSpeaker = view.selected ? displaySpeaker(view.selected) : "";
+  const selectedSpeaker = view.selected ? displaySpeaker(view.selected) : undefined;
+  const openSpeaker = async () => {
+    const entry = view.selected;
+    if (!entry || !(await flushCharacters()) || !(await flushTranslation())) return;
+    if (currentView.current.selected?.id !== entry.id || currentView.current.game !== entry.game_id) return;
+    if (selectedSpeaker?.profile) revealCharacter(selectedSpeaker.profile.character_id, entry.game_id);
+    else {
+      setCharacterSearch(entry.speaker);
+      setCharacterFilters(initialCharacterFilters);
+      update({ tab: "characters", characterId: null, selected: null, draft: "" });
+    }
+  };
   const rowLabel = (entry: TextEntry) => {
-    const speaker = displaySpeaker(entry);
+    const speaker = displaySpeaker(entry).label;
     if (speaker || entry.entry_type === "dialogue") return speaker;
     if (entry.entry_type === "choice") return t("workbench.choice");
     if (entry.entry_type === "ocr") return t("overlay.ocr");
@@ -1030,10 +1041,11 @@ export default function Workbench({
                     <div className="text-editor-heading">
                       <div className="text-source-heading">
                         <h3>{t("workbench.source")}</h3>
-                        {selectedSpeaker && (
-                          <span className="text-speaker" title={selectedSpeaker}>
-                            {selectedSpeaker}
-                          </span>
+                        {selectedSpeaker?.label && (
+                          <Button variant="item" className="text-speaker" title={t("characters.title")}
+                            disabled={busy || moving} onClick={() => void openSpeaker()}>
+                            {selectedSpeaker.label}
+                          </Button>
                         )}
                       </div>
                       <div className="actions">
@@ -1181,17 +1193,15 @@ export default function Workbench({
             data.games.find((item) => item.game_id === destructive.gameId)
               ?.title || destructive.gameId
           }
-          busy={busy}
+          busy={busy || cleanup.feedback.busy}
           error={error}
-          onClose={() => setDestructive(null)}
+          feedback={cleanup.feedback}
+          onClose={() => { cleanup.reset(); setDestructive(null); }}
           onConfirm={(options) =>
             void run(async () => {
-              if (destructive.gameId === game && !(await flushWorkbench()))
-                return;
-              await call("games.delete", {
+              if (!(await cleanup.execute([{ method: "games.delete", params: {
                 game_id: destructive.gameId,
-                ...options,
-              });
+              } }], options, async () => destructive.gameId !== game || await flushWorkbench()))) return;
               if (destructive.gameId === game) {
                 if (options.remove_from_library) update({ ...initial, textTab: "translation" });
                 else update({ selected: null, characterId: null, draft: "" });

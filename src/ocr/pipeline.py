@@ -1,7 +1,9 @@
 """Shared image preparation and recognition postprocessing, without UI state."""
 from copy import deepcopy
+from dataclasses import dataclass
+from hashlib import sha256
 from io import BytesIO
-from PIL import Image, ImageEnhance, ImageFilter, ImageOps
+from PIL import Image, ImageChops, ImageEnhance, ImageFilter, ImageOps
 from ocr import ordered_blocks
 from ocr.settings import normalize_ocr
 
@@ -68,10 +70,48 @@ def process_blocks(blocks, settings):
 def image_difference(a, b):
     """Mean absolute grayscale difference, expressed as percent (0 is identical)."""
     if a is None or b is None or len(a) != len(b): return 100.0
-    return sum(abs(x-y) for x,y in zip(a,b))*100/(255*max(1,len(a)))
+    if a == b:
+        return 0.0
+    size = (len(a), 1)
+    differences = ImageChops.difference(Image.frombytes('L', size, a), Image.frombytes('L', size, b))
+    return sum(value * count for value, count in enumerate(differences.histogram())) * 100 / (255 * len(a))
+
+
+@dataclass(frozen=True)
+class CapturePixels:
+    size: tuple[int, int]
+    digest: bytes
+    image: Image.Image | None
+
+
+def pixels_changed(a, b, tolerance):
+    if a is None or b is None:
+        return 100 > tolerance
+    if isinstance(a, bytes):
+        return a != b if tolerance <= 0 else image_difference(a, b) > tolerance
+    if a.size != b.size:
+        return 100 > tolerance
+    if a.digest == b.digest:
+        return False
+    if tolerance <= 0:
+        return True
+    if a.image is None or b.image is None:
+        return 100 > tolerance
+    red, green, blue = ImageChops.difference(a.image, b.image).split()[:3]
+    difference = ImageChops.lighter(ImageChops.lighter(red, green), blue)
+    # Compare the strongest local mean at text-stroke scale. Reducing the
+    # difference avoids averaging away opposite changes in the input images.
+    _, peak = difference.reduce(4).getextrema()
+    return peak * 100 / 255 > tolerance
+
+
+def capture_pixels(size, rgbx, *, local=False):
+    image = Image.frombuffer('RGBX', size, bytes(rgbx), 'raw', 'RGBX', 0, 1) if local else None
+    return CapturePixels(size, sha256(rgbx).digest(), image)
 
 
 def comparison_pixels(image):
+    """Downsample the preview's whole-image difference statistic."""
     image = image.convert('L')
-    image.thumbnail((256,256),Image.Resampling.BILINEAR)
+    image.thumbnail((256, 256), Image.Resampling.BILINEAR)
     return image.tobytes()

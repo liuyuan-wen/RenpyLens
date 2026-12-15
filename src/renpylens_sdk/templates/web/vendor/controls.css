@@ -65,6 +65,30 @@ summary:focus-visible {
 .input[type="password"]::-ms-clear {
   display: none;
 }
+.readonly-text {
+  min-width: 0;
+  width: 100%;
+  min-height: var(--rl-control-height);
+  padding: 5px 10px;
+  border: 1px solid var(--rl-border);
+  border-radius: var(--rl-control-radius);
+  background: color-mix(in srgb, var(--rl-surface) 82%, var(--rl-muted));
+  color: color-mix(in srgb, var(--rl-foreground) 50%, var(--rl-muted));
+  font-size: var(--rl-control-font-size);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  -webkit-user-select: text;
+  user-select: text;
+  cursor: text;
+}
+.readonly-text-multiline {
+  height: 112px;
+  min-height: var(--rl-control-height);
+  overflow: auto;
+  resize: vertical;
+  line-height: 1.7;
+}
 .checkbox-control {
   position: relative;
   display: inline-flex;

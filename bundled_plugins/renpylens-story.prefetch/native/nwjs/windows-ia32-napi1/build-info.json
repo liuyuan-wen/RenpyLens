@@ -1,0 +1,64 @@
+{
+  "plugin_id": "renpylens-prefetch.nwjs-guest",
+  "version": "1.0.0",
+  "binary": "rl_nw_prefetch.node",
+  "binary_sha256": "a191235c5ada46684671f04f20e1651a38249c722149940ee440b0785eea3894",
+  "source_sha256": "1db0a6b51a3e7fccbbcda6d04ee30c52459e5e1bf3f34cb430736904870803c1",
+  "runtime": {
+    "kind": "nwjs-guest"
+  },
+  "compat": {
+    "platform": "win32",
+    "arch": "ia32",
+    "guest_contract": 1,
+    "binding": "napi",
+    "napi_min": 1
+  },
+  "build_runtime": {
+    "nw": "0.29.0",
+    "node": "9.7.1",
+    "v8": "6.5.254.31",
+    "modules": "59",
+    "platform": "win32",
+    "arch": "ia32"
+  },
+  "handshake": {
+    "contract": "renpylens.nwjs-guest",
+    "contract_version": 1,
+    "capability": "prefetch",
+    "plugin_id": "renpylens-prefetch.nwjs-guest",
+    "version": "1.0.0",
+    "compat": {
+      "platform": "win32",
+      "arch": "ia32",
+      "guest_contract": 1,
+      "binding": "napi",
+      "napi_min": 1
+    },
+    "source_sha256": "1db0a6b51a3e7fccbbcda6d04ee30c52459e5e1bf3f34cb430736904870803c1",
+    "binding": "napi1",
+    "stage": "native-policy",
+    "build_id": "da2d331edc6a2856235d70b46ca8f886ebe57fe014e22a2ebeaed5b00915e7f8"
+  },
+  "compiler": {
+    "version": "0.15.2",
+    "sha256": "d408dd38eed3e5204af841bcebf70502a4dbbb8399a3a3262be55059370bc018"
+  },
+  "source_inputs": {
+    "core.h": "10d0259abd132ada1cefbb4679d99152a5ba64ba61469e42d19d11fe988023e5",
+    "core.cc": "869d71658b8070ee8e0d7f395dbedce1841d6c93bac756e8b1b70736b1828ab1",
+    "binding_v8.cc": "7e807e6d352a6d94da0e2b6a392d4170390d2f4ccd696a97b3e52c43df1a812f",
+    "binding_napi.c": "74ffdcef96e08a1914ca8798ccdb1c6f56a711dc08ff211e66959506522a83aa",
+    "js_v8.h": "928071b0884a2732916fb7860d90f965a571960e54ed50de2dfd6adabb35ac98",
+    "js_napi.h": "82dd1f76ba71fd5988cf0109caed866966f7a7c3b2f3924ca709878e37200570",
+    "delay_hook.c": "d114fa31857a1c04988be0b7e6d0183b719c9fee360c0d41d03fa002daf365d0"
+  },
+  "sdk_inputs": {
+    "nlohmann/json.hpp": "aaf127c04cb31c406e5b04a63f1ae89369fccde6d8fa7cdda1ed4f32dfc5de63",
+    "nw-0.29.0/node.lib": "16fceb703dbd920a2f1ebc1cf0b37209d90877c182454950bd710c48f806d3bc",
+    "nw-0.29.0/nw-headers-v0.29.0.tar.gz": "73f4268bf998b1c195f28b5d0a90228df0336d260f3e6e90de5553c45add8f06",
+    "builder": "dd82dcd3b7b1505752340921bc028b865ecc62a4a5c75acd900629fc426a0cc2"
+  },
+  "crt": "normal GNU CRT/libc++",
+  "abi_boundary": "C only; no STL, exceptions or allocator ownership across V8 shim"
+}

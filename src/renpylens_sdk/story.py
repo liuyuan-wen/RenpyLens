@@ -25,7 +25,7 @@ def canonical_line(item):
     for token, value in values.items():
         displayed = displayed.replace(token, str(value))
     return [source, displayed, item.get('character_id', ''),
-            item.get('who') or item.get('speaker', ''), item.get('entry_type', 'dialogue'),
+            ' '.join((item.get('who') or item.get('speaker') or '').split()), item.get('entry_type', 'dialogue'),
             sorted(values.items()), bool(item.get('screen_text'))]
 
 

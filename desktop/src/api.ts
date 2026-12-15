@@ -16,6 +16,13 @@ export class CoreError extends ServiceError {
     super(value);
   }
 }
+export function updateReason(error: unknown): string {
+  if (error instanceof ServiceError) {
+    const details = error.details as { reason?: string } | null;
+    return details?.reason || error.message;
+  }
+  return error instanceof Error ? error.message : String(error);
+}
 export async function call<K extends CommandName>(
   method: K,
   params: CommandParams[K] = {} as CommandParams[K],

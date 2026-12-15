@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 import re
-from PyQt5.QtWidgets import QWidget, QVBoxLayout, QApplication, QMenu, QPushButton, QHBoxLayout, QScrollBar
+from PyQt5.QtWidgets import QWidget, QVBoxLayout, QApplication, QMenu, QPushButton, QHBoxLayout, QScrollBar, QLayout
 from PyQt5.QtCore import QEvent, Qt, QTimer, pyqtSignal
 from PyQt5.QtGui import QCursor, QFont, QTextCursor
 from ui_theme import fit_window_to_screen
@@ -12,6 +12,7 @@ from native_window import configure_pointer_tracking, configure_overlay_behavior
 from application_paths import DEFAULT_FONT_FAMILY
 from i18n import manager as i18n_manager, tr
 from overlay_document import OverlayDocument
+from overlay_format import speaker_prefix
 from overlay_style import OverlayPanel
 
 
@@ -40,7 +41,6 @@ class OverlayWindow(QWidget):
     READ_OUTER_MARGIN = 4
     READ_RESIZE_HANDLE_SIZE = 10
     READ_RESIZE_CORNER_SIZE = 18
-    CAPTION_SHRINK_DELAY_MS = 200
 
     def __init__(self, config: dict):
         super().__init__()
@@ -53,6 +53,7 @@ class OverlayWindow(QWidget):
         self._resize_edges = set()
         self._resize_start_pos = None
         self._resize_start_geometry = None
+        self._pending_resize_pos = None
         self._long_text_mode = False
         self._edit_context = {"dialogue": None, "choices": []}
         self._editing_target = None
@@ -78,17 +79,21 @@ class OverlayWindow(QWidget):
 
         self._game_stacking = GameOverlayStacking()
         self._game_stacking_timer = QTimer(self)
-        self._game_stacking_timer.setInterval(250)
         self._game_stacking_timer.timeout.connect(self._maintain_game_stacking)
+        self._stacking_event_timer = QTimer(self)
+        self._stacking_event_timer.setSingleShot(True)
+        self._stacking_event_timer.setInterval(16)
+        self._stacking_event_timer.timeout.connect(self._maintain_game_stacking)
+        self.destroyed.connect(self._game_stacking.stop_tracking)
 
         self._height_adjust_timer = QTimer(self)
         self._height_adjust_timer.setSingleShot(True)
         self._height_adjust_timer.timeout.connect(self._adjust_height)
-        self._caption_shrink_timer = QTimer(self)
-        self._caption_shrink_timer.setSingleShot(True)
-        self._caption_shrink_timer.setInterval(self.CAPTION_SHRINK_DELAY_MS)
-        self._caption_shrink_timer.timeout.connect(self._adjust_height)
-        self._caption_shrink_height = None
+        self._resize_frame_timer = QTimer(self)
+        self._resize_frame_timer.setSingleShot(True)
+        self._resize_frame_timer.setTimerType(Qt.PreciseTimer)
+        self._resize_frame_timer.setInterval(16)
+        self._resize_frame_timer.timeout.connect(self._flush_read_resize)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(4, 4, 4, 4)
@@ -104,7 +109,9 @@ class OverlayWindow(QWidget):
         text_row.setContentsMargins(0, 0, 0, 0)
         text_row.setSpacing(0)
         read_layout.addLayout(text_row, 1)
-        read_layout.setContentsMargins(0, 0, 0, 0)
+        read_layout.setSizeConstraint(QLayout.SetNoConstraint)
+        read_layout.setContentsMargins(self.READ_PANEL_HORIZONTAL_PADDING, self.READ_PANEL_VERTICAL_PADDING,
+                                       self.READ_PANEL_HORIZONTAL_PADDING, self.READ_PANEL_VERTICAL_PADDING)
         read_layout.setSpacing(0)
         self._read_layout = read_layout
         self._text_row = text_row
@@ -213,39 +220,54 @@ class OverlayWindow(QWidget):
         self._sync_game_stacking()
         self.visibility_changed.emit(True)
 
-    def retranslate_ui(self, *_):
+    def retranslate_ui(self, *_, caption=True):
         self.edit_text.setPlaceholderText(tr("overlay.edit_placeholder"))
         self.editor_footer.setToolTip(tr("overlay.drag_footer"))
         self.btn_cancel_edit.setText(tr("common.cancel"))
         self.btn_save_edit.setText(tr("common.save"))
-        if self._showing_waiting_text:
+        if caption and self._showing_waiting_text:
             self.label.setText(tr("overlay.waiting"))
 
     def hideEvent(self, event):
-        self._game_stacking_timer.stop()
+        self._stop_game_stacking()
         self._clear_pointer_interaction()
         super().hideEvent(event)
         self.visibility_changed.emit(False)
 
     def set_game_context(self, executable, pid=0):
-        self._game_stacking.set_game(executable, pid)
-        self._sync_game_stacking()
+        if self._game_stacking.set_game(executable, pid):
+            self._sync_game_stacking()
 
     def _sync_game_stacking(self):
         if self.isVisible() and self._game_stacking.enabled:
-            self._game_stacking_timer.start()
+            self._game_stacking.start_tracking(self._queue_stacking_update)
             self._maintain_game_stacking()
+            if not self._game_stacking_timer.isActive():
+                self._game_stacking_timer.start(self._game_stacking.interval)
         else:
-            self._game_stacking_timer.stop()
+            self._stop_game_stacking()
+
+    def _stop_game_stacking(self):
+        self._game_stacking_timer.stop()
+        self._stacking_event_timer.stop()
+        self._game_stacking.stop_tracking()
+
+    def _queue_stacking_update(self):
+        if self.isVisible() and self._game_stacking.enabled and not self._stacking_event_timer.isActive():
+            self._stacking_event_timer.start()
 
     def _game_stacking_handles(self):
         return [int(self.winId())]
 
     def _maintain_game_stacking(self):
+        self._stacking_event_timer.stop()
         if (not self.isVisible() or getattr(self, '_menu_open', False)
                 or self._drag_pos is not None or self._is_resizing):
             return
         self._game_stacking.keep_above_game(self._game_stacking_handles())
+        timer = self._game_stacking_timer
+        if timer.isActive() and timer.interval() != self._game_stacking.interval:
+            timer.setInterval(self._game_stacking.interval)
 
     def _save_config(self):
         self.config_updated.emit(self.config)
@@ -289,8 +311,9 @@ class OverlayWindow(QWidget):
         }
         for name, handle in self._read_resize_handles.items():
             handle.setGeometry(*geometries[name])
-            handle.show()
-            handle.raise_()
+            if handle.isHidden():
+                handle.show()
+                handle.raise_()
 
     def resizeEvent(self, event):
         self._position_read_resize_handles()
@@ -368,12 +391,15 @@ class OverlayWindow(QWidget):
         self._clear_pointer_interaction()
         self._editing_target = None
         self._set_edit_dirty_state(False, base_text="")
-        self.label.end_edit()
+        self._restore_read_caption()
         self.editor_footer.hide()
+        self._adjust_height()
+
+    def _restore_read_caption(self):
+        self.label.end_edit()
         if self._pending_text is not None:
             self.label.setText(self._pending_text)
             self._pending_text = None
-        self._adjust_height()
 
     def _autosave_current_edit_if_needed(self):
         if not self._editing_target or not self._edit_is_dirty:
@@ -389,16 +415,9 @@ class OverlayWindow(QWidget):
         self.resize(self.config["overlay_width"], self.height())
         self._adjust_height()
 
-    def _apply_read_window_size(self, width: int, height: int):
-        """Refresh nested layout constraints before shrinking the top-level window."""
-        self._read_layout.invalidate()
-        root_layout = self.layout()
-        root_layout.invalidate()
-        self._read_layout.activate()
-        root_layout.activate()
-        self.resize(width, height)
-        root_layout.activate()
-        self._read_layout.activate()
+    def _read_chrome_height(self, width):
+        footer = self.editor_footer.sizeHint().height() if self._editing_target else 0
+        return self.READ_OUTER_MARGIN * 2 + footer
 
     def _persist_window_geometry(self, include_size: bool = False):
         self.config["overlay_x"] = self.x()
@@ -438,6 +457,8 @@ class OverlayWindow(QWidget):
 
     def _clear_pointer_interaction(self):
         """End any drag/resize whose release event may have been lost."""
+        if self._drag_pos is not None or self._is_resizing:
+            self._queue_stacking_update()
         grabber = self._drag_grabber or self
         self._drag_grabber = None
         self._drag_pos = None
@@ -445,6 +466,8 @@ class OverlayWindow(QWidget):
         self._resize_edges = set()
         self._resize_start_pos = None
         self._resize_start_geometry = None
+        self._pending_resize_pos = None
+        self._resize_frame_timer.stop()
         self._set_read_drag_cursor(Qt.OpenHandCursor)
         self._set_drag_surface_cursor(Qt.OpenHandCursor)
         if QWidget.mouseGrabber() is grabber:
@@ -456,8 +479,10 @@ class OverlayWindow(QWidget):
                      or getattr(self, '_is_resizing', False))):
             was_resizing = self._is_resizing
             editing = self._editing_target is not None
+            if was_resizing:
+                self._flush_read_resize()
             self._clear_pointer_interaction()
-            if was_resizing and not editing:
+            if was_resizing:
                 self._adjust_height()
             self._persist_window_geometry(include_size=was_resizing or editing)
         return super().event(event)
@@ -526,7 +551,6 @@ class OverlayWindow(QWidget):
                 key for key, handle in self._read_resize_handles.items() if handle is watched
             )
             self._height_adjust_timer.stop()
-            self._caption_shrink_timer.stop()
             self._resize_edges = set(name.split("_"))
             self._is_resizing = True
             self._resize_start_pos = event.globalPos()
@@ -535,16 +559,12 @@ class OverlayWindow(QWidget):
             return True
         if event.type() == QEvent.MouseMove and self._is_resizing:
             if event.buttons() & Qt.LeftButton:
-                self._resize_read_window(event.globalPos())
+                self._queue_read_resize(event.globalPos())
             else:
-                self._clear_pointer_interaction()
-                self._adjust_height()
-                self._persist_window_geometry(include_size=True)
+                self._finish_read_resize()
             return True
         if event.type() == QEvent.MouseButtonRelease and self._is_resizing:
-            self._clear_pointer_interaction()
-            self._adjust_height()
-            self._persist_window_geometry(include_size=True)
+            self._finish_read_resize()
             return True
         return False
 
@@ -580,15 +600,14 @@ class OverlayWindow(QWidget):
             return moved
         return False
 
-    def update_config(self, new_config: dict):
+    def update_config(self, new_config: dict, *, font_family=None, adjust_height=True):
         self.config = new_config
-        self.label.set_font_family(self.config.get("font_family", DEFAULT_FONT_FAMILY))
-        self.label.set_font_size(self.config.get("font_size", 22))
-        self.label.set_font_bold(self.config.get("font_bold", False))
+        self.label.set_reading_font(font_family or self.config.get("font_family", DEFAULT_FONT_FAMILY),
+                                    self.config.get("font_size", 22), self.config.get("font_bold", False))
         color = self.config.get("font_color", "auto")
         self.label.set_text_color("#FFFFFF" if color == "auto" else color)
         self._apply_editor_fonts()
-        if self._drag_pos is None and not self._is_resizing:
+        if adjust_height and self._drag_pos is None and not self._is_resizing:
             self._restore_read_window()
 
     def set_edit_context(self, dialogue_target: dict | None, choice_targets: list[dict]):
@@ -655,7 +674,7 @@ class OverlayWindow(QWidget):
         elif original:
             speaker = str(dialogue_target.get("speaker") or "")
             if speaker and self.config.get("show_character_name", True):
-                original = f"【{speaker}】{original}"
+                original = speaker_prefix(speaker) + original
             lines.append(original)
 
         choice_start_index = 1 if first_is_caption else 0
@@ -722,45 +741,36 @@ class OverlayWindow(QWidget):
         self.move(x, y)
         self._persist_window_geometry()
 
-    def _minimum_read_height(self, preferred_effects=False):
+    def _read_label_width(self, width):
+        return max(1, width - 2 * (self.READ_OUTER_MARGIN + self.READ_PANEL_HORIZONTAL_PADDING))
+
+    def _minimum_read_height(self, preferred_effects=False, *, widget_width=None):
         """Keep one complete line without imposing optional shadow space."""
         margins = self._read_layout.contentsMargins()
-        return max(self.READ_MIN_HEIGHT, self.label.minimum_text_height(preferred_effects)
+        return max(self.READ_MIN_HEIGHT, self.label.minimum_text_height(preferred_effects, widget_width=widget_width)
                    + margins.top() + margins.bottom())
 
-    def _adjust_height(self, *, caption_update=False, pending=False):
-        if self._drag_pos is not None:
-            self._caption_shrink_timer.stop()
+    def _adjust_height(self, *, caption_update=False, pending=False, origin=None):
+        if self._drag_pos is not None or caption_update and self._is_resizing:
             return
         current_label_height = self.label.height()
 
         def settle_caption_height(height):
-            # Expand immediately. A smaller height must survive the brief
-            # settle period, even when the caption changes at the same height.
-            if (caption_update and self.isVisible() and not self._is_resizing
+            # A same-page stream can briefly lose lines as it is revised.
+            # Complete captions and the first frame of a new page settle now.
+            if (caption_update and pending and self.isVisible() and not self._is_resizing
                     and not self._editing_target and height < current_label_height):
-                if pending:
-                    self._caption_shrink_timer.stop()
-                elif height != self._caption_shrink_height or not self._caption_shrink_timer.isActive():
-                    self._caption_shrink_height = height
-                    self._caption_shrink_timer.start()
                 return current_label_height
-            self._caption_shrink_timer.stop()
             return height
 
         width = self._clamp_overlay_width(self.config.get("overlay_width", self.width()))
         self.config["overlay_width"] = width
-        self.resize(width, self.height())
-
-        outer_margins = self.READ_OUTER_MARGIN * 2
-        footer_height = self.editor_footer.sizeHint().height() if self._editing_target else 0
-        scrollbar_width = self.text_scrollbar.width()
+        chrome_height = self._read_chrome_height(width)
         padding = self.READ_PANEL_VERTICAL_PADDING
-        horizontal_padding = self.READ_PANEL_HORIZONTAL_PADDING
-        self._read_layout.setContentsMargins(horizontal_padding, padding, horizontal_padding, padding)
-        label_width = max(1, width - outer_margins - horizontal_padding * 2)
+        label_width = self._read_label_width(width)
         # Measure the full glow without temporarily changing a compact viewport.
-        _, content_height = self.label._get_text_layout(preferred_effects=True, widget_width=label_width)
+        _, content_height = self.label._get_text_layout(
+            preferred_effects=True, widget_width=label_width, apply_width=False)
         _, screen_height = self._screen_limits()
         # Once this content needs a scrolling viewport, width changes must not
         # unexpectedly switch it back to an auto-height subtitle mid-drag.
@@ -774,57 +784,57 @@ class OverlayWindow(QWidget):
         legacy_height = int(self.config.get("overlay_long_height", 0) or 0)
         panel_height = manual_height or (legacy_height if long_text else 0)
         auto_height = self.config.get('overlay_auto_height', False)
+        minimum = self._minimum_read_height(widget_width=label_width) if auto_height or panel_height else 0
         if auto_height:
-            chrome_height = outer_margins + footer_height + getattr(self, 'HEADER_HEIGHT', 0)
-            baseline = max(manual_height or legacy_height, self._minimum_read_height())
-            limit = max(baseline, int(screen_height * self.AUTO_HEIGHT_RATIO) - chrome_height)
-            panel_height = max(baseline, min(content_height + padding * 2, limit))
+            cap = max(minimum, manual_height or legacy_height or
+                      (int(screen_height * self.AUTO_HEIGHT_RATIO) - chrome_height))
+            preview = self._is_resizing and 'bottom' in self._resize_edges
+            panel_height = cap if preview else min(cap, max(minimum, content_height + padding * 2))
             long_text = False
         elif long_text and not panel_height:
             panel_height = int(screen_height * self.LONG_TEXT_HEIGHT_RATIO)
 
-        if panel_height or auto_height:
-            minimum = self._minimum_read_height()
+        if panel_height:
             if not manual_height and not auto_height:
-                # Default sizing retains the glow; explicit compact heights
-                # can trade that space for text.
-                minimum = max(self._minimum_read_height(preferred_effects=not legacy_height),
+                minimum = max(self._minimum_read_height(preferred_effects=not legacy_height, widget_width=label_width),
                               self.LONG_TEXT_MIN_HEIGHT)
             panel_height = max(minimum, min(panel_height, screen_height - 24))
-            visible_height = settle_caption_height(max(1, panel_height - padding * 2))
-            panel_height = visible_height + padding * 2
-            self.label.fit_vertical_effects(visible_height)
-            _, content_height = self.label._get_text_layout(widget_width=label_width)
-            scrolling = content_height > visible_height
-            self.text_scrollbar.setVisible(scrolling)
-            label_width = max(1, label_width - (scrollbar_width if scrolling else 0))
-            self.label.resize(
-                label_width,
-                self.label.height(),
-            )
-            _, content_height = self.label._get_text_layout(widget_width=label_width)
-            scrolling = content_height > visible_height
-            self.text_scrollbar.setVisible(scrolling)
-            self._long_text_mode = long_text or scrolling
-            self.label.setFixedHeight(visible_height)
-            self.text_scrollbar.setPageStep(visible_height)
-            self.text_scrollbar.setRange(0, max(0, content_height - visible_height))
-            self.text_scrollbar.setSingleStep(max(20, self.label.fontMetrics().height()))
-            self._apply_read_window_size(width, panel_height + outer_margins + footer_height)
+            visible_height = settle_caption_height(panel_height - padding * 2)
+            if auto_height:
+                visible_height = min(visible_height, cap - padding * 2)
         else:
-            content_height = settle_caption_height(content_height)
-            self.label.fit_vertical_effects()
-            self._long_text_mode = False
-            self.text_scrollbar.hide()
-            self.text_scrollbar.setRange(0, 0)
+            visible_height = settle_caption_height(content_height)
+
+        # Only apply the final document width. A height-only drag reuses
+        # both cached measurements, even while the scrollbar is present.
+        self.label.fit_vertical_effects(visible_height if panel_height else None, widget_width=label_width)
+        _, content_height = self.label._get_text_layout(widget_width=label_width, apply_width=False)
+        scrolling = bool(panel_height and content_height > visible_height)
+        if scrolling:
+            label_width = max(1, label_width - self.text_scrollbar.width())
+            visible_height = max(visible_height, self.label.minimum_text_height(widget_width=label_width))
+            self.label.fit_vertical_effects(visible_height, widget_width=label_width)
+        self._long_text_mode = long_text or scrolling
+        if scrolling == self.text_scrollbar.isHidden():
+            self.text_scrollbar.setVisible(scrolling)
+        if self.label.height() != visible_height or self.label.minimumHeight() != visible_height:
+            self.label.setFixedHeight(visible_height)
+        height = visible_height + padding * 2 + chrome_height
+        resized = self.isVisible() and (self.width() != width or self.height() != height)
+        if origin is not None and origin != (self.x(), self.y()):
+            self.setGeometry(*origin, width, height)
+        elif self.width() != width or self.height() != height:
+            self.resize(width, height)
+        if self.label.width() != label_width:
+            self.label.resize(label_width, visible_height)
+        _, content_height = self.label._get_text_layout(widget_width=label_width)
+        self.text_scrollbar.setPageStep(visible_height)
+        self.text_scrollbar.setRange(0, max(0, content_height - visible_height) if scrolling else 0)
+        self.text_scrollbar.setSingleStep(max(20, self.label.fontMetrics().height()))
+        if not scrolling:
             self.label.set_scroll_offset(0)
-            self.label.resize(label_width, self.label.height())
-            self.label.setFixedHeight(content_height)
-            self._apply_read_window_size(
-                width,
-                max(content_height + outer_margins + padding * 2 + footer_height, 40),
-            )
-        self._position_read_resize_handles()
+        if not resized:
+            self._position_read_resize_handles()
 
     def _resize_edges_at(self, pos) -> set[str]:
         # The widgets supply both the resize cursor and the click target.
@@ -870,15 +880,6 @@ class OverlayWindow(QWidget):
             else:
                 right = left + min_width
 
-        if "bottom" in self._resize_edges:
-            outer_margins = self.READ_OUTER_MARGIN * 2 + getattr(self, 'HEADER_HEIGHT', 0)
-            if self._editing_target:
-                outer_margins += self.editor_footer.sizeHint().height()
-            minimum = self._minimum_read_height()
-            min_window_height = minimum + outer_margins
-            if bottom - top < min_window_height:
-                bottom = top + min_window_height
-
         width = self._clamp_overlay_width(right - left)
         if "left" in self._resize_edges:
             left = right - width
@@ -886,15 +887,32 @@ class OverlayWindow(QWidget):
         previous_height = self.config.get("overlay_read_height", 0)
         self.config["overlay_width"] = width
         if "bottom" in self._resize_edges:
+            label_width = self._read_label_width(width)
             self.config["overlay_read_height"] = max(
-                minimum, height - outer_margins)
+                self._minimum_read_height(widget_width=label_width), height - self._read_chrome_height(width))
         if ((left, top, width) == (self.x(), self.y(), self.width())
                 and self.config.get("overlay_read_height", 0) == previous_height):
             return
-        # Height is applied once by _adjust_height, after line limits and
-        # adaptive sizing. A provisional drag height would flash at the limit.
-        self.setGeometry(left, top, width, self.height())
-        self._adjust_height()
+        self._adjust_height(origin=(left, top))
+
+    def _queue_read_resize(self, global_pos):
+        self._pending_resize_pos = global_pos
+        if not self._resize_frame_timer.isActive():
+            self._resize_frame_timer.start()
+
+    def _flush_read_resize(self):
+        position, self._pending_resize_pos = self._pending_resize_pos, None
+        if position is not None:
+            self._resize_read_window(position)
+
+    def _finish_read_resize(self):
+        pending = self._pending_resize_pos is not None
+        preview = 'bottom' in self._resize_edges and self.config.get('overlay_auto_height')
+        self._flush_read_resize()
+        self._clear_pointer_interaction()
+        if preview or not pending:
+            self._adjust_height()
+        self._persist_window_geometry(include_size=True)
 
     def set_font_size(self, size: int):
         self.config["font_size"] = size
@@ -945,15 +963,15 @@ class OverlayWindow(QWidget):
 
     def mouseMoveEvent(self, event):
         if (self._drag_pos is not None or self._is_resizing) and not event.buttons() & Qt.LeftButton:
-            was_resizing = self._is_resizing
-            self._clear_pointer_interaction()
-            if was_resizing:
-                self._adjust_height()
-            self._persist_window_geometry(include_size=was_resizing)
+            if self._is_resizing:
+                self._finish_read_resize()
+            else:
+                self._clear_pointer_interaction()
+                self._persist_window_geometry(include_size=False)
             event.accept()
             return
         if self._is_resizing:
-            self._resize_read_window(event.globalPos())
+            self._queue_read_resize(event.globalPos())
         elif self._drag_pos is not None:
             self.move(event.globalPos() - self._drag_pos)
             self.config["overlay_x"] = self.x()
@@ -966,13 +984,13 @@ class OverlayWindow(QWidget):
         event.accept()
 
     def mouseReleaseEvent(self, event):
-        changed = self._drag_pos is not None or self._is_resizing
-        was_resizing = self._is_resizing
-        self._clear_pointer_interaction()
-        if changed:
-            if was_resizing:
-                self._adjust_height()
-            self._persist_window_geometry(include_size=was_resizing)
+        if self._is_resizing:
+            self._finish_read_resize()
+        else:
+            changed = self._drag_pos is not None
+            self._clear_pointer_interaction()
+            if changed:
+                self._persist_window_geometry(include_size=False)
         event.accept()
 
     def _show_context_menu(self, pos):

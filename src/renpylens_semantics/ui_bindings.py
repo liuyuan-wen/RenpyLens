@@ -4,7 +4,91 @@ from __future__ import unicode_literals
 import re
 import hashlib
 import json
-from .runtime_compat import string_types, text_type
+import threading
+from .runtime_compat import string_types, text_type, normalize_speaker_name
+
+
+_ERROR_SCREENS = ('_exception', '_parse_errors')
+
+
+def engine_error_screen(screen):
+    name = getattr(screen, 'screen_name', ()) or ()
+    name = name if isinstance(name, string_types) else name[0] if name else ''
+    if name not in _ERROR_SCREENS:
+        return False
+    definition = getattr(screen, 'screen', None)
+    function = getattr(definition, 'function', None)
+    location = getattr(definition, 'location', None) or getattr(function, 'location', None)
+    if not location:
+        code = getattr(function, '__code__', getattr(function, 'func_code', None))
+        location = (getattr(code, 'co_filename', ''),)
+    path = str(location[0]).replace('\\', '/').lower()
+    return path.endswith('renpy/common/_errorhandling.rpym')
+
+
+def exception_active(renpy, scan_screens=True):
+    guard = getattr(renpy, '_renpylens_exception_guard', None)
+    if guard is not None and guard.get('active', 0):
+        return True
+    if not scan_screens:
+        return False
+    game = getattr(renpy, 'game', None)
+    context = getattr(game, 'context', None)
+    if context is None:
+        return False
+    scene = getattr(context(), 'scene_lists', None)
+    return any(engine_error_screen(getattr(entry, 'displayable', None))
+               for entries in (getattr(scene, 'layers', None) or {}).values()
+               for entry in (entries or ()))
+
+
+def install_exception_guard(renpy, on_enter=None):
+    """Observe the engine's error interaction without replacing its handling."""
+    module = getattr(getattr(renpy, 'display', None), 'error', None)
+    original = getattr(module, 'call_exception_screen', None)
+    guard = getattr(renpy, '_renpylens_exception_guard', None)
+    if original is None:
+        return lambda: None
+    if guard is None or original is not guard['wrapper']:
+        guard = dict(local=threading.local(), listeners=[], original=original, active=0)
+        def call_exception_screen(screen_name, *args, **kwargs):
+            if screen_name not in _ERROR_SCREENS:
+                return original(screen_name, *args, **kwargs)
+            local = guard['local']
+            depth = getattr(local, 'depth', 0)
+            local.depth = depth + 1
+            guard['active'] += 1
+            try:
+                if not depth:
+                    for callback in tuple(guard['listeners']):
+                        callback()
+                return original(screen_name, *args, **kwargs)
+            finally:
+                local.depth = depth
+                guard['active'] -= 1
+        guard['wrapper'] = module.call_exception_screen = call_exception_screen
+        renpy._renpylens_exception_guard = guard
+    listener = on_enter or (lambda: None)
+    guard['listeners'].append(listener)
+    def release():
+        if listener in guard['listeners']:
+            guard['listeners'].remove(listener)
+        if not guard['listeners'] and module.call_exception_screen is guard['wrapper']:
+            module.call_exception_screen = guard['original']
+            if getattr(renpy, '_renpylens_exception_guard', None) is guard:
+                del renpy._renpylens_exception_guard
+    return release
+
+
+def keycap(source, metadata):
+    # Authored disambiguation marks a meaningful abbreviation (for example,
+    # a save-page name). Preserve standalone shortcut keys and single
+    # Latin field markers next to editable text in native input screens.
+    marker = (metadata.get('purpose') == 'button_label'
+              or metadata.get('context_key') == 'input/other_ui')
+    return (marker and not metadata.get('disambiguation')
+            and not metadata.get('official_translation') and len(source) == 1
+            and ('A' <= source <= 'Z' or 'a' <= source <= 'z'))
 
 
 def ui_binding(metadata):
@@ -16,7 +100,7 @@ def page_visit(history):
     """An exact completed native prefix, unaffected by the current checkpoint."""
     if not history or not history.get('aligned'):
         return ''
-    rows=[(row.get('checkpoint',''),row.get('what',''),row.get('who',''))
+    rows=[(row.get('checkpoint',''),row.get('what',''),normalize_speaker_name(row.get('who','')))
           for row in history.get('entries',())]
     prefix=[rows,history.get('choice_context','')]
     return hashlib.sha256(json.dumps(prefix,ensure_ascii=True,separators=(',',':')).encode('utf-8')).hexdigest()
@@ -33,7 +117,7 @@ def context_visit(history):
         source=row.get('display_text') or row.get('what') or row.get('source','')
         for key,value in (row.get('token_values') or {}).items():
             source=source.replace(key,text_type(value))
-        rows.append((source.strip(),(row.get('who') or row.get('speaker','')).strip()))
+        rows.append((source.strip(),normalize_speaker_name(row.get('who') or row.get('speaker',''))))
     return 'context-v1:'+hashlib.sha256(json.dumps([rows,history.get('choice_context','')],
         ensure_ascii=True,separators=(',',':')).encode('utf-8')).hexdigest()
 
@@ -130,6 +214,11 @@ def official_candidate(renpy, widget, source, template):
     language = getattr(preferences,'language',None)
     translate = getattr(getattr(renpy,'translation',None),'translate_string',None)
     if not isinstance(language,string_types) or not language or not callable(translate):
+        return None
+    # Preserve unconfirmed candidates on older hosts. New loaders publish
+    # the exact canonical names and recognized language aliases at startup.
+    languages = getattr(renpy, '_renpylens_official_languages', None)
+    if languages is not None and language not in languages and language.lower() not in languages:
         return None
     translated = translate(template,language=language)
     if isinstance(translated,string_types) and translated != template and translated.strip() == source:

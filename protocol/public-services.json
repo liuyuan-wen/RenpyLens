@@ -470,6 +470,11 @@
               "remove_from_library": {
                 "type": "boolean",
                 "default": true
+              },
+              "cleanup_id": {
+                "type": "string",
+                "maxLength": 128,
+                "default": ""
               }
             },
             "required": [
@@ -504,6 +509,11 @@
               "remove_from_library": {
                 "type": "boolean",
                 "default": true
+              },
+              "cleanup_id": {
+                "type": "string",
+                "maxLength": 128,
+                "default": ""
               }
             },
             "additionalProperties": false
@@ -749,6 +759,11 @@
               "remove_from_library": {
                 "type": "boolean",
                 "default": true
+              },
+              "cleanup_id": {
+                "type": "string",
+                "maxLength": 128,
+                "default": ""
               }
             },
             "required": [
@@ -882,9 +897,38 @@
           "result": {
             "type": "null"
           }
+        },
+        "games.cleanup_status": {
+          "params": {
+            "type": "object",
+            "properties": {
+              "cleanup_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              }
+            },
+            "required": [
+              "cleanup_id"
+            ],
+            "additionalProperties": false
+          },
+          "result": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/CleanupProgress"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
         }
       },
-      "version": "1.0.0"
+      "version": "1.0.0",
+      "events": [
+        "library.cleanup_progress"
+      ]
     },
     "application": {
       "methods": {
@@ -8388,6 +8432,9 @@
                 "items": {
                   "type": "object"
                 }
+              },
+              "speaker_translation": {
+                "type": "string"
               }
             },
             "required": [
@@ -11361,6 +11408,9 @@
         "error"
       ],
       "additionalProperties": false
+    },
+    "library.cleanup_progress": {
+      "$ref": "#/$defs/CleanupProgress"
     }
   },
   "$defs": {
@@ -14790,6 +14840,74 @@
       ],
       "additionalProperties": false
     },
+    "CleanupProgress": {
+      "type": "object",
+      "properties": {
+        "cleanup_id": {
+          "type": "string"
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "state": {
+          "enum": [
+            "running",
+            "done",
+            "failed"
+          ]
+        },
+        "phase": {
+          "enum": [
+            "waiting",
+            "preparing",
+            "disconnecting",
+            "uninstalling",
+            "deleting",
+            "finishing"
+          ]
+        },
+        "current": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "total": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "completed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "uninstalled": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "game_id": {
+          "type": "string"
+        },
+        "data_cleared": {
+          "type": "boolean"
+        },
+        "failed_phase": {
+          "type": "string"
+        },
+        "error_code": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "cleanup_id",
+        "seq",
+        "state",
+        "phase",
+        "current",
+        "total",
+        "completed",
+        "uninstalled"
+      ],
+      "additionalProperties": false
+    },
     "PluginField": {
       "type": "object",
       "properties": {
@@ -15468,6 +15586,9 @@
         },
         "variable_locked": {
           "type": "boolean"
+        },
+        "updated_at": {
+          "type": "integer"
         }
       },
       "required": [
@@ -17116,6 +17237,16 @@
         "lifecycle": "Subscription ends with the plugin generation.",
         "lifecycle_zh": "订阅随插件代次结束。",
         "example": ""
+      },
+      "library.cleanup_progress": {
+        "title": "Game cleanup progress",
+        "context": "application",
+        "description": "Observe cleanup stages and results by cleanup_id; sequences are increasing within one operation.",
+        "lifecycle": "Subscription ends with the plugin generation.",
+        "example": "",
+        "title_zh": "游戏清理进度",
+        "description_zh": "按 cleanup_id 观察清理阶段与结果；同一操作内序号递增。",
+        "lifecycle_zh": "订阅随插件代次结束。"
       }
     },
     "placements": {

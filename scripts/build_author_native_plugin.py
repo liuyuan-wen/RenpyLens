@@ -14,10 +14,7 @@ import sysconfig
 import tempfile
 
 
-def build(source, output, *, tools=None, work=None, compiler_tools=None):
-    source, output = Path(source).resolve(), Path(output).resolve()
-    metadata = json.loads((source / 'plugin.json').read_text(encoding='utf-8'))
-    module = metadata['entrypoint'].split(':', 1)[0]
+def native_source_file(source, module):
     if not module.isidentifier():
         raise ValueError('Native entrypoint must be a single module')
     source_file = source / (module + '.pyx')
@@ -25,6 +22,34 @@ def build(source, output, *, tools=None, work=None, compiler_tools=None):
         source_file = source / (module + '.py')
     if not source_file.is_file():
         raise ValueError('Missing native plugin source: ' + str(source_file))
+    return source_file
+
+
+def native_source_fingerprint(source, source_file):
+    inputs = {}
+
+    def collect(path):
+        path = path.resolve()
+        if path not in inputs:
+            data = path.read_bytes()
+            inputs[path] = hashlib.sha256(data).hexdigest()
+            for name in re.findall(r'^\s*include\s+[\'"]([^\'"]+)[\'"]', data.decode('utf-8'), re.M):
+                collect(path.parent / name)
+
+    collect(source_file)
+    if len(inputs) == 1:
+        return {'source_sha256': inputs[source_file.resolve()]}
+    relative = {os.path.relpath(path, source).replace('\\', '/'): value for path, value in inputs.items()}
+    return {'source_inputs': relative,
+            'source_sha256': hashlib.sha256(json.dumps(relative, sort_keys=True).encode()).hexdigest()}
+
+
+def build(source, output, *, tools=None, work=None, compiler_tools=None):
+    source, output = Path(source).resolve(), Path(output).resolve()
+    metadata = json.loads((source / 'plugin.json').read_text(encoding='utf-8'))
+    module = metadata['entrypoint'].split(':', 1)[0]
+    source_file = native_source_file(source, module)
+    fingerprint = native_source_fingerprint(source, source_file)
 
     if tools:
         sys.path.insert(0, str(Path(tools).resolve()))
@@ -38,17 +63,6 @@ def build(source, output, *, tools=None, work=None, compiler_tools=None):
     compiler = [str(zig), 'cc'] if zig and zig.is_file() else [os.environ.get('CC', 'cc')]
     if work:
         Path(work).mkdir(parents=True, exist_ok=True)
-    inputs = {}
-
-    def collect(path):
-        path = path.resolve()
-        if path not in inputs:
-            data = path.read_bytes()
-            inputs[path] = hashlib.sha256(data).hexdigest()
-            for name in re.findall(r'^\s*include\s+[\'"]([^\'"]+)[\'"]', data.decode('utf-8'), re.M):
-                collect(path.parent / name)
-
-    collect(source_file)
     with tempfile.TemporaryDirectory(prefix=module+'-', dir=work) as temporary:
         stage = Path(temporary)
         generated = stage / (module + '.c')
@@ -86,11 +100,8 @@ def build(source, output, *, tools=None, work=None, compiler_tools=None):
     metadata['runtime'] = {'kind': 'python', 'python_abi': f'cp{sys.version_info.major}{sys.version_info.minor}'}
     manifest = {'plugin_id': metadata['id'], 'python': platform.python_version(),
                 'platform': metadata['platforms'][0], 'cython': Cython.__version__,
-                'source_sha256': inputs[source_file.resolve()],
-                'binary_sha256': hashlib.sha256(shipped.read_bytes()).hexdigest(), 'binary': shipped.name}
-    if len(inputs) > 1:
-        manifest['source_inputs'] = {os.path.relpath(p, source).replace('\\', '/'): value for p, value in inputs.items()}
-        manifest['source_sha256'] = hashlib.sha256(json.dumps(manifest['source_inputs'], sort_keys=True).encode()).hexdigest()
+                'binary_sha256': hashlib.sha256(shipped.read_bytes()).hexdigest(), 'binary': shipped.name,
+                **fingerprint}
     (output/'plugin.json').write_text(json.dumps(metadata, ensure_ascii=False, indent=2)+'\n', encoding='utf-8')
     (output/'build-info.json').write_text(json.dumps(manifest, indent=2)+'\n', encoding='utf-8')
     return manifest

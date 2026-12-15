@@ -5,22 +5,46 @@ from __future__ import annotations
 
 import os
 import base64
+import io
 import json
+import ast
+import pickletools
+import re
+from pathlib import Path
+from contextlib import contextmanager, nullcontext
+from contextvars import ContextVar
 import hashlib
+import struct
 import subprocess
 import shlex
 import tempfile
 import textwrap
 import time
 import zipfile
+import zlib
+from managed_files import is_managed_file, managed_file
 
 
 _HOOK_FILE_PREFIX = "_translator_hook"
 _HOOK_FILE_EXTENSIONS = {".rpy", ".rpyc"}
 _SEMANTICS_ARCHIVE_NAME = "_renpylens_semantics.zip"
 _SEMANTICS_MARKER = "RenpyLens Semantic Kernel\n"
+_process_snapshot = ContextVar('game_process_snapshot', default=None)
 
 
+@contextmanager
+def _game_process_snapshot():
+    """One lazy OS snapshot for a batch preflight, never a mutation permit."""
+    token = _process_snapshot.set({'entries': None, 'images': {}})
+    try:
+        yield
+    finally:
+        _process_snapshot.reset(token)
+
+
+from renpylens_sdk.native_guests import (
+    _UnownedGuestDirectory, _digest, _game_transaction, _plan_guests, _plan_guest_removal,
+)
 from game_package import GameLaunchSpec, find_renpy_layout, resolve_game_launch
 from process_runtime import ProcessEntry as _ProcessEntry
 from process_runtime import process_entries, process_executable_path
@@ -60,12 +84,23 @@ def running_game_pids(exe_path: str) -> list[int]:
         names.update({"python", "pythonw", "python.exe", "pythonw.exe"})
         if expected_name.endswith(".sh"):
             names.add(expected_name[:-3])
-    entries = _iter_process_entries()
+    snapshot = _process_snapshot.get()
+    if snapshot is None:
+        entries = _iter_process_entries()
+    else:
+        if snapshot['entries'] is None:
+            snapshot['entries'] = _iter_process_entries()
+        entries = snapshot['entries']
     matched = set()
     for entry in entries:
         if entry.name.lower() not in names:
             continue
-        path = _query_process_image_path(entry.pid)
+        if snapshot is None:
+            path = _query_process_image_path(entry.pid)
+        else:
+            if entry.pid not in snapshot['images']:
+                snapshot['images'][entry.pid] = _query_process_image_path(entry.pid)
+            path = snapshot['images'][entry.pid]
         if path == target_path or (runtime_dir and path and _is_within_dir(path, runtime_dir)):
             matched.add(entry.pid)
     # A launcher and its interpreter are one game instance. Prefer the child
@@ -207,6 +242,11 @@ def _render_hook_script(hook_rpy_path: str, socket_port: int, graph_id: str = ""
     # __name__ as '__na'/'me__' makes even a Python magic name look private.
     # Base64 contains no underscores, so every chunk survives its lexer.
     payload = base64.b64encode(body.encode('utf-8')).decode('ascii')
+    # The guest must not reserve a widget for an official translation that
+    # the host cannot accept for *any* target. Keep the host alias table authoritative.
+    from renpylens_sdk.standard_ui import TRANSLATIONS, _LANGUAGE_NAMES
+    languages = sorted(set(_LANGUAGE_NAMES).union(TRANSLATIONS))
+    literals = ", ".join("u" + ascii(name) for name in languages)
     # Ren'Py 6.99 limits logical lines to 65536 characters. Separate append
     # statements keep the ASCII payload below that limit; adjacent
     # literals inside parentheses would still be a single logical line.
@@ -214,7 +254,7 @@ def _render_hook_script(hook_rpy_path: str, socket_port: int, graph_id: str = ""
         "    _rl_source.append(u" + repr(payload[start:start + 4096]) + ")\n"
         for start in range(0, len(payload), 4096)
     )
-    return header + (
+    script = header + (
         "init python hide:\n"
         "    import sys as _rl_sys\n"
         "    import types as _rl_types\n"
@@ -226,6 +266,7 @@ def _render_hook_script(hook_rpy_path: str, socket_port: int, graph_id: str = ""
         "        (k, v) for k, v in vars(_rl_renpy.minstore).items()\n"
         "        if not k.startswith('__')\n"
         "    )\n"
+        "    _rl_renpy._renpylens_official_languages = frozenset([" + literals + "])\n"
         "    _rl_runtime.config = _rl_renpy.config\n"
         "    _rl_runtime._translator_hook_sha256 = " + repr(_hook_source_fingerprint(content)) + "\n"
         "    _rl_sys.modules['_renpylens_hook'] = _rl_runtime\n"
@@ -233,14 +274,20 @@ def _render_hook_script(hook_rpy_path: str, socket_port: int, graph_id: str = ""
         + source_chunks
         + "    exec(_rl_base64.b64decode(u''.join(_rl_source)).decode('utf-8'), _rl_runtime.__dict__)\n"
     )
+    return managed_file(script.encode('utf-8'), 'renpy-hook').decode('utf-8')
 
 
-def _find_hook_artifacts(game_dir: str) -> list[str]:
+def _find_hook_artifacts(game_dir: str, *, inventory=None) -> list[str]:
     """Find RenpyLens Hook source/compiled files, including renamed copies."""
     def raise_scan_error(error: OSError):
         raise error
 
     artifacts: list[str] = []
+    if inventory is not None:
+        return sorted((str(path) for path, kind in inventory.items()
+                       if kind != 'directory' and path.stem.casefold().startswith(_HOOK_FILE_PREFIX.casefold())
+                       and path.suffix.lower() in _HOOK_FILE_EXTENSIONS),
+                      key=lambda path: os.path.relpath(path, game_dir).casefold())
     for root, dirs, files in os.walk(
         game_dir,
         topdown=True,
@@ -249,7 +296,8 @@ def _find_hook_artifacts(game_dir: str) -> list[str]:
     ):
         dirs[:] = [
             name for name in dirs
-            if not os.path.islink(os.path.join(root, name))
+            if name.lower() not in {"save", "saves", ".renpylens-transaction"}
+            and not os.path.islink(os.path.join(root, name))
         ]
         for filename in files:
             stem, extension = os.path.splitext(filename)
@@ -265,10 +313,6 @@ def _find_hook_artifacts(game_dir: str) -> list[str]:
     )
 
 
-def _hook_relative_path(path: str, game_dir: str) -> str:
-    return os.path.relpath(path, game_dir).replace(os.sep, "/")
-
-
 def _find_semantics_source(hook_rpy_path: str) -> str | None:
     hook_dir = os.path.dirname(os.path.abspath(hook_rpy_path))
     candidates = (
@@ -281,193 +325,455 @@ def _find_semantics_source(hook_rpy_path: str) -> str | None:
     return None
 
 
-def _semantics_archive_owned(path: str) -> bool:
-    try:
-        with zipfile.ZipFile(path, "r") as archive:
-            return archive.read("__renpylens_manifest__.txt").decode("utf-8") == _SEMANTICS_MARKER
-    except (OSError, KeyError, ValueError, zipfile.BadZipFile, UnicodeError):
-        return False
-
-
-def renpy_semantics_current(hook_rpy_path: str, game_dir: str) -> bool:
-    """Check the Python payload independently of a restored installation flag."""
-    from renpylens_semantics.native_prediction import semantics_source_sha256
-
+def renpy_semantics_current(hook_rpy_path: str, game_dir: str, *, socket_port=None) -> bool:
+    """Check the deployed payload and its receipt before reusing an installation."""
     source = _find_semantics_source(hook_rpy_path)
-    destination = os.path.join(game_dir, _SEMANTICS_ARCHIVE_NAME)
-    if source is None or not _semantics_archive_owned(destination):
+    if source is None:
         return False
-    try:
-        expected = semantics_source_sha256(source)
-        return expected is not None and expected == semantics_source_sha256(destination)
-    except (OSError, ValueError, KeyError, zipfile.BadZipFile):
-        return False
+    with _game_transaction(game_dir, 'check RenPy installation') as tx:
+        path = tx.root/_SEMANTICS_ARCHIVE_NAME
+        data = tx.read(path)
+        try:
+            manifest = _hook_manifest(tx)
+        except ValueError:
+            return False
+        if data is None:
+            return False
+        if socket_port is not None and (manifest is None or
+                tx.read(tx.root/_HOOK_NAME) != _render_hook_script(hook_rpy_path, socket_port).encode()):
+            return False
+        if manifest is not None:
+            hook = tx.read(tx.root/_HOOK_NAME)
+            if (hook is None or _digest(hook) != manifest['files'].get(_HOOK_NAME)
+                    or not _kernel_owned(data, manifest, source)):
+                return False
+        return _zip_digest(data) == _kernel_source_digest(source)
 
 
 def _stage_semantics_archive(source_dir: str, game_dir: str) -> str:
-    from renpylens_semantics.native_prediction import semantics_source_files
-
-    destination = os.path.join(game_dir, _SEMANTICS_ARCHIVE_NAME)
-    if os.path.exists(destination) and not _semantics_archive_owned(destination):
-        raise RuntimeError("existing semantic kernel archive is not owned by RenpyLens")
-
-    temporary = tempfile.NamedTemporaryFile(
-        prefix=".renpylens-semantics-", suffix=".tmp", dir=game_dir, delete=False
-    )
-    temporary_path = temporary.name
-    temporary.close()
-    try:
-        with zipfile.ZipFile(temporary_path, "w", zipfile.ZIP_DEFLATED) as archive:
-            archive.writestr("__renpylens_manifest__.txt", _SEMANTICS_MARKER)
-            for name, path in sorted(semantics_source_files(source_dir)):
-                archive.write(path, name)
-        return temporary_path
-    except Exception:
+    """Build a temporary ZIP for isolated engine probes. No installed file is published here."""
+    data = _kernel_bytes(source_dir)
+    with tempfile.NamedTemporaryFile(prefix=".renpylens-semantics-", suffix=".tmp", dir=game_dir, delete=False) as temp:
         try:
-            os.remove(temporary_path)
+            temp.write(data)
+            temp.flush()
         except OSError:
-            pass
-        raise
+            temp.close()
+            os.unlink(temp.name)
+            raise
+        return temp.name
+
+
+_HOOK_NAME = '_translator_hook.rpy'
+_HOOK_MANIFEST = '.renpylens-hook.json'
+# Recognize inert companions left by earlier uninstallers.
+_DISABLED_SOURCE = b'# RenpyLens Hook uninstalled.\n'
+
+
+def _is_legacy_renpylens_hook(data):
+    """Recognize historic source/exec/base64 loaders without executing them."""
+    if not isinstance(data, bytes):
+        return False
+    if is_managed_file(data, 'renpy-hook') or data == _DISABLED_SOURCE:
+        return True
+    try:
+        text = data.decode('utf-8-sig').replace('\r\n', '\n')
+    except UnicodeError:
+        return False
+    header = text.split('init ', 1)[0]
+    english = ("# Hook injected into a Ren'Py game's game/ directory." in header and
+               '# It forwards runtime text to RenpyLens and accepts local control commands.' in header)
+    # The first Chinese releases predate the RenpyLens English heading.
+    chinese = ('# Hook - ' in header and "Ren'Py" in header and
+               'config.all_character_callbacks' in header)
+    if not (english or chinese):
+        return False
+    match = re.search(r'^init(?: -?[0-9]+)? python(?: hide)?:\n', text, re.M)
+    if match is None:
+        return False
+    try:
+        tree = ast.parse(textwrap.dedent(text[match.end():]))
+    except (SyntaxError, ValueError):
+        # Early Python 2 source need not parse on the host's Python 3. It can
+        # still prove its fixed header and plain runtime structure below.
+        tree = ast.Module(body=[], type_ignores=[])
+    payloads = []
+    chunks = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            if isinstance(node.func, ast.Name) and node.func.id == 'exec' and node.args:
+                if isinstance(node.args[0], ast.Constant) and isinstance(node.args[0].value, str):
+                    payloads.append(node.args[0].value)
+            if (isinstance(node.func, ast.Attribute) and node.func.attr == 'append' and
+                    isinstance(node.func.value, ast.Name) and node.func.value.id == '_rl_source' and
+                    len(node.args) == 1 and isinstance(node.args[0], ast.Constant) and
+                    isinstance(node.args[0].value, str)):
+                chunks.append((node.lineno, node.args[0].value))
+    if chunks:
+        try:
+            joined = ''.join(value for _, value in sorted(chunks))
+            payloads.append(base64.b64decode(joined, validate=True).decode('utf-8')
+                if any(isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and
+                       node.func.attr == 'b64decode' for node in ast.walk(tree)) else joined)
+        except (ValueError, UnicodeError):
+            return False
+    if not payloads:
+        payloads.append(textwrap.dedent(text[match.end():]))
+    for payload in payloads:
+        if (all(re.search(r'\b' + name + r'\b', payload) for name in
+                ('_translator_port', '_translator_callback')) and
+                ('_translator_control_port' in payload or
+                 '_translator_send' in payload and 'config.all_character_callbacks' in payload)):
+            return True
+    return False
+
+
+def _is_owned_renpylens_rpyc(data):
+    """Inspect RPC2 framing and pickle opcodes only; never unpickle game code."""
+    if not data or not data.startswith(b'RENPY RPC2'):
+        return False
+    try:
+        position, slots = 10, []
+        while position + 12 <= len(data):
+            slot, start, size = struct.unpack_from('<III', data, position)
+            position += 12
+            if slot == 0:
+                if start or size: return False
+                break
+            if slot not in (1, 2) or any(row[0] == slot for row in slots): return False
+            slots.append((slot, start, size))
+        else:
+            return False
+        if not slots: return False
+        end, owned = position, False
+        for _, start, size in sorted(slots, key=lambda row: row[1]):
+            if start != end or not size or start + size > len(data): return False
+            decoder = zlib.decompressobj()
+            payload = decoder.decompress(data[start:start+size], 64*1024*1024+1)
+            if len(payload) > 64*1024*1024 or not decoder.eof or decoder.unused_data: return False
+            operations = list(pickletools.genops(payload))
+            if not operations or operations[-1][0].name != 'STOP' or operations[-1][2]+1 != len(payload):
+                return False
+            strings = [value.encode('utf-8') if isinstance(value, str) else value
+                       for _, value, _ in operations if isinstance(value, (str, bytes))]
+            # Compilers differ in AST layout and protocol. The source/module
+            # ownership declaration survives in their literal strings.
+            owned |= any(b'_renpylens_hook' in value or b'RENPYLENS_MANAGED_FILE' in value or
+                         all(name in value for name in (b'_translator_port', b'_translator_send',
+                                                       b'_translator_callback')) for value in strings)
+            end = start + size
+        return owned and len(data)-end in (0, 16)
+    except (ValueError, UnicodeError, struct.error, zlib.error):
+        return False
+
+
+def _member_digest(members):
+    digest = hashlib.sha256()
+    for name, checksum in sorted(members.items()):
+        digest.update(name.encode() + b'\0' + checksum)
+    return digest.hexdigest()
+
+
+def _kernel_source_digest(source):
+    from renpylens_semantics.native_prediction import semantics_source_files
+    members = {'__renpylens_manifest__.txt': hashlib.sha256(_SEMANTICS_MARKER.encode()).digest()}
+    for name, path in semantics_source_files(source):
+        with open(path, 'rb') as stream:
+            members[name] = hashlib.file_digest(stream, 'sha256').digest()
+    return _member_digest(members)
+
+
+def _zip_digest(data, *, allow_legacy_failure=True):
+    try:
+        return _zip_members_digest(data, allow_legacy_failure=allow_legacy_failure)
+    except (OSError, ValueError, RuntimeError, EOFError, struct.error, zipfile.BadZipFile, zlib.error):
+        return None
+
+
+def _managed_kernel(data):
+    """A valid, self-described ZIP may contain only our reserved namespace."""
+    if not data or not data.startswith(b'PK\x03\x04'):
+        return False
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            entries = archive.infolist()
+            names = archive.namelist()
+            if (not entries or len(names) != len(set(names)) or min(e.header_offset for e in entries) != 0
+                    or any(e.orig_filename != e.filename for e in entries)):
+                return False
+            # Reject appended/prepended foreign payloads and concatenated ZIPs.
+            end = len(data)-22-len(archive.comment)
+            if end < 0 or data[end:end+4] != b'PK\x05\x06': return False
+            for name in names:
+                if name in ('__renpylens_manifest__.txt', '__renpylens_guest_deployment__.json'):
+                    continue
+                parts = name.removesuffix('/').split('/')
+                if (len(parts) < 2 or parts[0] != 'renpylens_semantics' or
+                        any(part in ('', '.', '..') for part in parts) or '\\' in name):
+                    if name != 'renpylens_semantics/': return False
+            return (archive.read('__renpylens_manifest__.txt') == _SEMANTICS_MARKER.encode() and
+                    archive.testzip() is None)
+    except (OSError, ValueError, KeyError, RuntimeError, EOFError, struct.error, zipfile.BadZipFile, zlib.error):
+        return False
+
+
+def _zip_members_digest(data, *, allow_legacy_failure=True):
+    if not _managed_kernel(data):
+        return None
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        members = {}
+        for member in archive.infolist():
+            if member.is_dir(): continue
+            if member.filename == '__renpylens_guest_deployment__.json':
+                if not allow_legacy_failure: return None
+                continue
+            with archive.open(member) as stream:
+                members[member.filename] = hashlib.file_digest(stream, 'sha256').digest()
+        return _member_digest(members)
+
+
+def _is_legacy_renpylens_kernel(data, source=None):
+    return _managed_kernel(data)
+
+
+def _kernel_bytes(source, failure=None):
+    from renpylens_semantics.native_prediction import semantics_source_files
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, 'w', zipfile.ZIP_DEFLATED) as archive:
+        def add(name, content):
+            # Stable bytes across reinstalls and machines, irrespective of mtime.
+            archive.writestr(zipfile.ZipInfo(name), content, compress_type=zipfile.ZIP_DEFLATED)
+        add('__renpylens_manifest__.txt', _SEMANTICS_MARKER.encode())
+        for name, path in sorted(semantics_source_files(source)):
+            add(name, Path(path).read_bytes())
+        if 'renpylens_semantics/__init__.py' not in archive.namelist():
+            raise ValueError('Incomplete Semantic Kernel package')
+        if failure:
+            add('__renpylens_guest_deployment__.json', json.dumps(failure).encode())
+    return buffer.getvalue()
+
+
+def _hook_manifest(tx):
+    raw = tx.read(tx.root/_HOOK_MANIFEST)
+    if raw is None:
+        return None
+    try:
+        manifest = json.loads(raw)
+    except (ValueError, UnicodeError):
+        return None
+    if not isinstance(manifest, dict) or not str(manifest.get('owner', '')).startswith('RenpyLens Hook '):
+        return None
+    files = manifest.get('files')
+    manifest['files'] = {key:value for key,value in files.items() if isinstance(key, str) and
+                         isinstance(value, str) and re.fullmatch('[a-f0-9]{64}', value)} if isinstance(files, dict) else {}
+    return manifest
+
+
+def _hook_inventory(tx, manifest, rendered=None):
+    artifacts = [(Path(name), tx.read(Path(name))) for name in
+                 _find_hook_artifacts(str(tx.root), inventory=tx.inventory())]
+    sources = {path for path,data in artifacts if path.suffix.lower() == '.rpy' and
+               (_is_legacy_renpylens_hook(data) or data == rendered)}
+    hooks, preserved = [], []
+    for path, data in artifacts:
+        owned = path in sources if path.suffix.lower() == '.rpy' else (
+            path.with_suffix('.rpy') in sources or _is_owned_renpylens_rpyc(data))
+        (hooks if owned else preserved).append(path)
+    # Old preservation copies are inert. Remove only self-identifying RenpyLens
+    # bytecode; an unknown player's recovery copy remains untouched.
+    for path, kind in tx.inventory().items():
+        if (kind != 'directory' and re.fullmatch(r'_translator_hook\.preserved-[a-f0-9]{64}\.rpyc\.original', path.name)
+                and _is_owned_renpylens_rpyc(tx.read(path))):
+            hooks.append(path)
+    return hooks, preserved
+
+
+def _remove_sources(tx, paths):
+    for path in paths:
+        tx.put(path, None)
+
+
+def _kernel_owned(data, manifest=None, source=None):
+    return _managed_kernel(data)
+
+
+def _needs_kernel(tx, path):
+    if path.suffix.lower() == '.rpyc':
+        return not path.with_suffix('.rpy').exists()
+    return path == tx.root/_HOOK_NAME or any(marker in tx.read(path) for marker in (
+        b'renpylens_semantics', b'_renpylens_native', b'_rl_runtime'))
+
+
+def _preserved_kernel(root, digest):
+    if not isinstance(digest, str) or not re.fullmatch('[a-f0-9]{64}', digest):
+        raise ValueError('Invalid preserved Semantic Kernel receipt')
+    return root/f'_renpylens_semantics.preserved-{digest}.zip'
+
+
+def _deployment_generation(transaction, names):
+    """Read the current deployment, including replacements with identical bytes."""
+    generation = []
+    for name in names:
+        path = transaction.path(transaction.root / name)
+        try:
+            with path.open('rb') as stream:
+                stamp = os.fstat(stream.fileno())
+                generation.append((stamp.st_dev, stamp.st_ino, stamp.st_mtime_ns,
+                                   hashlib.file_digest(stream, 'sha256').hexdigest()))
+        except FileNotFoundError:
+            generation.append(None)
+    return tuple(generation)
 
 
 def inject_hook(exe_path: str, hook_rpy_path: str, socket_port: int, *, install_dir: str | None = None,
                 guest_sources=()) -> tuple[bool, str]:
-    """Render and inject the hook script into the target game's game/ folder."""
-    if not os.path.isfile(exe_path):
-        return False, f"Game file not found: {exe_path}"
-
-    if not is_renpy_game(exe_path):
-        return False, "Not a Ren'Py game (game/ directory not found)"
-
-    game_dir = find_game_dir(exe_path)
-    if not game_dir:
-        return False, "game/ directory not found"
-
-    content_dir = game_dir
-    if install_dir is not None:
-        game_dir = os.path.abspath(install_dir)
-        try:
-            os.makedirs(game_dir, exist_ok=True)
-        except OSError as exc:
-            return False, f"Failed to create Hook directory: {exc}"
-    dest = os.path.join(game_dir, "_translator_hook.rpy")
+    content_dir = find_game_dir(exe_path)
+    if not os.path.isfile(exe_path) or not content_dir:
+        return False, f"Ren'Py game not found: {exe_path}"
     try:
-        from renpylens_semantics.renpy_adapter import graph_id_for
-
-        rendered = _render_hook_script(hook_rpy_path, socket_port, graph_id_for(content_dir))
-    except Exception as e:
-        return False, f"Failed to read Hook script: {e}"
-
-    semantics_source = _find_semantics_source(hook_rpy_path)
-    if semantics_source is None:
-        return False, "Semantic Kernel package not found"
-    try:
-        staged_archive = _stage_semantics_archive(semantics_source, game_dir)
-    except Exception as e:
-        return False, f"Failed to stage Semantic Kernel: {e}"
-
-    guest_error = None
-    guest_capability = None
-    try:
-        from guest_plugins import install_guests
-        install_guests(guest_sources, game_dir)
-    except Exception as e:
-        guest_error = f"native-guest-deployment-failed: {e}"
-        guest_capability = getattr(e,'capability',None)
-        try:
-            with zipfile.ZipFile(staged_archive, 'a') as archive:
-                failure = {'errors':{'embedded':guest_error}} if guest_capability == 'embedded' else {'error':guest_error}
-                archive.writestr('__renpylens_guest_deployment__.json',json.dumps(failure))
-        except Exception as status_error:
-            os.remove(staged_archive)
-            return False, f"Failed to record native guest unavailability: {status_error}"
-
-    dest_normalized = _normalize_path(dest)
-    try:
-        residuals = [
-            path for path in _find_hook_artifacts(game_dir)
-            if _normalize_path(path) != dest_normalized
-        ]
-    except Exception as e:
-        return False, f"Failed to scan game directory for residual Hooks: {e}"
-    removed: list[str] = []
-    for path in residuals:
-        relative_path = _hook_relative_path(path, game_dir)
-        try:
-            os.remove(path)
-            removed.append(relative_path)
-        except Exception as e:
+        with _game_transaction(install_dir or content_dir, 'install RenPy hook') as tx:
+            tx.root.mkdir(parents=True, exist_ok=True)
+            hook = tx.root/_HOOK_NAME
+            archive = tx.root/_SEMANTICS_ARCHIVE_NAME
+            source = _find_semantics_source(hook_rpy_path)
+            if source is None:
+                raise ValueError('Semantic Kernel package not found')
+            rendered = _render_hook_script(hook_rpy_path, socket_port).encode()
+            manifest = _hook_manifest(tx)
+            hooks, preserved = _hook_inventory(tx, manifest, rendered)
+            active = hook if hook.exists() else hook.with_suffix('.rpyc')
+            if active in preserved:
+                raise ValueError(f'Unowned or edited Hook; preserved: {active}')
+            previous = tx.read(archive)
+            backup_digest = manifest.get('preserved_kernel') if manifest is not None else None
+            if backup_digest is not None:
+                backup = _preserved_kernel(tx.root, backup_digest)
+                if _digest(tx.read(backup)) != backup_digest:
+                    raise ValueError(f'Preserved Semantic Kernel missing or changed: {backup}')
+            if previous is not None and not _kernel_owned(previous):
+                raise ValueError(f'Unowned Semantic Kernel; preserved: {archive}')
+            residuals = [p for p in hooks if p != hook and not (p == hook.with_suffix('.rpyc') and tx.read(hook) == rendered)]
+            _remove_sources(tx, residuals)
+            failure = None
+            warning = ''
             try:
-                os.remove(staged_archive)
-            except OSError:
-                pass
-            return False, f"Failed to remove residual Hook '{relative_path}': {e}"
-
-    try:
-        with open(dest, "w", encoding="utf-8", newline="\n") as f:
-            f.write(rendered)
-    except Exception as e:
-        try:
-            os.remove(staged_archive)
-        except OSError:
-            pass
-        return False, f"Failed to write Hook script: {e}"
-
-    try:
-        os.replace(staged_archive, os.path.join(game_dir, _SEMANTICS_ARCHIVE_NAME))
-    except Exception as e:
-        try:
-            os.remove(staged_archive)
-        except OSError:
-            pass
-        return False, f"Failed to install Semantic Kernel: {e}"
-
-    message = f"Injected to: {dest} (Semantic Kernel installed)"
-    if guest_error:
-        message += f"; {guest_capability or 'prediction'} unavailable: {guest_error}"
-    if removed:
-        message += f"; cleaned {len(removed)} residual Hook file(s): {', '.join(removed)}"
-    return True, message
+                _plan_guests(tx, guest_sources, tx.root, 'renpy-guest')
+            except _UnownedGuestDirectory as exc:
+                # Capture-only installation never writes into a foreign directory.
+                detail = f'native-guest-deployment-failed: {exc}'
+                failure = {'error': detail}
+                warning = f'; prediction unavailable: {detail}'
+            if (manifest is not None and previous is not None and not residuals and not tx.changes
+                    and failure is None and tx.read(hook) == rendered
+                    and manifest['files'] == {_HOOK_NAME: _digest(rendered), _SEMANTICS_ARCHIVE_NAME: _digest(previous)}
+                    and _zip_digest(previous, allow_legacy_failure=False) == _kernel_source_digest(source)):
+                return True, f'Injected to: {hook} (verified installation reused)'
+            kernel = _kernel_bytes(source, failure)
+            tx.put(archive, kernel)
+            tx.entry(hook, rendered, _DISABLED_SOURCE)
+            files = {_HOOK_NAME: _digest(rendered), _SEMANTICS_ARCHIVE_NAME: _digest(kernel)}
+            receipt = dict(owner='RenpyLens Hook 1', files=files)
+            if backup_digest is not None:
+                receipt['preserved_kernel'] = backup_digest
+                warning += f'; previous Semantic Kernel preserved: {backup}; uninstall restores the original'
+            tx.put(tx.root/_HOOK_MANIFEST, json.dumps(receipt).encode())
+            tx.commit()
+            message = f'Injected to: {hook} (Semantic Kernel installed){warning}'
+            if preserved:
+                message += '; preserved: ' + ', '.join(
+                    p.relative_to(tx.root).as_posix() for p in dict.fromkeys(preserved))
+            if residuals:
+                names = ', '.join(p.relative_to(tx.root).as_posix() for p in residuals)
+                message += f'; cleaned {len(residuals)} residual Hook file(s): {names}'
+            return True, message
+    except Exception as exc:
+        return False, f'Failed to install Hook: {exc}'
 
 
 def remove_hook(exe_path: str, *, install_dir: str | None = None) -> tuple[bool, str]:
-    """Remove owned hook files from the selected installation directory."""
-    game_dir = install_dir if install_dir is not None else find_game_dir(exe_path)
-    if not game_dir:
-        return False, "game/ directory not found"
-
+    directory = install_dir or find_game_dir(exe_path)
+    if not directory:
+        return False, 'game/ directory not found'
     try:
-        artifacts = _find_hook_artifacts(game_dir)
-    except Exception as e:
-        return False, f"Failed to scan game directory for Hooks: {e}"
-
-    removed: list[str] = []
-    for path in artifacts:
-        relative_path = _hook_relative_path(path, game_dir)
-        try:
-            os.remove(path)
-            removed.append(relative_path)
-        except Exception as e:
-            return False, f"Failed to remove Hook '{relative_path}': {e}"
-
-    semantics_archive = os.path.join(game_dir, _SEMANTICS_ARCHIVE_NAME)
-    if os.path.isfile(semantics_archive) and _semantics_archive_owned(semantics_archive):
-        try:
-            os.remove(semantics_archive)
-            removed.append(_SEMANTICS_ARCHIVE_NAME)
-        except Exception as e:
-            return False, f"Failed to remove Semantic Kernel: {e}"
-
-    try:
-        from guest_plugins import remove_guests
-        if remove_guests(game_dir):
-            removed.append('_renpylens_native')
-    except Exception as e:
-        return False, f"Failed to remove native guest plugins (close the game and retry if loaded): {e}"
-
-    if removed:
-        return True, f"Removed: {', '.join(removed)}"
-    return True, "No Hook files to remove"
+        from i18n import resource_path
+        with _game_transaction(directory, 'remove RenPy hook') as tx:
+            manifest = _hook_manifest(tx)
+            hooks, preserved = _hook_inventory(tx, manifest)
+            _remove_sources(tx, hooks)
+            archive = tx.root/_SEMANTICS_ARCHIVE_NAME
+            existing = tx.read(archive)
+            keep_dependencies = any(_needs_kernel(tx, path) for path in preserved)
+            backup_digest = manifest.get('preserved_kernel') if manifest is not None else None
+            restored = False
+            if not keep_dependencies:
+                owned_kernel = existing is not None and _kernel_owned(
+                    existing, manifest, _find_semantics_source(str(resource_path('assets', _HOOK_NAME))))
+                if existing is not None and not owned_kernel:
+                    preserved.append(archive)
+                if backup_digest is not None:
+                    backup = _preserved_kernel(tx.root, backup_digest)
+                    original = tx.read(backup)
+                    if (existing is None or owned_kernel) and _digest(original) == backup_digest:
+                        tx.put(archive, original)
+                        tx.put(backup, None)
+                        restored = True
+                    else:
+                        preserved.append(backup)
+                elif owned_kernel:
+                    tx.put(archive, None)
+                native = tx.root/'_renpylens_native'
+                if native.exists():
+                    try:
+                        _plan_guest_removal(tx, tx.root, preserved=preserved)
+                    except _UnownedGuestDirectory:
+                        preserved.append(native)
+            if manifest is not None:
+                # Keep receipt precedence across retries. Drop claims on files
+                # actually removed; record any inert source the uninstall wrote.
+                if keep_dependencies or any(p == archive or p.suffix.lower() in _HOOK_FILE_EXTENSIONS
+                                            for p in preserved) or (backup_digest is not None and not restored):
+                    files = manifest['files']
+                    for path, content in tx.changes.items():
+                        relative = path.relative_to(tx.root).as_posix()
+                        if relative in files:
+                            if content == _DISABLED_SOURCE:
+                                files[relative] = _digest(content)
+                            else:
+                                del files[relative]
+                    if restored:
+                        manifest['restored_kernel'] = manifest.pop('preserved_kernel')
+                    if tx.changes:
+                        tx.put(tx.root/_HOOK_MANIFEST, json.dumps(manifest).encode())
+                else:
+                    tx.put(tx.root/_HOOK_MANIFEST, None)
+            elif tx.read(tx.root/_HOOK_MANIFEST) is not None and (hooks or _managed_kernel(existing)):
+                # A missing/corrupt/cross-version receipt cannot strand a
+                # self-identifying deployment or survive its complete removal.
+                tx.put(tx.root/_HOOK_MANIFEST, None)
+            tx.commit(removal=True)
+            names = ', '.join(p.relative_to(tx.root).as_posix() for p, value in tx.changes.items() if value is None)
+            message = f'Removed: {names}' if names else 'No Hook files to remove'
+            if backup_digest is not None and not restored and not keep_dependencies:
+                message += '; original Semantic Kernel could not be restored; check the preserved copy and destination'
+            if restored:
+                message += f'; restored preserved Semantic Kernel: {archive}'
+            if preserved:
+                message += '; preserved: ' + ', '.join(
+                    p.relative_to(tx.root).as_posix() for p in dict.fromkeys(preserved))
+            if keep_dependencies:
+                if existing is not None:
+                    message += f'; preserved: {archive.name}'
+                message += '; retained dependencies for unowned or edited Hook files'
+            blocked = [p for p in preserved if p == archive or p.suffix.lower() in _HOOK_FILE_EXTENSIONS]
+            if keep_dependencies and existing is not None:
+                blocked.append(archive)
+            if blocked:
+                from i18n import tr
+                return False, tr('dialog.hook_uninstall_incomplete', files=', '.join(
+                    p.relative_to(tx.root).as_posix() for p in dict.fromkeys(blocked)))
+            return True, message
+    except Exception as exc:
+        return False, f'Failed to remove Hook: {exc}'
 
 
 def launch_game(
@@ -489,7 +795,17 @@ def launch_game(
             options["start_new_session"] = True
         if environment is not None:
             options["env"] = environment
-        process = subprocess.Popen(command, **options)
+        # Direct callers also use this launcher, without the engine adapter's
+        # environment callback. Hold the directory lock through process creation.
+        root = Path(exe_path).absolute().parent
+        directories = [root/'game', root, root/'www']
+        kernel = (environment or {}).get('RENPYLENS_KERNEL_PATH')
+        if kernel:
+            directories.insert(0, Path(kernel).parent)
+        installation = next((d for d in directories if (d/'.renpylens-transaction').exists()
+                             or (d/_HOOK_MANIFEST).is_file() or (d/'.renpylens/install.json').is_file()), None)
+        with _game_transaction(installation, 'launch game') if installation else nullcontext():
+            process = subprocess.Popen(command, **options)
         return GameLaunchHandle(process, exe_path)
     except Exception as exc:
         print(f"[Launcher] Failed to launch {exe_path}: {exc}")

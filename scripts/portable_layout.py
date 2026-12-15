@@ -10,8 +10,10 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT/'src'))
 from plugin_runtime.feature_packages import GAME_TOOL_PLUGIN_IDS, PREINSTALLED_PLUGIN_IDS
+from plugin_runtime.source_packages import native_distribution_directory
 from renpylens_sdk.developer import check_plugin
 from renpylens_sdk.native_guests import GUEST_CAPABILITIES, guest_resource_roots
+from update_manifest import checked_stat, create_manifest, json_bytes, scan_files
 
 PLATFORMS = {
     'windows-x64': ('RenpyLens.exe','runtime','WebView2 Evergreen Runtime'),
@@ -60,7 +62,8 @@ def preinstalled_files(project_root, platform):
     files = []
     project_root = Path(project_root).resolve()
     for plugin_id in sorted(PREINSTALLED_PLUGIN_IDS):
-        package = project_root/('plugins' if plugin_id in GAME_TOOL_PLUGIN_IDS else 'data/plugins')/plugin_id
+        package = (project_root/'plugins'/plugin_id if plugin_id in GAME_TOOL_PLUGIN_IDS
+                   else native_distribution_directory(plugin_id, project=project_root))
         if package.resolve() != package:
             raise ValueError(f'Expected a local plugin directory: {package}')
         metadata = json.loads((package/'plugin.json').read_text(encoding='utf-8'))
@@ -90,7 +93,7 @@ def preinstalled_files(project_root, platform):
             for info in sorted(root.rglob('build-info.json')):
                 files.extend(_native_build_files(info.parent, package))
     return [{'source':str(path), 'destination':(Path(PLATFORMS[platform][1])/'plugins'/path.relative_to(
-             project_root / ('plugins' if path.is_relative_to(project_root/'plugins') else 'data/plugins'))).as_posix()}
+             project_root / ('plugins' if path.is_relative_to(project_root/'plugins') else 'bundled_plugins'))).as_posix()}
             for path in files]
 
 
@@ -111,8 +114,12 @@ def component_files(project_root, platform):
             for path in component_sources(project_root)]
 
 
-def assemble(platform, host, runtime, output, version, *, host_libraries=(), project_root=ROOT):
+def assemble(platform, host, runtime, output, version, *, host_libraries=(), project_root=ROOT, updater=None):
     plan = layout(platform,host,runtime)
+    if updater is not None:
+        if platform != 'windows-x64' or not Path(updater).is_file():
+            raise ValueError('Provide a Windows updater executable')
+        plan['files'].append({'source':str(updater), 'destination':'renpylens-updater.exe'})
     plan['files'].extend({'source':str(path),'destination':Path(path).name} for path in host_libraries)
     project_root = Path(project_root).resolve()
     plan['files'].extend(preinstalled_files(project_root, platform))
@@ -124,6 +131,10 @@ def assemble(platform, host, runtime, output, version, *, host_libraries=(), pro
     runtime = Path(runtime)
     if not Path(host).is_file() or not runtime.is_dir():
         raise FileNotFoundError('Provide an already built host and shared runtime directory')
+    if platform == 'windows-x64':
+        scan_files(runtime)
+        for item in plan['files']:
+            checked_stat(item['source'])
     def ignore_old_seeds(directory, _):
         return ['native_plugins', 'bundled_plugins'] if Path(directory) == runtime/'_internal/assets' else []
 
@@ -146,7 +157,9 @@ def assemble(platform, host, runtime, output, version, *, host_libraries=(), pro
         shutil.copy2(ROOT / name, output / name)
     (output/'SYSTEM-REQUIREMENTS.txt').write_text(plan['requirements']+'\n',encoding='utf-8')
     manifest = {**plan, 'files': [{'destination': item['destination']} for item in plan['files']]}
-    (output/'portable-manifest.json').write_text(json.dumps(manifest,indent=2)+'\n',encoding='utf-8')
+    if platform == 'windows-x64':
+        manifest = create_manifest(output, version, plan['requirements'])
+    (output/'portable-manifest.json').write_bytes(json_bytes(manifest))
     return plan
 
 
@@ -156,7 +169,7 @@ if __name__=='__main__':
     parser.add_argument('--host',type=Path,required=True)
     parser.add_argument('--runtime',type=Path,required=True)
     parser.add_argument('--output',type=Path)
-    parser.add_argument('--version',default='v2.0.0')
+    parser.add_argument('--version',default='v2.1.0')
     parser.add_argument('--assemble',action='store_true')
     args=parser.parse_args()
     if args.assemble:

@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "RenpyLens",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "identifier": "io.renpylens.desktop",
   "build": {
     "beforeDevCommand": "node node_modules/vite/bin/vite.js --host 127.0.0.1",
@@ -14,6 +14,7 @@
     "windows": [
       {
         "label": "main",
+        "create": false,
         "title": "RenpyLens",
         "width": 960,
         "height": 680,

@@ -7,6 +7,7 @@ import json
 import time
 from cache import TranslationCache, normalize_speaker_name, TEXT_FIELDS
 from core import logging as journal
+from core.dialogue_identity import rpgmaker_reuse_slot
 from core.interface_names import InterfaceNames, entity_evidence, interface_usage, project_interface_name, usable_name_text
 from renpylens_semantics.render_pack import VARIABLE_TOKEN
 from renpylens_sdk import entry_id
@@ -19,30 +20,20 @@ FIELDS = TEXT_FIELDS
 
 class TextRepository(TranslationCache):
     def render_source_stamp(self):
-        """Return the committed inputs only when no volatile write can supersede them."""
-        game,language=self.game_id,self.target_lang
-        if not game:
-            return None
-        with self._databases_lock:
-            writers=list(self._siblings)
-        for writer in writers:
-            if not hasattr(writer,'_writing'):
+        """Return a reusable disk stamp when this scope has no pending semantic writes."""
+        scope = self.game_id, self.target_lang
+        writer = self._library_writer
+        with writer.ready:
+            if writer.has_render_writes(scope):
                 return None
-            with writer._write_ready:
-                if writer._writing or writer._pending_writes or writer._write_error:
-                    return None
-        with closing(self._connect()) as conn:
-            rows=dict(((row[0],row[1]),row[2]) for row in conn.execute(
-                "SELECT game_id,target_lang,revision FROM render_pack_source "
-                "WHERE (game_id='' AND target_lang='') OR (game_id=? AND target_lang IN (?,':'))",
-                (game,language)).fetchall())
-        anchor=rows.get(('',''))
-        if not anchor:
-            return None
-        return [anchor,rows.get((game,language),''),rows.get((game,':'),'')]
+            generation = writer.render_generations.get(scope, 0)
+        stamp = self.render_scope_revision(*scope)
+        with writer.ready:
+            if scope == (self.game_id, self.target_lang) and generation == writer.render_generations.get(scope, 0):
+                return stamp
 
     def set_runtime_policy(self, policy):
-        with self._lock:
+        with self.locked():
             if getattr(self,'_runtime_policy',None)!=policy:
                 self._runtime_policy=policy
                 self._write_epoch+=1
@@ -51,7 +42,7 @@ class TextRepository(TranslationCache):
         return (self._mem_entries.revision << 32) + self._write_epoch
 
     def invalidate_render_names(self, scope):
-        with self._lock:
+        with self.locked():
             if scope==self.scope_token():self._mem_entries.invalidate_render_index()
 
     def runtime_view(self, ids):
@@ -102,23 +93,20 @@ class TextRepository(TranslationCache):
 
     def __init__(self, target_lang=DEFAULT_CONFIG['target_lang'], **kwargs):
         super().__init__(target_lang, hot_limit=4096, **kwargs)
-        if not kwargs.get('_schema_ready',False):
-            from core.render_pack_source import initialize
-            with closing(self._connect()) as conn, conn:
-                initialize(conn)
         self._write_epoch = 0
         self._query_lock = threading.Lock()
         self._query_connection = None
         self._query_counts = OrderedDict()
         self._query_ui_aliases = OrderedDict()
-        self._query_version = None
 
     def close(self):
-        super().close()
-        with self._query_lock:
-            if self._query_connection is not None:
-                self._query_connection.close()
-                self._query_connection = None
+        try:
+            super().close()
+        finally:
+            with self._query_lock:
+                if self._query_connection is not None:
+                    self._query_connection.close()
+                    self._query_connection = None
 
     @contextmanager
     def query_connection(self):
@@ -133,7 +121,11 @@ class TextRepository(TranslationCache):
             if cancelled is not None:
                 connection.set_progress_handler(lambda: int(cancelled.is_set()), 1000)
             try:
-                yield connection
+                try:
+                    connection.execute('BEGIN')
+                    yield connection
+                finally:
+                    connection.rollback()
             except sqlite3.OperationalError as error:
                 if cancelled is not None and cancelled.is_set():
                     raise ServiceError('CANCELLED', 'Text query cancelled') from error
@@ -142,7 +134,7 @@ class TextRepository(TranslationCache):
                 if cancelled is not None: connection.set_progress_handler(None, 0)
 
     def invalidate(self):
-        with self._lock: self._write_epoch += 1
+        with self.locked(): self._write_epoch += 1
 
     def commit_names(self, entries, updates, snapshot, *, scope, valid=lambda: True, collect_name_translations=True, guard=None):
         base = self._character_guard(outer=guard)
@@ -165,7 +157,7 @@ class TextRepository(TranslationCache):
         memory_wait = 0.0
         while True:
             waiting = time.perf_counter()
-            with self._lock:
+            with self.locked():
                 memory_wait += time.perf_counter() - waiting
                 if scope != self._scope_snapshot():
                     return
@@ -179,7 +171,7 @@ class TextRepository(TranslationCache):
             candidate_ids = set(hot)
             candidate_ids.update(row['id'] for rows in reusable.values() for row in rows)
 
-            with self._lock:
+            with self.locked():
                 acquired = time.perf_counter()
                 memory_wait += acquired - queried
                 if scope != self._scope_snapshot():
@@ -196,8 +188,8 @@ class TextRepository(TranslationCache):
                         entries[identity] = row
                 for fingerprint, rows in reusable.items():
                     reusable[fingerprint] = [
-                        row for row in rows if (*scope[:2], row['id']) not in self._deleted
-                        and (row['id'] not in entries or entries[row['id']].get('fingerprint') == fingerprint)
+                        entries.get(row['id'], row) for row in rows if (*scope[:2], row['id']) not in self._deleted
+                        and (row['id'] not in entries or entries[row['id']].get('fingerprint') == row['fingerprint'])
                     ]
                 for item in items:
                     check()
@@ -206,8 +198,11 @@ class TextRepository(TranslationCache):
                     self.mark_seen(item['source'], entry_type=item.get('entry_type', 'dialogue'),
                         speaker=item.get('speaker', item.get('who', '')), character_id=item.get('character_id', ''),
                         id=item.get('id', ''), fingerprint=item.get('fingerprint', ''), context=item.get('context', ()),
-                        metadata={k:v for k,v in item.items() if k not in
-                                  ('id','source','what','speaker','who','entry_type','character_id','fingerprint','context','translation','version')},
+                        metadata={k:v for k,v in item.items()
+                                  if k in ('_observation_version','_render_only') or not k.startswith('_') and k not in
+                                  ('id','source','what','speaker','who','entry_type','character_id','fingerprint','context',
+                                   'translation','version','is_manual','style_spans','speaker_translation',
+                                   'created_at','updated_at','last_seen_at','seen_count')},
                         _loaded=bool(item.get('id')), _reuse=reusable)
                 break
         finished = time.perf_counter()
@@ -226,7 +221,8 @@ class TextRepository(TranslationCache):
             return bool(item.get('fingerprint')) and (
                 not row or (not row['translation'] and not row['is_manual']) or
                 self._observation_changed(row, item['source'], item.get('speaker', item.get('who', '')),
-                                          item.get('character_id', ''), item))
+                                          item.get('character_id', ''), item, entry_type=item.get('entry_type'),
+                                          context=item.get('context', ())))
         if not missing and not any(needs_reuse(item, hot.get(item.get('id'))) for item in items):
             return exact, reusable, {}
 
@@ -250,6 +246,17 @@ class TextRepository(TranslationCache):
                             if needs_reuse(item, hot.get(item.get('id')) or exact.get(item.get('id')))}
             for row in fetch(conn, 'fingerprint', fingerprints, " AND translation<>''"):
                 reusable.setdefault(row['fingerprint'], []).append(row)
+            # Search via the scoped source index only for proven RPGM slots.
+            # Never rewrite or delete the old manual entry, notes or draft.
+            slots = {slot: item['fingerprint'] for item in items
+                     if item.get('fingerprint') in fingerprints
+                     and not any(row['is_manual'] for row in reusable.get(item['fingerprint'], ()))
+                     and (slot := rpgmaker_reuse_slot(item))}
+            if slots:
+                for row in fetch(conn, 'source', {slot[3] for slot in slots}, " AND translation<>''"):
+                    fp = slots.get(rpgmaker_reuse_slot(row))
+                    if fp and row['fingerprint'] != fp and (row['is_manual'] or fp not in reusable):
+                        reusable.setdefault(fp, []).append(row)
             fingerprint_read = time.perf_counter()
         return exact, reusable, dict(
             connection_ms=round((connected-opening)*1000), exact_read_ms=round((exact_read-connected)*1000),
@@ -261,7 +268,7 @@ class TextRepository(TranslationCache):
     def commit_machine(self, items, *, scope, replace_machine=False, replace_manual=False,
                        expected_versions=None, strict_versions=False, preserve_metadata=False, valid=lambda: True,
                        create_missing=False, on_progress=None, _background=False):
-        with self._lock:
+        with self.locked():
             if scope != self.scope_token() or not valid():
                 raise EditConflictError('The text scope has changed')
             if strict_versions:
@@ -272,7 +279,19 @@ class TextRepository(TranslationCache):
             shared_names = {}
             for item in items:
                 identity=item.get('id') or item['source']
-                current=self._entry_by_id(identity) if item.get('id') else self.get_entry(identity)
+                key = (self.game_id, self.target_lang, identity)
+                observed = item.get('_observation_version')
+                if observed is not None and observed <= self._deleted_versions.get(key,-1):
+                    continue
+                if item.get('id'):
+                    published = self._mem_entries.published.get(identity)
+                    current = self._with_pending_entry(identity, self._entry_by_id(identity))
+                    if published is not None and self._mem_entries.published.get(identity) is not published:
+                        # A sibling may have committed its queued observation
+                        # between our hot read and the pending-write lookup.
+                        current = self._with_pending_entry(identity, self._entry_by_id(identity))
+                else:
+                    current=self.get_entry(identity)
                 source=current['source'] if current else item['source'].strip()
                 quality=validate_translation(source,item.get('translation',''))
                 if not source or not quality.valid:continue
@@ -280,7 +299,7 @@ class TextRepository(TranslationCache):
                 expected=(expected_versions or {}).get(identity)
                 creating = (create_missing and item.get('id') and expected_versions is not None
                     and identity in expected_versions and expected is None and current is None
-                    and (self.game_id,self.target_lang,identity) not in self._deleted)
+                    and (key not in self._deleted or observed is not None))
                 if creating:
                     # The legacy manual API accepts either an ID or source.
                     # An edit arriving before registration can therefore be
@@ -291,7 +310,7 @@ class TextRepository(TranslationCache):
                 if replace_manual and expected is None:
                     raise EditConflictError('Explicit retranslation requires the selected entry version')
                 if expected_versions is not None and identity in expected_versions:
-                    if not creating and (current is None or self.entry_version(identity)!=expected):
+                    if not creating and (current is None or str(current['_write_version'])!=str(expected)):
                         if replace_manual:
                             raise EditConflictError('This entry has changed; reload before saving')
                         continue
@@ -316,12 +335,18 @@ class TextRepository(TranslationCache):
                     speaker=item.get('speaker',''),character_id=item.get('character_id',''),
                     **{key:value for key,value in item.items() if key not in
                        ('source','translation','entry_type','speaker','character_id','version')})
+                if creating and key in self._deleted:
+                    row['_write_version'] = max(row['_write_version'],self._deleted.pop(key))
                 row.update(translation=quality.text,is_manual=False,updated_at=self._now(),
                     _write_version=self._next_entry_version(row),_replace_manual=replace_manual)
                 if getattr(self,'name_policy',None):row['name_policy']=self.name_policy
                 if row['entry_type']=='interface':
                     for key in ('interface_names_checked','render_example'):
                         if key in item:row[key]=item[key]
+                    # The captured request may have verified content after
+                    # the source-only observation created this row.
+                    if item.get('content_graph') and item.get('translation_policy'):
+                        row.update(content_graph=item['content_graph'],translation_policy=item['translation_policy'])
                 from renpylens_sdk.typography import checked_spans
                 row['style_spans'] = checked_spans(quality.text,item.get('style_spans',[]))
                 speaker = item.get('speaker_translation')
@@ -332,11 +357,15 @@ class TextRepository(TranslationCache):
                 row['version']=str(row['_write_version'])
                 rows.append(row)
             if _background:
-                self._mem_entries.update({row['id']:row for row in rows})
-                for row in rows:
-                    self._persist_async(row)
-                accepted={row['id']:row['translation'] for row in rows}
-                if on_progress and accepted:on_progress({'accepted':accepted})
+                accepted = {}
+                try:
+                    for row in rows:
+                        self._persist_async(row)
+                        self._mem_entries[row['id']] = row
+                        accepted[row['id']] = row['translation']
+                finally:
+                    if on_progress and accepted:
+                        on_progress({'accepted':accepted})
                 return set(accepted)
             # These are complete, quality-checked values whose optimistic
             # versions and SQL write have succeeded. Publish before the durable
@@ -358,11 +387,24 @@ class TextRepository(TranslationCache):
             raise ValueError('Background acceptance cannot replace manual translations')
         return self.commit_machine(items, _background=True, **options)
 
+    @staticmethod
+    def _has_manual_story_overrides(conn, game_id, target_lang):
+        return bool(conn.execute("""SELECT 1 FROM text_entries INDEXED BY text_manual_story
+            WHERE game_id=? AND target_lang=? AND is_manual=1
+            AND json_extract(metadata,'$.story_scope[2]') IS NOT NULL
+            AND json_extract(metadata,'$.story_key') IS NOT NULL
+            AND json_extract(metadata,'$.story_key')<>'' LIMIT 1""", (game_id, target_lang)).fetchone())
+
+    def has_manual_story_overrides(self, game_id, target_lang):
+        with self.query_connection() as conn:
+            return self._has_manual_story_overrides(conn, game_id, target_lang)
+
     def query(self, game_id, target_lang, *, offset=0, limit=200, search="", status="all",
               entry_type=None, association="all"):
         if offset < 0 or not 1 <= limit <= 2000:
             raise ValueError("Invalid page")
-        self.flush()
+        if (game_id, target_lang) == (self.game_id, self.target_lang):
+            self._library_writer.wait_for_local_rows(self, (game_id, target_lang))
         condition = "game_id=? AND target_lang=?"
         args = [game_id, target_lang]
         if entry_type == 'story':
@@ -371,12 +413,20 @@ class TextRepository(TranslationCache):
             condition += " AND entry_type=?"
             args.append(entry_type)
         with self.query_connection() as conn:
-            version = conn.execute('PRAGMA data_version').fetchone()[0]
-            if version != self._query_version:
-                self._query_counts.clear()
-                self._query_ui_aliases.clear()
-                self._query_version = version
-            hidden, interface_names = ("", {}) if entry_type == 'story' or not target_lang else self._query_interface_state(conn, game_id, target_lang)
+            if entry_type != 'interface' and self._has_manual_story_overrides(conn, game_id, target_lang):
+                # Keep the editable row's own id and revision in every workbench filter.
+                condition += """ AND (COALESCE(json_extract(metadata,'$.story_key'),'')='' OR NOT EXISTS (
+                    SELECT 1 FROM text_entries m WHERE m.game_id=text_entries.game_id
+                    AND m.target_lang=text_entries.target_lang AND m.is_manual=1
+                    AND json_extract(m.metadata,'$.story_key')=json_extract(text_entries.metadata,'$.story_key')
+                    AND json_extract(m.metadata,'$.story_scope[2]')=json_extract(text_entries.metadata,'$.story_scope[2]')
+                    AND (text_entries.is_manual=0 OR m.row_version>text_entries.row_version)))"""
+            use_aliases = entry_type != 'story' and bool(target_lang)
+            version = tuple(conn.execute("""SELECT
+                (SELECT revision FROM text_list_revision WHERE game_id=? AND target_lang=?),
+                (SELECT revision FROM render_pack_source WHERE game_id=? AND target_lang=':' AND ?)""",
+                (game_id, target_lang, game_id, use_aliases)).fetchone())
+            hidden, interface_names = self._query_interface_state(conn, game_id, target_lang, version) if use_aliases else ("", {})
             if hidden:
                 condition += " AND id NOT IN (SELECT value FROM json_each(?))"
                 args.append(hidden)
@@ -402,7 +452,7 @@ class TextRepository(TranslationCache):
                 condition += f" AND {translation}=''"
             elif status == 'manual':
                 condition += f" AND {manual}=1"
-            key = (game_id, target_lang, search, status, entry_type, association)
+            key = (game_id, target_lang, version, search, status, entry_type, association)
             count = self._query_counts.get(key)
             if count is None:
                 count = conn.execute(prefix + f"SELECT COUNT(*) FROM {table} WHERE {condition}", args).fetchone()[0]
@@ -430,10 +480,11 @@ class TextRepository(TranslationCache):
             self.characters._rows(conn, game_id), target_lang,
             self.characters._bindings(conn, game_id), internal=True))
 
-    def _query_interface_state(self, conn, game_id, target_lang):
+    def _query_interface_state(self, conn, game_id, target_lang, version):
         scope = game_id,target_lang
-        if scope in self._query_ui_aliases:
-            return self._query_ui_aliases[scope]
+        key = (*scope, version)
+        if key in self._query_ui_aliases:
+            return self._query_ui_aliases[key]
         from core.interface_translation import shared_ui_record, shared_ui_rows
         rows = [self._normalize_entry(row) for row in conn.execute(
             f"SELECT {FIELDS} FROM text_entries WHERE game_id=? AND target_lang=? AND entry_type='interface'",
@@ -458,19 +509,25 @@ class TextRepository(TranslationCache):
                 hidden_ids.append(row['id'])
         hidden = json.dumps(hidden_ids) if hidden_ids else ''
         result = (hidden, associations)
-        self._query_ui_aliases[scope] = result
+        self._query_ui_aliases[key] = result
         if len(self._query_ui_aliases)>32:
             self._query_ui_aliases.popitem(last=False)
         return result
 
     def iter_scope(self, game_id, target_lang):
-        self.flush()
+        self._library_writer.flush(scope=(game_id, target_lang))
         with closing(self._connect()) as conn:
             cursor = conn.execute("SELECT "+FIELDS+" FROM text_entries WHERE game_id=? AND target_lang=? ORDER BY rowid",
                                   (game_id,target_lang))
             while rows := cursor.fetchmany(2000):
                 for row in rows:
                     yield self._normalize_entry(row)
+
+    def story_edits(self):
+        with closing(self._connect()) as conn:
+            for row in conn.execute(f"""SELECT {FIELDS} FROM text_entries WHERE is_manual=1
+                    AND json_extract(metadata,'$.story_key') IS NOT NULL AND json_extract(metadata,'$.story_key')<>''"""):
+                yield self._normalize_entry(row)
 
     def lookup(self, game_id, target_lang, source='', id='', *, for_edit=False):
         with closing(self._connect()) as conn:
@@ -501,8 +558,8 @@ class TextRepository(TranslationCache):
                   expected_name_revision=None, machine=False):
         # A visible automatic version may still be queued. Complete its prior
         # writes before comparing the durable version for a manual edit.
-        self.flush()
-        with self._lock:
+        self._flush_scope(game_id, target_lang, id or None)
+        with self._game_lock(game_id), self._write_lock:
             current=self.lookup(game_id,target_lang,source,id)
             if current is None or current['version']!=str(expected_version):
                 raise EditConflictError('This entry has changed; reload before saving')
@@ -558,8 +615,8 @@ class TextRepository(TranslationCache):
 
     def set_interface_name(self, game_id, target_lang, id, expected_version, character_id,
                            expected_name_revision=None, prefer=None):
-        self.flush()
-        with self._lock:
+        self._flush_scope(game_id, target_lang, id)
+        with self._game_lock(game_id):
             with self._write_lock, closing(self._connect()) as conn, self.characters._profile_write(conn, game_id):
                 conn.execute('BEGIN IMMEDIATE')
                 row = self._lookup_on(conn, game_id, target_lang, id=id)
@@ -589,8 +646,8 @@ class TextRepository(TranslationCache):
             return self._finish_interface_edit(game_id, target_lang, id)
 
     def move_to_names(self, game_id, target_lang, id, expected_version):
-        self.flush()
-        with self._lock:
+        self._flush_scope(game_id, target_lang, id)
+        with self._game_lock(game_id):
             with self._write_lock, closing(self._connect()) as conn, self.characters._profile_write(conn, game_id):
                 conn.execute('BEGIN IMMEDIATE')
                 row = self._lookup_on(conn, game_id, target_lang, id=id)
@@ -629,9 +686,9 @@ class TextRepository(TranslationCache):
         records = [{key: value for key, value in row.items() if key not in
                    ('expected_name_revision', 'keep_source_name')} for row in items]
         self.observe_sources(records, scope=scope, preserve_metadata=True)
-        self.flush()
+        self._flush_scope(game, language)
         seen, changed_names = [], False
-        with self._lock, self._write_lock, closing(self._connect()) as conn, self.characters._profile_write(conn, game):
+        with self.locked(), self._write_lock, closing(self._connect()) as conn, self.characters._profile_write(conn, game):
             if not valid() or scope != self.scope_token():
                 return {'texts': False, 'names': False}
             conn.execute('BEGIN IMMEDIATE')
@@ -675,7 +732,7 @@ class TextRepository(TranslationCache):
                     conn.execute('UPDATE text_entries SET translation=?,updated_at=?,row_version=? '
                                  'WHERE game_id=? AND target_lang=? AND id=?',
                                  (translation, self._now(), self._next_entry_version(current), game, language, current['id']))
-        with self._lock:
+        with self.locked():
             if (game, language) == (self.game_id, self.target_lang):
                 for identity in seen:
                     self._mem_entries.pop(identity, None)
@@ -714,18 +771,29 @@ class TextRepository(TranslationCache):
         return saved
 
     def delete_entry(self, game_id, target_lang, id, expected_version):
-        with self._lock, self._write_lock:
+        with self._game_lock(game_id), self._write_lock:
             current = self._entry_by_id(id) if (game_id, target_lang) == (self.game_id, self.target_lang) else self.lookup(game_id, target_lang, id=id)
             if current is None or current['version'] != str(expected_version):
                 raise EditConflictError('This entry has changed; reload before deleting')
             # Block both queued observations and requests that still carry this ID.
             with closing(self._connect()) as conn, conn:
-                conn.execute('DELETE FROM text_entries WHERE game_id=? AND target_lang=? AND id=?',
-                             (game_id, target_lang, id))
-            self._deleted.add((game_id, target_lang, id))
+                ids = [id]
+                scope = current.get('story_scope') or ()
+                if current.get('is_manual') and current.get('story_key') and len(scope)==4:
+                    ids.extend(row[0] for row in conn.execute("""SELECT id FROM text_entries
+                        WHERE game_id=? AND target_lang=? AND is_manual=1 AND row_version<=?
+                        AND id<>?
+                        AND json_extract(metadata,'$.story_scope[2]')=? AND json_extract(metadata,'$.story_key')=?""",
+                        (game_id,target_lang,int(expected_version),id,scope[2],current['story_key'])))
+                conn.executemany('DELETE FROM text_entries WHERE game_id=? AND target_lang=? AND id=?',
+                                 [(game_id,target_lang,identity) for identity in ids])
+            barrier = max(time.time_ns(),int(expected_version))
+            for identity in ids:
+                self._deleted[game_id,target_lang,identity] = barrier
+                self._deleted_versions[game_id,target_lang,identity] = barrier
             for cache in list(self._siblings):
                 if (cache.game_id, cache.target_lang) == (game_id, target_lang):
-                    revision=cache._mem_entries.revision
-                    cache._mem_entries.pop(id, None)
-                    if revision==cache._mem_entries.revision:cache._mem_entries.touch(id)
-            self._query_counts.clear()
+                    for identity in ids:
+                        revision=cache._mem_entries.revision
+                        cache._mem_entries.pop(identity, None)
+                        if revision==cache._mem_entries.revision:cache._mem_entries.touch(identity)

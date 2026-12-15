@@ -12,7 +12,7 @@ from .typography import checked_spans
 class BatchClient:
     def __init__(self, service, provider_id, config, *, priority='background', purpose='plugin', quota=None, cancel=None):
         self.service, self.cancel, self.closed = service, cancel, False
-        self._collect_name_translations = not config.get('keep_original_names', True)
+        self._collect_name_translations = not config.get('keep_original_names', False)
         self._auto_collect_names = config.get('auto_collect_names', True) and purpose != 'ocr'
         self._entity_protocol=config.get('entity_protocol','legacy') if purpose!='ocr' else 'legacy'
         self.handle = service.call('open', {'provider_id':provider_id, 'config':deepcopy(config),

@@ -251,6 +251,11 @@
     const next=JSON.stringify(units);
     if(force||next!==signature){signature=next;send({type:'presentation_snapshot',version:++version,units});}
   }
+  function singleFace(update) {
+    if(update.single_face)return update.single_face;
+    return (update.fallback_fonts || []).reduce((best,face)=>
+      !best || (face.coverage?.covered_count ?? -1) > (best.coverage?.covered_count ?? -1) ? face : best,null);
+  }
   function render(record,unit) {
     if(!record.original){flush();record.original=record.bitmap.bits.readByteArray(record.bitmap.length);}
     const text=Memory.allocUtf16String(unit.translation),wordCount=unit.translation.length;
@@ -269,8 +274,8 @@
           record.revision=++serial;
         }
       }
-      if(unit.fallback_fonts?.length) {
-        const fallback=unit.fallback_fonts[0];
+      const fallback=unit.single_face;
+      if(fallback) {
         if(!fonts.has(fallback.path)) {
           const path=Memory.allocUtf16String(fallback.path);
           if(!addFont(path,0x10,ptr(0)))throw Error('Unable to load the game display font');
@@ -310,7 +315,7 @@
   }
   function command(message) {
     let error='';
-    const applied=[];
+    const applied=[], gaps={};
     try {
       if(message.action==='mode') {
         if(message.mode!=='overlay'&&message.mode!=='embedded')throw Error('Unknown presentation mode');
@@ -327,20 +332,23 @@
       }
       else if(message.action==='apply'&&enabled) {
         snapshot();
-        for(const unit of message.units||[]) {
+        for(const update of message.units||[]) {
+          const unit={...update,single_face:singleFace(update)};
           if(typeof unit.id==='string'&&unit.id.startsWith('retouch-history/')) {
-            if(history?.apply(unit))applied.push(unit.id);
-            continue;
+            if(!history?.apply(unit))continue;
+          } else {
+            const record=Array.from(areas.values()).find(r=>r.id===unit.id);
+            if(!record||record.revision!==unit.revision||record.source!==unit.source||!valid(record))continue;
+            render(record,unit);
           }
-          const record=Array.from(areas.values()).find(r=>r.id===unit.id);
-          if(record&&record.revision===unit.revision&&record.source===unit.source&&valid(record)) {
-            render(record,unit);applied.push(unit.id);
-          }
+          applied.push(unit.id);
+          const missing=(unit.single_face?.coverage || unit.coverage)?.missing_chars;
+          if(missing?.length)gaps[unit.id]=missing;
         }
       }
     } catch(e){error=String(e);}
     send({type:'presentation_result',request_id:message.request_id,mode:enabled?'embedded':'overlay',error,
-      ...(message.action==='apply'?{applied_unit_ids:applied}:{})});
+      ...(message.action==='apply'?{applied_unit_ids:applied,font_gaps:gaps}:{})});
   }
   function schedule(fn) {
     return new Promise((resolve,reject)=>{tasks.push({fn,resolve,reject});post(main,0,ptr(0),ptr(0));});

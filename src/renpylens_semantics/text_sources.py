@@ -108,7 +108,7 @@ def say_segment(renpy, statement, clean, displayed=None, styled=None):
         # An unsupported filter or custom character changed the actual content.
         # Keep that content rather than reusing a translation for different words.
         source, prefix, suffix = displayed, "", ""
-    styled_source = styled(filtered) if styled and getattr(renpy,'_renpylens_fonts_enabled',False) else filtered
+    styled_source = styled(filtered) if styled and ('{' in filtered or getattr(renpy, '_renpylens_fonts_enabled', False)) else filtered
     styled_line = properties.get("what_prefix", "") + filtered + properties.get("what_suffix", "")
     result = {"source": source, "what": source, "display_text": displayed,
             "display_prefix": prefix, "display_suffix": suffix,
@@ -117,7 +117,7 @@ def say_segment(renpy, statement, clean, displayed=None, styled=None):
         from .typography import capture
         result['typography'] = capture(renpy,styled_source,source,statement)
     from .text_markup import capture_ranges
-    typography=capture_ranges(filtered,source,result.get('typography',{}))
+    typography=capture_ranges(styled_source,source,result.get('typography',{}))
     if typography:
         result['typography']=typography
     return result

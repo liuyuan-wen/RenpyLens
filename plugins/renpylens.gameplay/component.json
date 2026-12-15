@@ -25,7 +25,8 @@
     "session.exited",
     "overlay.connection",
     "services.providers_changed",
-    "translation.index_changed"
+    "translation.index_changed",
+    "translation.daily_quota.changed"
   ],
   "events": {
     "session.selected": {
@@ -195,7 +196,8 @@
   },
   "optional_requires": [
     "builtin.channel",
-    "translation.prefetch"
+    "translation.prefetch",
+    "translation"
   ],
   "category": "core",
   "management_group": "basic",

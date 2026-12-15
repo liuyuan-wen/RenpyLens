@@ -28,7 +28,11 @@ def activate(context, host):
     session = live = None
     session_port = SessionClient(context)
     live_port = LiveClient(context)
-    publish = host.publish or (lambda *_:None)
+    def publish(name, payload):
+        if name == 'game_connection':
+            context.emit('session.overlay_context', {})
+        if host.publish:
+            host.publish(name, payload)
     def emit(name, payload=None): return context.emit(name,payload or {})
     def status(key, **params): emit('session.status',{'key':key,'params':params})
     selected_session = context.runtime.selected['session'] == context.id
@@ -36,7 +40,7 @@ def activate(context, host):
     packs = None
     runtime_story = None
     if selected_session and selected_live:
-        from core.runtime_story import POLICY_FIELDS, RuntimeStory
+        from core.runtime_story import RuntimeStory
         runtime_story = RuntimeStory(host.registry.config_dir / 'story-runtime')
         def available():
             if context.runtime.selected.get('presentation.embedded') != 'renpylens-embedded.mode':
@@ -47,16 +51,37 @@ def activate(context, host):
                 return False
             return True
         runtime_story.authorize = available
+        from plugin_runtime.native_guests import selected_guest_sources
+        runtime_story.deployment_roots = lambda:selected_guest_sources(host.registry, context.runtime)
         context.defer(runtime_story.close)
 
-    def prepare_renpy_render(graph):
+    def prepare_renpy_render(graph, *, launch=False):
         if packs is None or context.runtime.selected.get('presentation.embedded')!='renpylens-embedded.mode':
             return None
         context.runtime.authorize_feature('presentation.embedded','refresh',{})
+        return packs.for_launch(graph) if launch else packs.prepare(graph)
+
+    def prepare_content_graph(game):
+        return live.prepare_content_graph(game) if live is not None else None
+
+    def prepare_rpgmaker_render(game, graph):
+        if (packs is None or live is None or game is None
+                or settings.values.get('translation_presentation_modes', {}).get(game.cache_id) != 'embedded'
+                or context.runtime.selected.get('presentation.embedded') != 'renpylens-embedded.mode'):
+            return None
+        try:
+            context.runtime.authorize_feature('presentation.embedded', 'refresh', {})
+        except ServiceError:
+            return None
+        if not live.prepare_content_graph(game):
+            return None
         return packs.prepare(graph)
 
     if selected_session:
         state = GameState()
+        # The co-located translation service reads scalar session witnesses on
+        # its streaming path. Split providers keep the normal JSON port.
+        session_port.state.bind_local(state)
         plus_job = None
 
         def schedule_auto_plus():
@@ -74,6 +99,8 @@ def activate(context, host):
             show_overlay=lambda:emit('session.overlay'),sync_overlay=lambda:emit('session.overlay_context'),
             handle_message=lambda value:emit('session.message',{'message':value}),
             prepare_translation=lambda:ensure_builtin_access(settings,status),prepare_renpy_render=prepare_renpy_render,
+            prepare_renpy_launch=lambda graph:prepare_renpy_render(graph,launch=True),
+            prepare_content_graph=prepare_content_graph,prepare_rpgmaker_render=prepare_rpgmaker_render,
             engines=engines,cancelled=context.scope.cancelled,runtime_story=runtime_story,on_game_opened=schedule_auto_plus)
         context.defer(lambda:session.close(preserve_hook=host.preserve_hook))
         prefetch_deployment = None
@@ -99,6 +126,8 @@ def activate(context, host):
         def prefetch(params):
             nonlocal prefetch_deployment
             game = state.target
+            if game and game.engine == 'flash_avm1' and session.server:
+                session.server.protocol.invalidate_flash_forecast()
             if params['operation'] == 'configure':
                 factory = engines.adapter(game.engine).prefetch_provider if game else None
                 session.server.protocol.flash_prefetch_provider = factory(game,lambda:settings.values.get('prefetch_count',10)) if factory else None
@@ -132,11 +161,12 @@ def activate(context, host):
             'games.disconnect':lambda p:session.disconnect_game(**p),
             'games.attach':lambda p:session.attach_process(p['pid']), 'games.pick_window':lambda p:session.pick_window(),
             'games.cancel_window_pick':lambda p:session.cancel_window_pick(), 'games.install_bridge':lambda p:session.install_bridge(),
-            'games.uninstall_bridge':lambda p:session.uninstall_bridge(),
+            'games.uninstall_bridge':lambda p:session.uninstall_bridge(**p),
             'restart_server':lambda p:session.restart_server(p['port']),
             'start_bridge':lambda p:session.start_bridge(**p),'close_bridge':lambda p:session.close_bridge(),
             'track_playtime':lambda p:session.track_playtime(), 'is_running':lambda p:session.is_running(p['executable']),
             'check_uninstall_target':lambda p:session.check_uninstall_target(target(p['target'])),
+            'check_uninstall_targets':lambda p:session.check_uninstall_targets([target(v) for v in p['targets']]),
             'uninstall_target':lambda p:session.uninstall_target(target(p['target'])),
             'expected_session':lambda p:session.server.protocol.set_expected_session(p['session_id']),
             'control':lambda p:session.send_control(p['command'],p['payload'])})
@@ -151,18 +181,27 @@ def activate(context, host):
             prefetch_service=context.require('translation.prefetch'),current_text_event=lambda text:emit('session.text',text),
             basic_prefetch=True)
         live.runtime_story=runtime_story
+        if runtime_story:
+            runtime_story.branch_epoch = lambda:live.branch_cache_epoch
         live.visible_interfaces.runtime_story=runtime_story
         host.components['translation']=live
+        from core.builtin_access import watch_daily_quota
+        watch_daily_quota(context,live.set_daily_quota)
         from core.startup_render_pack import StartupRenderPacks
         packs=StartupRenderPacks(live,settings.values,lambda: host.registry.config_dir/'render-packs')
         if session is not None:
             live.visible_watermark=lambda:session.server.protocol.visible_page
+            live.has_seen_live_page=lambda sid,key:session.server.has_seen_live_page(sid,key)
+            session.on_story_verified = live.replay_story_page
             session.server.on_visible_pack_page=live.on_fast_current_received
         def prefetch_provider_changed(payload):
             if payload['service'] == 'translation.prefetch':
                 live.sync_prefetch_settings(provider_changed=True)
         context.subscribe('services.providers_changed', prefetch_provider_changed)
         context.subscribe('overlay.connection',lambda value:setattr(live,'subtitle_connected',value['connected']))
+        # Archive workers use the live plugin's service credentials. Fence
+        # accepted writes while those credentials and the store are still live.
+        context.before_stop(live.drain_history)
         context.defer(live.close)
         def live_snapshot(_):
             return {name:getattr(live,name) for name in LiveClient.fields if name != 'foreground_pending'} | {
@@ -182,7 +221,9 @@ def activate(context, host):
             import json
             from renpylens_semantics.render_pack import STABLE
             snapshot=live.render_cache_snapshot(known_revision=params.get('known_revision'),copy_result=False)
-            result={key:value for key,value in snapshot.items() if key not in ('coverage','labels')}
+            allowed=('ready','revision','game_id','target_lang','graph_id','units','delta','removed',
+                     'persistent_scope','render_scope_epoch')
+            result={key:snapshot[key] for key in allowed if key in snapshot}
             game = session.state.target if session is not None else session_port.state.target
             if result['ready'] and 'labels' in snapshot and game and game.engine == 'renpy':
                 result['units'] = [*result['units'], dict(visit=STABLE,role='pack_meta',binding={},
@@ -220,44 +261,92 @@ def activate(context, host):
             'foreground':lambda p:live.acquire_foreground_job() if p['acquire'] else live.release_foreground_job()})
 
     def select_scope(payload):
-        game = session_port.state.target
-        if game and cache.game_id != game.cache_id:
-            cache.set_game(game.exe_path,game_id=game.cache_id,register=False)
+        if cache.game_id != payload['game_id']:
+            cache.bind_session(payload['game_id'], preload=True)
     context.subscribe('session.selected',select_scope)
     context.subscribe('session.invalidating',lambda _:cache.invalidate())
     if live: context.subscribe('session.message',lambda p:live.on_hook_message_received(p['message']))
+    def revoke_rpgmaker_mirror(manual):
+        if not (session and live and session.state.target and session.state.target.engine in ('rpgmaker_mv', 'rpgmaker_mz')):
+            return
+        with live._render_projection_lock:
+            epoch = live._render_mirror_epoch = getattr(live, '_render_mirror_epoch', 0) + 1
+        session.rpgmaker_render_scope = epoch, settings.values['target_lang']
+        session.send_control('presentation', dict(action='history_clear',manual=manual,
+            render_scope_epoch=epoch,target_lang=settings.values['target_lang'],
+            session_id=session.state.session_id,graph_id=session.state.graph_id))
     if live:
         def sync_index_edit(payload):
-            if not runtime_story:
-                return
             if 'game_ids' in payload:
                 games, language = payload['game_ids'], payload['target_lang']
-                current = cache.game_id in games and language in (None,settings.values['target_lang'])
+                current = (cache.game_id in games and language in (None,settings.values['target_lang'])
+                           and (payload['machine'] or payload['manual']))
                 if current:
                     with live._publication_lock:
                         live.reset_branch_prefetch(discard_results=True, reset_event_order=False)
                         visible = live.visible_dialogue
                         for request in set(visible.requests.values()):
-                            visible.release(request)
-                        visible.current = None
-                        visible.results.clear()
-                runtime_story.remove_translations(games,language,machine=payload['machine'],manual=payload['manual'])
-                if current and session:
+                            visible.cancel_request(request, 'scope_reset')
+                        live.clear_current_text()
+                        for item in (live.current_dialogue_item, *live.current_choice_items):
+                            if item:
+                                item.pop('resolved_translation', None)
+                                item.pop('manual_speaker', None)
+                if runtime_story:
+                    runtime_story.remove_translations(games,language,machine=payload['machine'],
+                                                      manual=payload['manual'],names=payload.get('names',False))
+                names_current = payload.get('names') and cache.game_id in games
+                if names_current:
+                    # The repository emits one scoped UI invalidation after this callback.
+                    live.interface_names_changed(cache.game_id, notify=False)
+                if session and (current or names_current):
+                    if current:
+                        revoke_rpgmaker_mirror(payload['manual'])
                     jobs.submit(session.update_story_scope)
+                return
+            if not runtime_story:
                 return
             game, language = payload['game_id'], payload['target_lang']
             row = payload['row']
+            binding = row.get('history_binding')
+            if (session and binding and cache.game_id==game and settings.values['target_lang']==language
+                    and session.state.session_id==binding['session_id'] and session.state.graph_id==binding['graph_id']):
+                from core.render_pack_compiler import display_text
+                session.send_control('presentation', dict(binding,action='history_edit',version=row['version'],
+                    translation='' if payload['removed'] else display_text(row['translation'],row)))
             if not payload['removed']:
                 runtime_story.edit(game,language,row,settings.values)
                 jobs.submit(live.visible_dialogue.refresh_edits)
+                if session and row.get('story_key') and runtime_story.scope(settings.values)[:3] == tuple(row['story_scope'][:3]):
+                    jobs.submit(session.update_story_scope)
             else:
                 runtime_story.remove_edit(game,language,row,settings.values)
                 with live._publication_lock:
-                    key = live.visible_dialogue.scope(),row['id']
-                    live.visible_dialogue.results.pop(key,None)
-                    pending=live.visible_dialogue.requests.get(key)
-                    if pending:
-                        live.visible_dialogue.release(pending)
+                    visible = live.visible_dialogue
+                    ids = {row['id']}
+                    if row.get('story_key') and runtime_story.active:
+                        from renpylens_semantics.story_identity import translation_id
+                        active = runtime_story.scope(settings.values)
+                        if tuple(row['story_scope'][:3]) == active[:3]:
+                            ids.add(translation_id(active,row['story_key']))
+                            current = visible.scope()
+                            ids.update(identity for (scope,identity),result in visible.results.items()
+                                       if scope == current and result.get('id') == row['id'])
+                    for identity in ids:
+                        key = visible.scope(),identity
+                        visible.results.pop(key,None)
+                        pending=visible.requests.get(key)
+                        if pending:
+                            visible.cancel_request(pending)
+                    if visible.current:
+                        for item in visible.current[2]:
+                            if item['id'] in ids or item.get('resolved_entry') in ids:
+                                item.update(resolved_entry='',resolved_translation='')
+                            if (row.get('story_slot')=='speaker' and item.get('story_key')==row.get('story_parent')
+                                    and item['story_scope'][:3]==row['story_scope'][:3]):
+                                item.pop('manual_speaker',None)
+                                visible.results.pop((visible.scope(),item['id']),None)
+                        visible.paint()
                 if session:
                     jobs.submit(session.update_story_scope)
         context.subscribe('translation.index_changed',sync_index_edit)
@@ -266,13 +355,30 @@ def activate(context, host):
             live.reset_dialogue_history()
             live.last_displayed_data = {}
             live.formatted_overlay_runs = ('', [])
-        context.subscribe('session.exited',clear_display)
+        def game_exited(event):
+            # The next process can reuse the completed online projection.
+            # clear_display retires its references, so checkpoint first.
+            try:
+                live.drain_history()
+                if packs and live.render_content_metadata() and live.latest_hook_graph:
+                    if live.render_cache_snapshot(prepare_only=True):
+                        packs.persist_current()
+            finally:
+                clear_display(event)
+        context.subscribe('session.exited',game_exited)
         context.subscribe('session.invalidating',clear_display)
+    from core.runtime_story import translation_policy
+    request_scope = settings.values['target_lang'], translation_policy(settings.values)
     def changed(fields):
-        story_scope_changed = runtime_story and set(fields).intersection(('target_lang', *POLICY_FIELDS))
+        nonlocal request_scope
+        current = settings.values['target_lang'], translation_policy(settings.values)
+        story_scope_changed = current != request_scope
+        request_scope = current
         if 'target_lang' in fields:
             cache.invalidate()
             cache.set_target_language(settings.values['target_lang'])
+        if session and story_scope_changed:
+            revoke_rpgmaker_mirror('target_lang' in fields)
         if session:
             if 'socket_port' in fields: session.restart_server(settings.values['socket_port'])
         if live:

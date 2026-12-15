@@ -30,6 +30,7 @@ class PluginProcess:
         self.peer = None
         self._connection = None
         self._call_lock = threading.Lock()
+        self._read_slots = threading.BoundedSemaphore(2)
         self._lifecycle_lock = threading.RLock()
         self._closed = False
         self._failure_reported = False
@@ -50,7 +51,7 @@ class PluginProcess:
         if self.on_failure:
             self.on_failure(error)
 
-    def _start(self):
+    def _start(self, cancel=None):
         with self._lifecycle_lock:
             if self._closed:
                 raise PluginError("Plugin worker has been stopped; reload the engine to restart it")
@@ -79,6 +80,8 @@ class PluginProcess:
                     thread.start()
             deadline = time.monotonic() + 15
             while True:
+                if cancel is not None and cancel.is_set():
+                    raise PluginCancelled("Plugin startup was cancelled")
                 if self._closed or self.process.poll() is not None:
                     raise PluginError("Plugin worker exited during startup")
                 if time.monotonic() >= deadline:
@@ -120,21 +123,34 @@ class PluginProcess:
             listener.close()
 
     @contextmanager
-    def operation(self, cancel, timeout, *, before_send=None):
-        deadline = time.monotonic() + timeout if timeout is not None else None
-        while not self._call_lock.acquire(timeout=.05):
-            if self.closed or cancel is not None and cancel.is_set():
-                raise PluginCancelled('Plugin operation cancelled while queued')
-            if before_send is not None:
-                before_send()
-            if deadline is not None and time.monotonic() >= deadline:
-                raise TimeoutError('Plugin operation timed out while queued')
+    def operation(self, cancel, timeout, *, before_send=None, read=False, rpc_method=None):
+        started = time.monotonic()
+        deadline = started + timeout if timeout is not None else None
+        acquired = None
+        lane = self._read_slots if read else self._call_lock
         try:
+            while not lane.acquire(timeout=.05):
+                if self.closed or cancel is not None and cancel.is_set():
+                    raise PluginCancelled('Plugin operation cancelled while queued')
+                if before_send is not None:
+                    before_send()
+                if deadline is not None and time.monotonic() >= deadline:
+                    raise TimeoutError('Plugin operation timed out while queued')
+            acquired = time.monotonic()
             if cancel is not None and cancel.is_set():
                 raise PluginCancelled('Plugin operation cancelled')
             yield None if deadline is None else max(0, deadline - time.monotonic())
         finally:
-            self._call_lock.release()
+            finished = time.monotonic()
+            if acquired is not None:
+                lane.release()
+            # DevelopmentServer subscribes to plugin diagnostics. These spans
+            # are private host journal records, outside that subscription.
+            if finished-started >= .05 and self.journal.sink:
+                self.journal.sink.emit('plugins', 'plugin.rpc_timing',
+                    plugin_id=self.manifest.id, rpc_method=rpc_method, rpc_lane='read' if read else 'serial',
+                    rpc_lock_wait_ms=round(((acquired or finished)-started)*1000),
+                    rpc_exec_ms=round((finished-acquired)*1000) if acquired is not None else 0)
 
     def call(self, method, params, *, timeout=None, cancel=None, on_progress=None, before_send=None):
         callback_error = None
@@ -144,10 +160,15 @@ class PluginProcess:
             except Exception as error:
                 callback_error = error
                 raise
-        with self.operation(cancel, timeout, before_send=before_send) as remaining:
+        read = method in ('service.read', 'service.poll_builtin')
+        rpc_method = (params['service'] + '.' + params['method']
+                      if method in ('service', 'service.read', 'service.poll_builtin')
+                      and isinstance(params.get('service'), str) and isinstance(params.get('method'), str) else method)
+        with self.operation(cancel, timeout, before_send=before_send, read=read, rpc_method=rpc_method) as remaining:
             if before_send is not None:
                 before_send()
-            self._start()
+            if not read:
+                self._start(cancel)
             try:
                 if method == "command":
                     self.journal.emit("plugins", "plugin.command_started", plugin_id=self.manifest.id, command_id=params["command_id"])

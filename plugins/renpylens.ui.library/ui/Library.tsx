@@ -1,5 +1,6 @@
 import { PluginActions, PluginSections } from "../../../desktop/src/features/plugin-contributions";
 import LibraryCover from "../../../desktop/src/components/LibraryCover";
+import { PageNavigation } from "../../../desktop/src/components/PageNavigation";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
@@ -28,6 +29,7 @@ import { useShortcutHandlers, useShortcutTitle } from "../../../desktop/src/shor
 import type { LibraryGame, LibraryAddResult, LibraryScan } from "../../../desktop/src/domain";
 import LibraryScanDialog from "../../../desktop/src/components/LibraryScanDialog";
 import DeleteGameDialog from "../../../desktop/src/components/DeleteGameDialog";
+import { useGameCleanup } from "../../../desktop/src/features/game-cleanup";
 import GameDetailsPage from "../../../desktop/src/pages/GameDetails";
 import type { LibraryWork, MediaImage } from "../../../packages/protocol";
 import {
@@ -45,6 +47,8 @@ import {
 } from "../../../desktop/src/ui";
 
 export type LibraryDropHandler = (paths: string[]) => Promise<void>;
+
+const PAGE_SIZE = 50;
 
 const ENGINE_NAMES: Record<string, string> = {
   renpy: "Ren’Py",
@@ -109,7 +113,9 @@ export default function Library({
   const [engine, setEngine] = useState("");
   const [favoritesOnly, setFavoritesOnly] = useState(false);
   const [sort, setSort] = useState("recent");
+  const [page, setPage] = useState(0);
   const [busy, setBusy] = useState(false);
+  const cleanup = useGameCleanup();
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const favorites = useWorkFavorite((message) => {
@@ -216,7 +222,7 @@ export default function Library({
   const nameOfEngine = (value: string) =>
     ENGINE_NAMES[value] || value || t("library.engine_unknown");
   const term = search.trim().toLocaleLowerCase();
-  const visible = all
+  const filtered = all
     .filter(
       (game) =>
         (!engine || engineGroup(game.engine) === engine) &&
@@ -235,6 +241,12 @@ export default function Library({
         Number(b.favorite) - Number(a.favorite) ||
         a.title.localeCompare(b.title, data?.locale.replace("_", "-")),
     );
+  const pageCount = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+  const currentPage = Math.min(page, pageCount - 1);
+  const visible = filtered.slice(currentPage * PAGE_SIZE, (currentPage + 1) * PAGE_SIZE);
+  useEffect(() => {
+    if (page !== currentPage) setPage(currentPage);
+  }, [page, currentPage]);
   const mediaOrder = JSON.stringify([...new Set(visible.flatMap((game) => [
     game.cover_game_id || game.game_id,
     game.game_id,
@@ -263,6 +275,11 @@ export default function Library({
   const itemsElement = useRef<HTMLDivElement>(null);
   const [itemsOffset, setItemsOffset] = useState(0);
   const [focusedWork, setFocusedWork] = useState("");
+  useLayoutEffect(() => {
+    if (listElement.current) listElement.current.scrollTop = 0;
+    listScroll.current = 0;
+    setFocusedWork("");
+  }, [currentPage, search, engine, favoritesOnly, sort]);
   const virtualized = layout === "list" && visible.length > 40;
   const focusedIndex = Math.max(0, visible.findIndex(game => game.work_id === focusedWork));
   const virtual = useVirtualizer({
@@ -539,7 +556,10 @@ export default function Library({
               aria-label={t("library.search")}
               placeholder={t("library.search")}
               value={search}
-              onChange={(event) => setSearch(event.target.value)}
+              onChange={(event) => {
+                setSearch(event.target.value);
+                setPage(0);
+              }}
             />
           </div>
           <div className="library-select-field">
@@ -548,7 +568,10 @@ export default function Library({
               id={engineFilterId}
               label={t("library.filter")}
               value={engine}
-              onChange={setEngine}
+              onChange={(value) => {
+                setEngine(value);
+                setPage(0);
+              }}
               options={[
                 { value: "", label: t("library.all_engines") },
                 ...engines.filter(Boolean).map((value) => ({
@@ -564,7 +587,10 @@ export default function Library({
               id={sortId}
               label={t("library.sort")}
               value={sort}
-              onChange={setSort}
+              onChange={(value) => {
+                setSort(value);
+                setPage(0);
+              }}
               options={[
                 { value: "recent", label: t("library.sort_recent") },
                 { value: "added", label: t("library.sort_added") },
@@ -576,7 +602,10 @@ export default function Library({
             className="library-favorites-filter"
             title={t("library.favorites_only")}
             aria-pressed={favoritesOnly}
-            onClick={() => setFavoritesOnly((value) => !value)}
+            onClick={() => {
+              setFavoritesOnly((value) => !value);
+              setPage(0);
+            }}
           >
             <Heart size={14} fill={favoritesOnly ? "currentColor" : "none"} />
             <span>{t("library.favorites_only")}</span>
@@ -646,7 +675,14 @@ export default function Library({
           </div>
         )}
         {all.length > 0 && (
-          <div className="library-footer">
+          <div className="pagination library-footer">
+            <PageNavigation
+              canGoBack={currentPage > 0}
+              canGoForward={currentPage + 1 < pageCount}
+              onMove={(direction) => setPage(currentPage + direction)}
+            >
+              {filtered.length} · {currentPage + 1}/{pageCount}
+            </PageNavigation>
             <Button
               variant="danger"
               disabled={busy}
@@ -729,26 +765,26 @@ export default function Library({
             playerRecords
             name={deleting?.title}
             count={deletingAll ? all.length : undefined}
-            busy={busy}
+            busy={busy || cleanup.feedback.busy}
             error={error}
+            feedback={cleanup.feedback}
+            onStop={cleanup.stopAfterCurrent}
             onClose={() => {
+              cleanup.reset();
               setDeleting(null);
               setDeletingAll(false);
             }}
             onConfirm={(options) =>
               void run(async () => {
                 if (deletingAll) {
-                  for (const work of all)
-                    await call("games.works.delete", {
-                      work_id: work.work_id,
-                      ...options,
-                    });
+                  const done = await cleanup.execute(all.map((work) => ({
+                    method: "games.works.delete", params: { work_id: work.work_id },
+                  })), options);
                   query.removeQueries({ queryKey: ["game-cover"] });
+                  if (!done) return;
                 } else {
-                  await call("games.works.delete", {
-                    work_id: deleting!.work_id,
-                    ...options,
-                  });
+                  if (!(await cleanup.execute([{ method: "games.works.delete",
+                    params: { work_id: deleting!.work_id } }], options))) return;
                   query.removeQueries({
                     queryKey: ["game-cover", deleting!.game_id],
                   });

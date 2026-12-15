@@ -6,8 +6,8 @@ from renpylens_sdk.story import choice_path, same_position, context_line
 
 
 def sizes(params):
-    batch = max(3, int(params.get('count', 10)))
-    return {'batch': batch, 'lookahead': 2 * batch - 1}
+    scan = max(0, int(params.get('count', 10)))
+    return {'batch': min(20, scan), 'lookahead': max(0, 2 * scan - 1)}
 
 
 def preceding_dialogue(items, history, routes, count):
@@ -43,27 +43,28 @@ def histories(params):
 
 
 def linear_plan(params):
-    items = params['items']
+    items = {}
+    for row in params['items']:
+        if str(row.get('source') or row.get('what') or row.get('display_text') or '').strip():
+            items.setdefault(row['id'], row)
+    distinct = list(items.values())
     target = sizes(params)['batch']
     cached = set(params['cached'])
     cached_ahead = 0
-    for item in items:
-        text = str(item.get('source') or item.get('what') or item.get('display_text') or '').strip()
-        if text and item['id'] in cached:
-            cached_ahead += 1
-        else:
+    for row in distinct:
+        if row['id'] not in cached:
             break
-    batch, capacity = [], 0
-    if cached_ahead < target:
-        batch = [dict(item) for item in items[cached_ahead:cached_ahead + target]
-                 if str(item.get('what') or '').strip()]
-        if any(item.get('id') in params['inflight'] for item in batch):
-            batch = []
-        elif len(batch) < target and cached_ahead + len(batch) >= len(items):
-            if params['menu_id'] and params['branch_menu_id'] != params['menu_id']:
-                batch = []
-            else:
-                capacity = target - len(batch)
+        cached_ahead += 1
+    window = [row for row in distinct[cached_ahead:] if row['id'] not in cached][:target] if cached_ahead < target else []
+    batch = []
+    inflight = set(params['inflight'])
+    for row in window:
+        if row['id'] in inflight:
+            break
+        batch.append(row)
+    capacity = max(0, target - len(distinct))
+    if params['menu_id'] and params['branch_menu_id'] != params['menu_id']:
+        capacity = 0
     return {'cached_ahead': cached_ahead, 'items': batch, 'branch_capacity': capacity}
 
 
@@ -75,7 +76,7 @@ def branch_rows(params):
     selected = params['selected']
     branches = [deepcopy(branch) for branch in snapshot.get('branches', [])
                 if selected is None or int(branch.get('choice_index', -1)) == selected]
-    if not branches or any(not branch.get('complete', True) for branch in branches):
+    if not branches:
         return {'choices': [], 'branches': []}
     choices = []
     if selected is None:
@@ -92,37 +93,41 @@ def branch_plan(params):
     if capacity <= 0:
         return []
     cached = set(params['cached'])
-    first = next((index for index, row in enumerate(choices) if row['id'] not in cached), len(choices))
-    planned = list(choices[first:first + capacity])
-    if len(planned) >= capacity:
-        return planned
-    target = sizes(params)['batch']
-    states = []
-    for branch in branches:
-        items, count = branch['items'], 0
-        for row in items:
-            if row['id'] not in cached:
-                break
-            count += 1
-        if count < target and (count < len(items) or not branch.get('complete', True)):
-            states.append((items, count))
-    for index, (items, count) in enumerate(states):
-        slots = capacity - len(planned)
-        if slots <= 0:
-            break
-        wanted = slots if index == len(states) - 1 else min(slots, target - count)
-        planned.extend(dict(row) for row in items[count:count + wanted])
-    if any(row.get('id') in params['inflight'] for row in planned):
-        return []
-    order = {branch['choice_index']: index for index, branch in enumerate(branches)}
-    return sorted(planned, key=lambda row: (order[row['choice_path'][0][1]], choice_path(row)))
+    inflight = set(params['inflight'])
+    seen, planned = set(), []
+    def reserve(row, blocked=False):
+        key = row['id']
+        if len(seen) < capacity and key not in seen:
+            seen.add(key)
+            if not blocked and key not in cached and key not in inflight:
+                planned.append(row)
+    for row in choices:
+        reserve(row)
+    choice_count = len(planned)
+    # Allocate by depth before grouping for transport. Descendants of a
+    # nested menu compete only after the immediate branch prefixes.
+    for nested in (False, True):
+        routes = [[row for row in branch['items'] if (len(choice_path(row)) > 1) == nested]
+                  for branch in branches]
+        blocked_paths = set()
+        for depth in range(max(map(len, routes), default=0)):
+            for route in routes:
+                if depth >= len(route) or len(seen) >= capacity:
+                    continue
+                row = route[depth]
+                path = tuple(map(tuple, row.get('choice_path', ())))
+                reserve(row, path in blocked_paths)
+                if row['id'] in inflight:
+                    blocked_paths.add(path)
+    return planned[:choice_count] + sorted(planned[choice_count:], key=choice_path)
 
 
 def plan(params):
     linear = linear_plan(params)
     if linear['branch_capacity']:
         linear['items'].extend(branch_plan({**params, 'capacity': linear['branch_capacity']}))
-    return {'revision': params['revision'], 'cached_ahead': linear['cached_ahead'], 'items': linear['items']}
+    distinct = {row['id']: row for row in linear['items']}
+    return {'revision': params['revision'], 'cached_ahead': linear['cached_ahead'], 'items': list(distinct.values())}
 
 
 def groups(params):
@@ -155,7 +160,7 @@ def groups(params):
 
 
 def first_batch(params):
-    capacity = max(0, 3 - params['occupied']) if 'occupied' in params else params['count']
+    capacity = min(sizes(params)['batch'], max(0, 3 - params['occupied'])) if 'occupied' in params else sizes(params)['batch']
     result = []
     for row in params['items']:
         if len(result) >= capacity:
@@ -328,5 +333,5 @@ def execution_plan(params):
 
 
 def completion(params):
-    return bool(params['outcome'] in ('committed', 'cancelled') and not params['closing']
+    return bool(params['outcome'] in ('committed', 'cancelled', 'failed', 'empty') and not params['closing']
                 and not params['foreground_pending'])

@@ -104,6 +104,18 @@ def process_executable_path(pid: int) -> str:
 def process_ancestry(pid: int) -> set[int]:
     if pid <= 0:
         return set()
+    if os.name == 'nt':
+        # Windows retains a child's creator PID after its launcher exits.
+        # psutil.parents() omits that exited launcher, breaking game handshakes.
+        parents = {entry.pid: entry.ppid for entry in process_entries()}
+        ancestors = {pid}
+        while pid in parents:
+            parent = parents[pid]
+            if parent <= 0 or parent in ancestors:
+                break
+            ancestors.add(parent)
+            pid = parent
+        return ancestors
     try:
         return {pid, *(parent.pid for parent in psutil.Process(pid).parents() if parent.pid > 0)}
     except (psutil.NoSuchProcess, psutil.AccessDenied):

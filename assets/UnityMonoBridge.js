@@ -9,7 +9,7 @@ function startUnityBridge() {
         snapshotConfirmation = generation; snapshotNeeded = true;
     });
     let loaded = false, hooked = false, error = "", api = null, monoModule = null;
-    let legacyEntry = null, discovering = false;
+    let legacyEntry = null, discovering = false, stopped = false;
     let attempts = 0, snapshotNeeded = true, runtimeDomain = null, snapshots = 0, nextSnapshot = 0;
     let naninovelActive = false, lastNaninovelVisit = "", lastNativeSignature = "";
     let narrativeEpoch = 0, backlogAligned = false, backlogSerial = 0;
@@ -23,6 +23,7 @@ function startUnityBridge() {
     const hookNames = [];
     const installed = new Set(), images = new Map(), names = new Map(), methods = new Map(), classes = new Map();
     const scopes = new Map();
+    const objectSets = new Map(), hookedTextTypes = new Set();
     let presentation = null;
     let chatTypes = null, chatPage = null, chatVisit = 0, chatEpoch = 0;
     let advPage = null, advLayout = null, advSeen = 0, nextAdvRead = 0, advForecastLimit = -1;
@@ -477,15 +478,58 @@ function startUnityBridge() {
     }
     function objects(klass) {
         if (klass.isNull()) return [];
-        const resources = getClass("UnityEngine.CoreModule", "UnityEngine", "Resources");
-        const target = method(resources, "FindObjectsOfTypeAll", 1);
-        const type = api.typeObject(runtimeDomain, api.classType(klass));
-        const array = call(target, nullPtr, [type]);
-        if (array.isNull()) return [];
+        const key = String(klass), now = Date.now();
+        let entry = objectSets.get(key);
+        if (!entry || now >= entry.nextDiscovery) {
+            const resources = getClass("UnityEngine.CoreModule", "UnityEngine", "Resources");
+            const target = method(resources, "FindObjectsOfTypeAll", 1);
+            const type = api.typeObject(runtimeDomain, api.classType(klass));
+            const array = call(target, nullPtr, [type]);
+            if (!array.isNull()) {
+                const previous = entry?.handles ?? new Map(), handles = new Map();
+                for (let i = 0, count = Number(api.arrayLength(array)); i < count; i++) {
+                    const object = api.arrayAddress(array, Process.pointerSize, i).readPointer();
+                    if (object.isNull()) continue;
+                    const id = String(object), handle = previous.get(id);
+                    if (handle !== undefined && api.target(handle).equals(object)) {
+                        handles.set(id,handle);
+                        previous.delete(id);
+                    } else handles.set(id,api.weak(object,0));
+                }
+                for (const handle of previous.values()) api.release(handle);
+                entry = {handles,nextDiscovery:now + 2000};
+                objectSets.set(key,entry);
+            }
+        }
         const result = [];
-        for (let i = 0, count = Number(api.arrayLength(array)); i < count; i++)
-            result.push(api.arrayAddress(array, Process.pointerSize, i).readPointer());
+        if (!entry) return result;
+        for (const [id,handle] of entry.handles) {
+            const object = api.target(handle);
+            if (!object.isNull()) result.push(object);
+            else { api.release(handle); entry.handles.delete(id); }
+        }
         return result;
+    }
+    function clearObjectSets() {
+        for (const {handles} of objectSets.values())
+            for (const handle of handles.values()) api.release(handle);
+        objectSets.clear();
+    }
+    function trackTextObject(object, destroyed = false) {
+        if (object.isNull() || presentation?.writing) return;
+        for (let type = api.objectClass(object); !type.isNull(); type = api.parentClass(type)) {
+            const key = String(type);
+            if (!hookedTextTypes.has(key)) continue;
+            const handles = objectSets.get(key)?.handles;
+            if (!handles) continue; // The next read seeds the full class.
+            const id = String(object), handle = handles.get(id);
+            if (handle !== undefined) {
+                if (!destroyed && api.target(handle).equals(object)) continue;
+                api.release(handle);
+                handles.delete(id);
+            }
+            if (!destroyed) handles.set(id,api.weak(object,0));
+        }
     }
     function childText(object) {
         const target = method(api.objectClass(object), "GetComponentInChildren", 1);
@@ -883,6 +927,7 @@ function startUnityBridge() {
         return viewportIntersects(points, api.unbox(near).readFloat(), api.unbox(far).readFloat());
     }
     function render(batch = nullPtr) {
+        if (stopped) return;
         const now = Date.now();
         if (!batch.isNull()) renderedBatches.set(batch.toString(), now);
         for (const [key, time] of renderedBatches) if (now - time > 1500) renderedBatches.delete(key);
@@ -992,7 +1037,7 @@ function startUnityBridge() {
         if (scope) { scope.text = value; return; }
         // Setters can update objects that disappear before the next render.
         // Publish only the complete component set observed and confirmed there.
-        if (!events.semantic) snapshotNeeded = true;
+        if (!events.semantic || presentation?.embedded) snapshotNeeded = true;
     }
     function originalText(object, value) {
         return presentation ? presentation.originalText(object, value) : value;
@@ -1027,6 +1072,8 @@ function startUnityBridge() {
             };
             presentation = createUnityPresentation({
                 api, nullPtr, method, call, invoke, string, getClass, findStringMethod,
+                arrayObjects: array => Array.from({length:Number(api.arrayLength(array))},
+                    (_,i) => api.arrayAddress(array,Process.pointerSize,i).readPointer()),
                 firstArrayString: array => array.isNull() || !Number(api.arrayLength(array)) ? ""
                     : string(api.arrayAddress(array,Process.pointerSize,0).readPointer()),
                 visibleTextObjects:advControls ? () => advFallback ? [] : Array.from(advWidgets.values(),v => v.object) : visibleTextObjects,
@@ -1048,7 +1095,7 @@ function startUnityBridge() {
                 canApply: advControls ? object => !advFallback && advWidgets.has(String(object)) : object =>
                     api.objectClass(object).equals(toolkitClass("Label")) ? toolkitWriteableLabel(object) :
                         visible(object) && (!api.objectClass(object).equals(textMeshClass()) || !textMeshMaterial(object).isNull()),
-                ...(advControls ? {isLive} : {})
+                isFontLive:isLive, ...(advControls ? {isLive} : {})
             });
             send({type:"presentation_ready", ...(advControls ? {overlay_required:true} : {})});
         }
@@ -1058,10 +1105,15 @@ function startUnityBridge() {
     function installText(assembly, namespace, name) {
         const klass = getClass(assembly, namespace, name);
         const setter = {onEnter(args) { this.object = args[0]; }, onLeave() {
-            try { capture(this.object, string(invoke(this.object, "get_text")), this.threadId); }
+            if (presentation?.writing) return;
+            try {
+                trackTextObject(this.object);
+                capture(this.object, string(invoke(this.object, "get_text")), this.threadId);
+            }
             catch (e) { report(e); }
         }};
         if (klass.isNull()) return false;
+        hookedTextTypes.add(String(klass));
         let found = false;
         const iterator = Memory.alloc(Process.pointerSize); iterator.writePointer(nullPtr);
         // Enumerate overloads: SetText(string, bool) and SetText(string, float)
@@ -1070,11 +1122,12 @@ function startUnityBridge() {
             if (!["set_text", "SetText", "SetTextInternal"].includes(api.methodName(target).readUtf8String())) continue;
             if (firstIsString(target)) found = hookMethod(target, setter) || found;
         }
-        hook(klass, "OnEnable", 0, {onLeave() {
-            try { capture(this.object, string(invoke(this.object, "get_text")), this.threadId); }
-            catch (e) { report(e); }
-        }, onEnter(args) { this.object = args[0]; },
-        });
+        hook(klass, "OnEnable", 0, setter);
+        hook(klass, "OnDisable", 0, {onLeave() { snapshotNeeded = true; }});
+        hook(klass, "OnDestroy", 0, {onEnter(args) {
+            trackTextObject(args[0],true);
+            snapshotNeeded = true;
+        }});
         return found;
     }
     function installNaninovel() {
@@ -1331,6 +1384,7 @@ function startUnityBridge() {
             if (!legacy) api.domains(visitDomain, nullPtr);
             if (textDomain && !runtimeDomain.equals(textDomain)) {
                 events.endDialogue(); renderedBatches.clear(); snapshotNeeded = true;
+                clearObjectSets(); hookedTextTypes.clear();
                 clearChat(); chatTypes = null;
                 advPage = advFrame = advLayout = advControls = null;
                 toolkitAttached = false;
@@ -1367,15 +1421,19 @@ function startUnityBridge() {
     const timer = setInterval(discover, 1000);
     rpc.exports = {status() { return {loaded, hooked, error, hooks: installed.size,
                                     domain: String(runtimeDomain), hookNames, snapshots, screenMembership}; },
-                   snapshot() { snapshotNeeded = true; },
+                   snapshot() {
+                       for (const entry of objectSets.values()) entry.nextDiscovery = 0;
+                       snapshotNeeded = true;
+                   },
                    configureprefetch(count) { prefetchLimit = prefetchCount(count); },
                    presentation(message) {
                        if (!presentation) throw new Error("Unity presentation is unavailable");
                        presentation.enqueue(message);
                    },
-                   shutdown() {
+                   async shutdown() {
                        clearInterval(timer);
-                       return presentation?.shutdown();
+                       try { await presentation?.shutdown(); }
+                       finally { stopped = true; clearObjectSets(); }
                    }};
     discover();
 }

@@ -1,0 +1,22 @@
+{
+  "plugin_id": "renpylens-prefetch.renpy-guest",
+  "python": "3.12.7 (heads/mingw-v3.12.7-dirty:d21f60d4a8b, Oct 29 2025, 19:34:29)  [GCC UCRT Clang 19.1.6 64 bit (AMD64)]",
+  "platform": "windows-x64",
+  "cython": "3.2.4",
+  "source_sha256": "c5bf51fb27c09985802df18f18e619a803c2be1f7c85776bf98afc34058bee57",
+  "binary_sha256": "8a279fa519ff0ffa12d79be83203ed4f5754ed7751d0c90761b82d24aa7160c1",
+  "binary": "rl_renpy_prediction.cp312-mingw_x86_64_ucrt_llvm.pyd",
+  "runtime": {
+    "kind": "renpy-guest",
+    "python_abi": "cp312",
+    "bits": 64,
+    "maxunicode": 1114111,
+    "extension_suffix": ".cp312-mingw_x86_64_ucrt_llvm.pyd"
+  },
+  "renpy": "Ren'Py 8.5.0.25111603",
+  "python_dll_sha256": "82b2306067a4f168f7d0d752d1eb86fb13b1d035d4f9b46af8dae1450829ab15",
+  "header_source": {
+    "url": "https://codeload.github.com/msys2-contrib/cpython-mingw/zip/refs/heads/mingw-v3.12.7",
+    "sha256": "6bd80409de9a56af05adeb46353908a5356e5cd1c9521902d40d96dd936d558b"
+  }
+}

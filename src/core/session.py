@@ -4,13 +4,9 @@ import json
 import os
 from pathlib import Path
 import tempfile
-from application_paths import application_data_dir
+from application_paths import session_path
 from injector import GameLaunchSpec
 from engine_adapters import engine_adapter
-
-
-def session_path():
-    return Path(application_data_dir()) / 'desktop-session.json'
 
 
 def prepare(core, view):

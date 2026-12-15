@@ -8,7 +8,7 @@ from .translation_types import NameUpdate
 
 def name_policy_stamp(config):
     protocol=config.get('entity_protocol','legacy')
-    return protocol+(':aliases-v1' if protocol=='source-v1' else '')+(':original' if config.get('keep_original_names',True) else ':translated')
+    return protocol+(':aliases-v1' if protocol=='source-v1' else '')+(':original' if config.get('keep_original_names',False) else ':translated')
 
 
 def entity_context(characters):
@@ -139,6 +139,10 @@ def project_person_names(text, spans, entry, updates):
         for match in found:
             if not any(match.start()<end and match.end()>start for start,end,_ in edits):
                 edits.append((match.start(),match.end(),source))
+    return _apply_name_edits(text, spans, edits)
+
+
+def _apply_name_edits(text, spans, edits):
     edits.sort()
     for start,end,value in reversed(edits):
         text=text[:start]+value+text[end:]
@@ -152,3 +156,95 @@ def project_person_names(text, spans, entry, updates):
         return position+offset
     spans=[{**span,'start':shifted(span['start']),'end':shifted(span['end'],True)} for span in spans]
     return text,spans
+
+
+def localize_entity_names(text, spans, source, character, updates=(), *, speaker_translation=''):
+    """Apply validated names to the label and to recognizable mentions in this line."""
+    from .aliases import spellings, translated_spelling
+    from .names import name_key
+
+    who = character.get('speaker', '')
+    profiles = (character, *character.get('mentioned_characters', ()))
+    saved, appendix, protected, owners = {}, {}, set(), {}
+
+    def add(mapping, key, spelling, translation):
+        value = (translation or '').strip()
+        if value and not any(c in value for c in '\n\r⟦⟧{}'):
+            mapping.setdefault(key, set()).add((spelling, value))
+
+    for profile in profiles:
+        category = entity_type(profile)
+        identity = profile.get('character_id') or profile.get('display_name') or profile.get('speaker')
+        names = spellings(profile)
+        if profile is character and who:
+            names.append(who)
+        for spelling in filter(None, names):
+            key = category, name_key(spelling)
+            owners.setdefault(key, set()).add(identity)
+            value = (profile.get('translated_name', '') if profile is character and spelling == who
+                     else translated_spelling(profile, spelling))
+            if spelling != who and spelling == profile.get('display_name'):
+                value = profile.get('primary_translation', value)
+            add(saved, key, spelling, value)
+            manual_spellings = profile.get('protected_spellings')
+            if value and (key[1] in manual_spellings if manual_spellings is not None
+                          else profile.get('protected_translation')):
+                protected.add(key)
+
+    for update in updates:
+        if update.history_index is not None:
+            continue
+        category = update.entity_type or 'person'
+        main = category, name_key(update.source)
+        add(appendix, main, update.source, update.translation)
+        for alias in update.aliases:
+            spelling = alias['source']
+            key = category, name_key(spelling)
+            if owners.get(main) and owners.get(key) and owners[main] != owners[key]:
+                continue
+            add(appendix, key, spelling, alias['translation'])
+
+    label_key = entity_type(character), name_key(who)
+    alternatives = {}
+    keep_ranges = []
+    for key in saved.keys() | appendix.keys():
+        if len(owners.get(key, ())) > 1:
+            continue
+        names = saved.get(key, set())
+        proposed = appendix.get(key, set()) if key not in protected else set()
+        targets = {value for _, value in proposed or names}
+        if len(targets) != 1:
+            continue
+        target, = targets
+        if who and key == label_key and (proposed or not speaker_translation
+                                        or name_key(speaker_translation) == name_key(who)):
+            speaker_translation = target
+        count = max((len(_occurrences(source, spelling)) for spelling, _ in names | proposed), default=0)
+        if not count or not text:
+            continue
+        occurrences = _occurrences(text, target)
+        keep_ranges.extend((m.start(), m.end()) for m in occurrences)
+        for spelling, old in names | proposed:
+            for form in (spelling, old) if proposed else (spelling,):
+                if form != target:
+                    alternatives.setdefault(form, set()).add((key, target, count - len(occurrences)))
+
+    if not alternatives:
+        return text, spans, speaker_translation
+    keep_ranges.extend((m.start(), m.end()) for m in re.finditer(r'⟦[^⟧]*⟧|\{[^}]*\}', text))
+    edits = []
+    budget = {}
+    for form, matches in sorted(alternatives.items(), key=lambda row: (-len(row[0]), row[0])):
+        if len(matches) != 1:
+            continue
+        (key, target, limit), = matches
+        occurrences = [m for m in _occurrences(text, form)
+                       if not any(m.start() < end and m.end() > start for start, end in keep_ranges)]
+        limit = budget.get(key, limit)
+        if 0 < len(occurrences) <= limit:
+            for m in occurrences:
+                edits.append((m.start(), m.end(), target))
+                keep_ranges.append((m.start(), m.end()))
+            budget[key] = limit - len(occurrences)
+    value, spans = _apply_name_edits(text, spans, edits) if edits else (text, spans)
+    return value, spans, speaker_translation

@@ -4,14 +4,17 @@ function createUnityPresentation({api, nullPtr, method, call, invoke, string, ge
                                   newString, findStringMethod, visibleTextObjects, role,
                                   firstArrayString = () => "", invokeValue = invoke,
                                   readFontNames = font => invoke(font,"get_fontNames"),
-                                  isLive = object => !object.isNull(), canApply = isLive,
+                                  isLive = object => !object.isNull(), canApply = isLive, isFontLive = isLive,
                                   initializePathFont = (type,font,path) =>
                                       call(method(type,"Internal_CreateFontFromPath",2),nullPtr,[font,newString(path)],true),
                                   createDynamicFont, describe = () => null, meshFontRenderer, isMeshLive = isLive, writeToolkitLabel,
                                   toolkitSourceFont, prepareToolkitFont, clearToolkitFont, toolkitTranslationFits,
                                   snapshotMetadata = () => ({}),
+                                  tmpBundles = globalThis.RENPYLENS_UNITY_TMP_BUNDLES || [], arrayObjects,
                                   onUnavailable = () => {}}) {
     const presentationQueue = [], presentationUnits = new Map();
+    const glyphCoverage = new Map();
+    const loadedTmpBundles = new Map(), tmpFallbacks = new Map();
     let embedded = false, presentationSerial = 0, presentationVersion = 0, presentationSignature = "", writing = false;
     function originalText(object, value) {
         const unit = presentationUnits.get(object.toString());
@@ -49,6 +52,17 @@ function createUnityPresentation({api, nullPtr, method, call, invoke, string, ge
         finally {writing=previous;}
     }
     function clearFont(object, unit, restore) {
+        if (unit.tmpFallback) {
+            const state = unit.tmpFallback;
+            if (--state.users === 0) {
+                // Only remove an entry that this session appended, after its last user.
+                if (state.added) restore(() => call(state.remove,api.target(state.list),[api.target(state.font)],true));
+                api.release(state.list);
+                api.release(state.font);
+                tmpFallbacks.delete(state.key);
+            }
+            unit.tmpFallback = null;
+        }
         if (unit.usesToolkitLabel) clearToolkitFont(object,unit,restore);
         const live = unit.usesMeshFontMaterial ? isMeshLive : isLive;
         if (unit.meshMaterial) {
@@ -294,71 +308,218 @@ function createUnityPresentation({api, nullPtr, method, call, invoke, string, ge
         }
         if (changed) presentationSnapshot();
     }
-    function presentationFont(object, unit, value, fonts, adapted) {
+    function singleFace(update) {
+        if (update.single_face) return update.single_face;
+        return (update.fallback_fonts || []).reduce((best, face) =>
+            !best || (face.coverage?.covered_count ?? -1) > (best.coverage?.covered_count ?? -1) ? face : best, null);
+    }
+    function dropCoverage(key) {
+        const entry = glyphCoverage.get(key);
+        if (entry) api.release(entry.handle);
+        glyphCoverage.delete(key);
+    }
+    function coversText(font, value) {
+        if (font.isNull()) return null;
+        const key = String(font);
+        if (!isFontLive(font)) {
+            dropCoverage(key);
+            return null;
+        }
+        let entry = glyphCoverage.get(key);
+        if (entry && !api.target(entry.handle).equals(font)) {
+            dropCoverage(key);
+            entry = undefined;
+        }
+        if (!entry) {
+            const has = method(api.objectClass(font),"HasCharacter",1);
+            if (has.isNull()) return null;
+            if (glyphCoverage.size >= 32) dropCoverage(glyphCoverage.keys().next().value);
+            entry = {handle:api.weak(font,0), has, codes:new Map(),
+                mutable:api.className(api.objectClass(font)).readUtf8String().includes("TMP_FontAsset")};
+        }
+        glyphCoverage.delete(key);
+        glyphCoverage.set(key,entry);
+        let argument;
+        for (const char of value) {
+            if (/\s/u.test(char)) continue;
+            const code = char.codePointAt(0);
+            let present = entry.codes.get(code);
+            if (present === undefined) {
+                argument ||= Memory.alloc(4);
+                argument.writeU32(code);
+                const result = call(entry.has,font,[argument]);
+                if (result.isNull()) return false;
+                present = api.unbox(result).readU8() !== 0;
+                // TMP can populate its atlas later without replacing the asset.
+                if (present || !entry.mutable) {
+                    if (entry.codes.size >= 2048) entry.codes.delete(entry.codes.keys().next().value);
+                    entry.codes.set(code,present);
+                }
+            }
+            if (!present) return false;
+        }
+        return true;
+    }
+    function loadPrebakedTmpFonts() {
+        if (!tmpBundles.length || !arrayObjects) return [];
+        let bundleType = nullPtr;
+        for (const assembly of ["UnityEngine.AssetBundleModule","UnityEngine.CoreModule","UnityEngine"]) {
+            bundleType = getClass(assembly,"UnityEngine","AssetBundle");
+            if (!bundleType.isNull()) break;
+        }
+        const fontType = getClass("Unity.TextMeshPro","TMPro","TMP_FontAsset");
+        const load = findStringMethod(bundleType,"LoadFromFile",1);
+        const all = method(bundleType,"LoadAllAssets",1), unload = method(bundleType,"Unload",1);
+        if (bundleType.isNull() || fontType.isNull() || load.isNull() || all.isNull() || unload.isNull()) return [];
+        for (const candidate of tmpBundles) {
+            if (!candidate.path || loadedTmpBundles.has(candidate.path)) continue;
+            const state = {handle:0, fonts:[], unload};
+            loadedTmpBundles.set(candidate.path,state); // Failed attempts are also session-scoped.
+            try {
+                const bundle = call(load,nullPtr,[newString(candidate.path)],true);
+                if (bundle.isNull()) continue;
+                state.handle = api.retain(bundle,0);
+                const assets = call(all,api.target(state.handle),[typeObject(fontType)],true);
+                if (assets.isNull()) continue;
+                const root = api.retain(assets,1);
+                try {
+                    for (const font of arrayObjects(api.target(root))) {
+                        if (!font.isNull() && isFontLive(font) &&
+                                api.className(api.objectClass(font)).readUtf8String().includes("TMP_FontAsset"))
+                            state.fonts.push(api.retain(font,0));
+                    }
+                } finally { api.release(root); }
+            } catch (error) { state.error = String(error); }
+        }
+        return Array.from(loadedTmpBundles.values()).flatMap(state => state.fonts.map(handle => api.target(handle)));
+    }
+    function unloadTmpBundles() {
+        let failure;
+        for (const state of loadedTmpBundles.values()) {
+            try {
+                if (state.handle) call(state.unload,api.target(state.handle),[scalar(1,false,true)],true);
+            } catch (error) { failure ??= error; }
+            finally {
+                for (const handle of state.fonts) api.release(handle);
+                if (state.handle) api.release(state.handle);
+            }
+        }
+        loadedTmpBundles.clear();
+        for (const key of glyphCoverage.keys()) dropCoverage(key);
+        if (failure) throw failure;
+    }
+    function mountTmpFallback(original, font, unit) {
+        const list = invoke(original,"get_fallbackFontAssetTable");
+        if (list.isNull()) return false;
+        const type = api.objectClass(list), add = method(type,"Add",1), remove = method(type,"Remove",1);
+        const contains = method(type,"Contains",1);
+        // Contains is required to preserve entries already owned by the game.
+        if (add.isNull() || remove.isNull() || contains.isNull()) return false;
+        const key = String(list)+":"+String(font);
+        let state = tmpFallbacks.get(key);
+        if (!state) {
+            const present = call(contains,list,[font],true);
+            if (present.isNull()) return false;
+            state = {key, list:api.retain(list,0),font:api.retain(font,0),remove,users:0,
+                     added:api.unbox(present).readU8() === 0};
+            try { if (state.added) call(add,api.target(state.list),[api.target(state.font)],true); }
+            catch (error) { api.release(state.list);api.release(state.font);throw error; }
+            tmpFallbacks.set(key,state);
+        }
+        state.users++;
+        unit.tmpFallback = state;
+        return true;
+    }
+    function presentationFont(object, unit, value, face, adapted) {
+        const key = JSON.stringify([face,adapted,value]);
         if (unit.usesToolkitLabel) {
             // Retire previous temporary Unity assets before selecting a new face.
-            const key=JSON.stringify([fonts[0]||null,adapted,value]);
             if (unit.fontKey!==key) {
                 clearFont(object,unit,operation=>operation());
-                prepareToolkitFont(object,unit,value,fonts,adapted);
+                prepareToolkitFont(object,unit,value,face ? [face] : [],adapted);
+                unit.originalCoversText=!adapted && !unit.createdFonts?.length;
                 unit.fontKey=key;
             }
             return;
         }
-        const key = JSON.stringify([fonts[0] || null,adapted,value]);
         if (unit.fontKey === key) return;
         clearFont(object,unit,operation => operation());
         const original = invoke(object,"get_"+unit.fontProperty);
+        unit.originalCoversText = false;
         unit.fontKey = key;
-        if (original.isNull() || !fonts.length) return;
+        if (original.isNull()) return;
+        const tmp = api.className(api.objectClass(original)).readUtf8String().includes("TMP_FontAsset");
         const bitmap = unit.fontProperty === "ambigiousFont" && api.className(api.objectClass(original)).readUtf8String() === "UIFont";
         const glyphFont = bitmap ? invoke(original,"get_dynamicFont") : original;
-        const has = glyphFont.isNull() ? nullPtr : method(api.objectClass(glyphFont),"HasCharacter",1);
-        if (has.isNull() && !bitmap && !adapted) return;
-        let missing = has.isNull();
-        for (const char of value) {
-            if (missing) break;
-            if (/\s/u.test(char)) continue;
-            const argument = Memory.alloc(4); argument.writeU32(char.codePointAt(0));
-            const result = call(has,glyphFont,[argument]);
-            if (!result.isNull() && api.unbox(result).readU8() === 0) {missing = true;break;}
+        if (!adapted) {
+            const covered = coversText(glyphFont,value);
+            if (covered === null && !bitmap && !tmp) return;
+            if (covered) {unit.originalCoversText = true;return;}
         }
-        if (!missing && !adapted) return;
+        if (!face && !tmp) return;
         const klass = getClass("UnityEngine.TextRenderingModule","UnityEngine","Font");
-        const tmp = api.className(api.objectClass(original)).readUtf8String().indexOf("TMP_FontAsset") >= 0;
-        let dynamic = nullPtr;
-        if (!tmp) {
-            if (createDynamicFont) dynamic = createDynamicFont(klass,fonts[0].family);
-            else {
-                const target = findStringMethod(klass,"CreateDynamicFontFromOSFont",2);
-                if (!target.isNull()) dynamic = call(target,nullPtr,[newString(fonts[0].family),scalar(24)],true);
-            }
-        } else if (!klass.isNull()) {
-            dynamic = allocate(klass);
-            if (!dynamic.isNull()) {
-                try { initializePathFont(klass,dynamic,fonts[0].path); }
-                catch (error) {
-                    call(method(getClass("UnityEngine.CoreModule","UnityEngine","Object"),"Destroy",1),nullPtr,[dynamic]);
-                    if (!createDynamicFont) throw error;
-                    dynamic = createDynamicFont(klass,fonts[0].family);
+        let replacement = nullPtr, dynamicFailure;
+        try {
+            if (!face) throw Error("No dynamic translation font was selected");
+            let dynamic = nullPtr;
+            if (!tmp) {
+                if (createDynamicFont) dynamic = createDynamicFont(klass,face.family);
+                else {
+                    const target = findStringMethod(klass,"CreateDynamicFontFromOSFont",2);
+                    if (!target.isNull()) dynamic = call(target,nullPtr,[newString(face.family),scalar(24)],true);
+                }
+            } else if (!klass.isNull()) {
+                dynamic = allocate(klass);
+                if (!dynamic.isNull()) {
+                    try { initializePathFont(klass,dynamic,face.path); }
+                    catch (error) {
+                        call(method(getClass("UnityEngine.CoreModule","UnityEngine","Object"),"Destroy",1),nullPtr,[dynamic]);
+                        if (!createDynamicFont) throw error;
+                        dynamic = createDynamicFont(klass,face.family);
+                    }
                 }
             }
-        }
-        if (dynamic.isNull()) throw new Error("Unity could not load the translation font");
-        if (!unit.createdFonts) unit.createdFonts = [];
-        unit.createdFonts.push(api.retain(dynamic,0));
-        let replacement = dynamic;
-        if (tmp) {
-            replacement = call(method(api.objectClass(original),"CreateFontAsset",1),nullPtr,[dynamic]);
-            if (replacement.isNull()) throw new Error("Unity could not create the translation font atlas");
-            unit.createdFonts.push(api.retain(replacement,0));
-            const target = findStringMethod(api.objectClass(replacement), "TryAddCharacters", 2);
-            if (!target.isNull()) {
+            if (dynamic.isNull()) throw new Error("Unity could not load the translation font");
+            if (!unit.createdFonts) unit.createdFonts = [];
+            unit.createdFonts.push(api.retain(dynamic,0));
+            replacement = dynamic;
+            if (tmp) {
+                replacement = call(method(api.objectClass(original),"CreateFontAsset",1),nullPtr,[dynamic],true);
+                if (replacement.isNull()) throw new Error("Unity could not create the translation font atlas");
+                unit.createdFonts.push(api.retain(replacement,0));
+                const target = findStringMethod(api.objectClass(replacement), "TryAddCharacters", 2);
+                if (target.isNull()) throw Error("Unity TMP glyph population is unavailable");
                 const result = call(target, replacement, [newString(cleanText(value)), scalar(0, false, true)], true);
                 if (result.isNull() || api.unbox(result).readU8() === 0)
                     throw new Error("Unity could not load the required translation glyphs");
+                if (coversText(replacement,value) !== true) throw Error("Unity TMP translation atlas is missing glyphs");
+            }
+        } catch (error) {
+            if (!tmp) throw error;
+            dynamicFailure = String(error);
+            clearFont(object,unit,operation => operation());
+            replacement = nullPtr;
+            let fonts = [];
+            try { fonts = loadPrebakedTmpFonts(); }
+            catch (error) { dynamicFailure += "; bundle: " + String(error); }
+            for (const font of fonts) {
+                try { if (coversText(font,value) === true) {replacement = font;break;} }
+                catch (_) { /* A bad candidate must not prevent trying the next local bundle. */ }
+            }
+            if (replacement.isNull()) {
+                const failure = Error("tmp_bundle_required: No compatible TMP SDF bundle covers this text; " + dynamicFailure);
+                failure.code = "tmp_bundle_required";
+                throw failure;
+            }
+            let mounted = false;
+            try { mounted = mountTmpFallback(original,replacement,unit); }
+            catch (error) { dynamicFailure += "; fallback table: " + String(error); }
+            if (mounted) {
+                unit.originalCoversText = true;
+                return;
             }
         }
+        if (tmp) unit.originalCoversText = true; // Verified dynamic or bundle glyph coverage.
         if (!replacement.isNull()) {
             if (unit.usesMeshFontMaterial) {
                 const renderer = meshFontRenderer(object);
@@ -369,7 +530,11 @@ function createUnityPresentation({api, nullPtr, method, call, invoke, string, ge
                 setProperty(renderer,"sharedMaterial",material);
             }
             if (!unit.font) unit.font = api.retain(original,0);
-            setProperty(object,unit.fontProperty,replacement);
+            try { setProperty(object,unit.fontProperty,replacement); }
+            catch (error) {
+                if (tmp && dynamicFailure) error.code = "tmp_bundle_required";
+                throw error;
+            }
             if (unit.appliedFont) api.release(unit.appliedFont);
             unit.appliedFont = api.weak(replacement,0);
         }
@@ -379,6 +544,8 @@ function createUnityPresentation({api, nullPtr, method, call, invoke, string, ge
             const message = presentationQueue.shift();
             let failure = "";
             const applied = [];
+            const gaps = {};
+            const fontErrors = {};
             try {
                 if (message.action === "mode") {
                     embedded = message.mode === "embedded";
@@ -402,7 +569,11 @@ function createUnityPresentation({api, nullPtr, method, call, invoke, string, ge
                         if (actual !== unit.raw && actual !== unit.applied) continue;
                         const value = richTranslation(unit.raw,update.translation);
                         try {
-                            presentationFont(object,unit,cleanText(value),update.fallback_fonts || [],update.font_adapted === true);
+                            const face = singleFace(update);
+                            const missing = (face?.coverage || update.coverage)?.missing_chars;
+                            if (missing?.length) gaps[update.id] = missing;
+                            presentationFont(object,unit,cleanText(value),face,update.font_adapted === true);
+                            if (unit.originalCoversText) delete gaps[update.id];
                             if (unit.revealProperty && !unit.reveal) {
                                 const property = unit.revealProperty;
                                 const raw = invoke(object,"get_"+property);
@@ -420,17 +591,20 @@ function createUnityPresentation({api, nullPtr, method, call, invoke, string, ge
                             }
                             applied.push(update.id);
                         } catch (error) {
-                            if (!unit.scope && !unit.usesMeshFontMaterial) throw error;
-                            presentationUnits.delete(update.id);
+                            if (error.code) fontErrors[update.id] = {code:error.code,message:String(error)};
                             if (unit.scope) onUnavailable(unit.scope);
-                            restoreUnit(unit);
                             failure = String(error);
+                            if (unit.scope || unit.usesMeshFontMaterial) {
+                                presentationUnits.delete(update.id);
+                                restoreUnit(unit);
+                            } else restoreUnit(unit,true);
                         }
                     }
                 }
             } catch (error) {failure = String(error);}
             send({type:"presentation_result",request_id:message.request_id,error:failure,
-                  mode:embedded ? "embedded" : "overlay", applied_unit_ids:applied});
+                  mode:embedded ? "embedded" : "overlay", applied_unit_ids:applied, font_gaps:gaps,
+                  ...(Object.keys(fontErrors).length ? {font_errors:fontErrors} : {})});
             if (message.finish) message.finish(failure);
         }
     }
@@ -444,14 +618,20 @@ function createUnityPresentation({api, nullPtr, method, call, invoke, string, ge
         process: processPresentation,
         refit: refitPresentation,
         shutdown() {
-            if (!presentationUnits.size) {
+            if (!presentationUnits.size && !loadedTmpBundles.size) {
                 presentationQueue.length = 0;
+                for (const key of glyphCoverage.keys()) dropCoverage(key);
                 return;
             }
             return new Promise((resolve, reject) => {
                 const timeout = setTimeout(() => reject(new Error("Unity main thread did not restore its text")), 4000);
                 presentationQueue.push({action:"mode", mode:"overlay", finish:error => {
                     clearTimeout(timeout);
+                    // The main-thread restore above must complete before destroying shared assets.
+                    if (!error) {
+                        try { unloadTmpBundles(); }
+                        catch (failure) { error = String(failure); }
+                    }
                     setImmediate(() => error ? reject(new Error(error)) : resolve());
                 }});
             });

@@ -42,8 +42,8 @@ Example: [application-command](../assets/plugin_examples/application-command/).
 | `games.cover` | `{ game_id: string, width?: integer, height?: integer }` | `{ data_url: string }` |
 | `games.set_cover` | `{ game_id: string, path?: string }` | `{ found: boolean }` |
 | `games.directory` | `{ game_id: string }` | `string` |
-| `games.delete` | `{ game_id: string, delete_translations?: boolean, delete_manual?: boolean, delete_characters?: boolean, uninstall_hook?: boolean, remove_from_library?: boolean }` | `null` |
-| `games.delete_all` | `{ delete_translations?: boolean, delete_manual?: boolean, delete_characters?: boolean, uninstall_hook?: boolean, remove_from_library?: boolean }` | `null` |
+| `games.delete` | `{ game_id: string, delete_translations?: boolean, delete_manual?: boolean, delete_characters?: boolean, uninstall_hook?: boolean, remove_from_library?: boolean, cleanup_id?: string }` | `null` |
+| `games.delete_all` | `{ delete_translations?: boolean, delete_manual?: boolean, delete_characters?: boolean, uninstall_hook?: boolean, remove_from_library?: boolean, cleanup_id?: string }` | `null` |
 | `games.works` | `{  }` | `LibraryWork[]` |
 | `games.details` | `{ work_id: string, game_id: string, refresh_content?: boolean }` | `GameDetails` |
 | `games.details.update` | `{ work_id: string, fields: object }` | `{ updated: boolean }` |
@@ -52,11 +52,12 @@ Example: [application-command](../assets/plugin_examples/application-command/).
 | `games.versions.update` | `{ game_id: string, label: string }` | `{ updated: boolean }` |
 | `games.playtime` | `{ work_id: string, game_id: string, offset: integer, limit: integer }` | `Playtime` |
 | `games.works.media` | `{ work_id: string, game_id: string }` | `LibraryMedia` |
-| `games.works.delete` | `{ work_id: string, delete_translations: boolean, delete_manual: boolean, delete_characters?: boolean, uninstall_hook: boolean, remove_from_library: boolean }` | `{ deleted: boolean }` |
+| `games.works.delete` | `{ work_id: string, delete_translations: boolean, delete_manual: boolean, delete_characters?: boolean, uninstall_hook: boolean, remove_from_library: boolean, cleanup_id?: string }` | `{ deleted: boolean }` |
 | `games.media.delete` | `{ game_id: string, candidate_id: string }` | `{ removed: boolean }` |
 | `games.media.providers` | `{  }` | `{ id: string, name: string }[]` |
 | `games.statistics` | `{ work_id: string, game_id: string }` | `{ playtime: Playtime, reading: ReadingProgress }` |
 | `games.media.reorder` | `{ game_ids: string[] }` | `null` |
+| `games.cleanup_status` | `{ cleanup_id: string }` | `CleanupProgress / null` |
 
 ### settings — Application settings workflow
 
@@ -1039,6 +1040,14 @@ Font resources, game classifications or preview readiness changed.
 Subscription ends with the plugin generation.
 
 `{ game_id: string }`
+
+### library.cleanup_progress — Game cleanup progress
+
+Observe cleanup stages and results by cleanup_id; sequences are increasing within one operation.
+
+Subscription ends with the plugin generation.
+
+`CleanupProgress`
 
 ## UI placements
 

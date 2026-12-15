@@ -1,0 +1,134 @@
+{
+  "full": {
+    "contents": {
+      "RenpyLens.exe": "bmV3IGhvc3Q=",
+      "renpylens-updater.exe": "bmV3IGhlbHBlcg==",
+      "runtime/RenpyLensRuntime.exe": "bmV3IGNvcmU=",
+      "runtime/_internal/assets/scene.txt": "bmV3IGFzc2V0",
+      "runtime/_internal/base_library.zip": "Y2hhbmdlZCBkZXBlbmRlbmN5",
+      "runtime/plugins/tool/added.txt": "bmV3IG1hbmFnZWQ="
+    },
+    "latest_raw": "{\n  \"archive_root\": \"RenpyLens_v2.2.0_windows_x64\",\n  \"channel\": \"stable\",\n  \"manifest_sha256\": \"52b48290f75f27e790d8343e77b9258487e888b567680aff0677f7d15f778310\",\n  \"minimum_installed_version\": \"v2.0.0\",\n  \"minimum_updater_protocol\": 1,\n  \"notes_summary\": {\n    \"default\": \"Fixture only\"\n  },\n  \"packages\": {\n    \"full\": {\n      \"asset_name\": \"RenpyLens_v2.2.0_windows_x64.zip\",\n      \"sha256\": \"3199e91cc1c64e246503a3940a7e653a2cdc4ca15050f4bbb6efeefb1b32207b\",\n      \"size\": 100,\n      \"unpacked_size\": 1000,\n      \"urls\": [\n        \"https://example.org/RenpyLens_v2.2.0_windows_x64.zip\"\n      ]\n    },\n    \"patch\": {\n      \"asset_name\": \"RenpyLens_v2.2.0_windows_x64_app_patch.zip\",\n      \"sha256\": \"2486b387f11c654f863a59922c9061fd2d1796d2add5103ebacaf038b071bbb4\",\n      \"size\": 100,\n      \"unpacked_size\": 1000,\n      \"urls\": [\n        \"https://example.org/RenpyLens_v2.2.0_windows_x64.zip\"\n      ]\n    }\n  },\n  \"platform\": \"windows-x64\",\n  \"product\": \"RenpyLens\",\n  \"published_at\": \"2026-12-04T00:00:00Z\",\n  \"release_url\": \"https://github.com/liuyuan-wen/RenpyLens/releases/tag/v2.2.0\",\n  \"runtime_deps_hash\": \"3963dcea688ce17d1d2db33a99119127d290930cda5b29da3ddc817f032ffe7a\",\n  \"schema_version\": 1,\n  \"tag_name\": \"v2.2.0\",\n  \"version\": \"v2.2.0\"\n}\n",
+    "latest_signature": {
+      "key_id": "fixture-only",
+      "signature": "GJ/3mdFcO3tiKU6XzGySMMowxHOYtlS6xEJUgcwvq2p4VhwOlTOXFVgBNKeEH+HUo2Sf+/25/8XxmmyQ2CDtAw=="
+    },
+    "raw": "{\n  \"files\": [\n    {\n      \"path\": \"RenpyLens.exe\",\n      \"sha256\": \"000fefa4197fac4625268d338d7ba8c324423d33821662e2d7cd1a817aed0cff\",\n      \"size\": 8\n    },\n    {\n      \"path\": \"renpylens-updater.exe\",\n      \"sha256\": \"f65a1550536c62028536b4813dcd59f87e5fdf010ec1bcf39c192b011283ec5c\",\n      \"size\": 10\n    },\n    {\n      \"path\": \"runtime/RenpyLensRuntime.exe\",\n      \"sha256\": \"0a9b9e9a7c3e89f6e1921aa38032faaab02299438f2ac0ba64f1c5a0f1f5165d\",\n      \"size\": 8\n    },\n    {\n      \"path\": \"runtime/_internal/assets/scene.txt\",\n      \"sha256\": \"ae6e43da7619f229491fa7353b4725dc46f228b39fddde0fca78268e4675d727\",\n      \"size\": 9\n    },\n    {\n      \"path\": \"runtime/_internal/base_library.zip\",\n      \"sha256\": \"aa4020414dbaf5fac062c4ca3b0b7e034792ad41d9b3529c4c4c783f74463a14\",\n      \"size\": 18\n    },\n    {\n      \"path\": \"runtime/plugins/tool/added.txt\",\n      \"sha256\": \"e1c342815be391f01a913ecd46cf993cb58247225405e87ebdf10f1890f9b34c\",\n      \"size\": 11\n    }\n  ],\n  \"payload_layout\": 1,\n  \"platform\": \"windows-x64\",\n  \"product\": \"RenpyLens\",\n  \"requirements\": \"WebView2 Evergreen Runtime\",\n  \"runtime_deps_hash\": \"3963dcea688ce17d1d2db33a99119127d290930cda5b29da3ddc817f032ffe7a\",\n  \"schema_version\": 2,\n  \"updater_protocol\": 1,\n  \"version\": \"v2.2.0\"\n}\n",
+    "signature": {
+      "key_id": "fixture-only",
+      "signature": "VJUh7Ky+WHy+ak6Zsxt8BqxZkbgIMwOSgp086rbUFDAj19AFQ/sSbdA/PetOMgRmiA1yDzVX79qT+rEYGOdBDQ=="
+    }
+  },
+  "hash_vector": {
+    "expected": "a7f7375aa29903788b790cfc8f088b7518c11064539c88a71a6c4acfed80e1c2",
+    "files": [
+      {
+        "path": "runtime/_internal/z.pyd",
+        "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+        "size": 1
+      },
+      {
+        "path": "runtime/_internal/é.dll",
+        "sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+        "size": 2
+      },
+      {
+        "path": "runtime/_internal/😀.dll",
+        "sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+        "size": 3
+      },
+      {
+        "path": "runtime/_internal/assets/update.txt",
+        "sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+        "size": 4
+      },
+      {
+        "path": "runtime/_internal/profiles/default.json",
+        "sha256": "4444444444444444444444444444444444444444444444444444444444444444",
+        "size": 5
+      },
+      {
+        "path": "runtime/_internal/renpylens_sdk/types.json",
+        "sha256": "5555555555555555555555555555555555555555555555555555555555555555",
+        "size": 6
+      }
+    ]
+  },
+  "old": {
+    "contents": {
+      "RenpyLens.exe": "b2xkIGhvc3Q=",
+      "renpylens-updater.exe": "b2xkIGhlbHBlcg==",
+      "runtime/RenpyLensRuntime.exe": "b2xkIGNvcmU=",
+      "runtime/_internal/assets/scene.txt": "b2xkIGFzc2V0",
+      "runtime/_internal/base_library.zip": "c3RhYmxlIGRlcGVuZGVuY3k=",
+      "runtime/plugins/tool/obsolete.txt": "b2Jzb2xldGUgbWFuYWdlZA=="
+    },
+    "raw": "{\n  \"files\": [\n    {\n      \"path\": \"RenpyLens.exe\",\n      \"sha256\": \"e697a66e7b046610c14543c2a9dcde5347d4aab8f197cad25f8c1d76838855d4\",\n      \"size\": 8\n    },\n    {\n      \"path\": \"renpylens-updater.exe\",\n      \"sha256\": \"26268d6de72dfa902d0059ffe3683ecde8c26eb12895594f204fae2d0e132f96\",\n      \"size\": 10\n    },\n    {\n      \"path\": \"runtime/RenpyLensRuntime.exe\",\n      \"sha256\": \"b8550f35e273f684053ea47e1f82e91b78dad431390a7ebffd20521d7a26eb42\",\n      \"size\": 8\n    },\n    {\n      \"path\": \"runtime/_internal/assets/scene.txt\",\n      \"sha256\": \"51f206d3fce7c0083384cd9b6d92e984e1b00ec3a4cade44f1212a2420fc9caa\",\n      \"size\": 9\n    },\n    {\n      \"path\": \"runtime/_internal/base_library.zip\",\n      \"sha256\": \"842a40bd36de59ca629b12bfbe8d0747037783091e81caca49f6017f1f53042e\",\n      \"size\": 17\n    },\n    {\n      \"path\": \"runtime/plugins/tool/obsolete.txt\",\n      \"sha256\": \"992f63ab967f125abd8d4342a1e17b929e0d738b8d550d70e56678b7a40ece8f\",\n      \"size\": 16\n    }\n  ],\n  \"payload_layout\": 1,\n  \"platform\": \"windows-x64\",\n  \"product\": \"RenpyLens\",\n  \"requirements\": \"WebView2 Evergreen Runtime\",\n  \"runtime_deps_hash\": \"496311b4f45618d14cb92e7c343c869710b6a654c26f5464eb846cc4e955bc09\",\n  \"schema_version\": 2,\n  \"updater_protocol\": 1,\n  \"version\": \"v2.0.0\"\n}\n",
+    "signature": {
+      "key_id": "fixture-only",
+      "signature": "LujzZkPTADWPqziGYmq1XuMKKKGkuSS909fFLR1lv4rW1fdenmfrBQwk9GiPujxESSWwgecJ/oNLvQKN2A5KDQ=="
+    }
+  },
+  "patch": {
+    "contents": {
+      "RenpyLens.exe": "bmV3IGhvc3Q=",
+      "renpylens-updater.exe": "bmV3IGhlbHBlcg==",
+      "runtime/RenpyLensRuntime.exe": "bmV3IGNvcmU=",
+      "runtime/_internal/assets/scene.txt": "bmV3IGFzc2V0",
+      "runtime/_internal/base_library.zip": "c3RhYmxlIGRlcGVuZGVuY3k=",
+      "runtime/plugins/tool/added.txt": "bmV3IG1hbmFnZWQ="
+    },
+    "latest_raw": "{\n  \"archive_root\": \"RenpyLens_v2.1.0_windows_x64\",\n  \"channel\": \"stable\",\n  \"manifest_sha256\": \"7b565aa15a87e84dffa852ada7577648f6f7863410d0c3be417ecfd064e81103\",\n  \"minimum_installed_version\": \"v2.0.0\",\n  \"minimum_updater_protocol\": 1,\n  \"notes_summary\": {\n    \"default\": \"Fixture only\"\n  },\n  \"packages\": {\n    \"full\": {\n      \"asset_name\": \"RenpyLens_v2.1.0_windows_x64.zip\",\n      \"sha256\": \"ee93203dbf5e7ca22f6bcb66874ea8b773e22d7404936d5569b9574155353829\",\n      \"size\": 100,\n      \"unpacked_size\": 1000,\n      \"urls\": [\n        \"https://example.org/RenpyLens_v2.1.0_windows_x64.zip\"\n      ]\n    },\n    \"patch\": {\n      \"asset_name\": \"RenpyLens_v2.1.0_windows_x64_app_patch.zip\",\n      \"sha256\": \"4ea709b2ea6d80933f145c3b017884ac06a5e4358473797c20ebadd36e0d2a11\",\n      \"size\": 100,\n      \"unpacked_size\": 1000,\n      \"urls\": [\n        \"https://example.org/RenpyLens_v2.1.0_windows_x64.zip\"\n      ]\n    }\n  },\n  \"platform\": \"windows-x64\",\n  \"product\": \"RenpyLens\",\n  \"published_at\": \"2026-12-04T00:00:00Z\",\n  \"release_url\": \"https://github.com/liuyuan-wen/RenpyLens/releases/tag/v2.1.0\",\n  \"runtime_deps_hash\": \"496311b4f45618d14cb92e7c343c869710b6a654c26f5464eb846cc4e955bc09\",\n  \"schema_version\": 1,\n  \"tag_name\": \"v2.1.0\",\n  \"version\": \"v2.1.0\"\n}\n",
+    "latest_signature": {
+      "key_id": "fixture-only",
+      "signature": "8vF6ReliMNBz/vqNq5wWy89qzcu19OLxMT5aYCMIuBlEvNbX5Kyv5yL7PP3FYA3zmULrKfH01VoV9qguP5hcAA=="
+    },
+    "raw": "{\n  \"files\": [\n    {\n      \"path\": \"RenpyLens.exe\",\n      \"sha256\": \"000fefa4197fac4625268d338d7ba8c324423d33821662e2d7cd1a817aed0cff\",\n      \"size\": 8\n    },\n    {\n      \"path\": \"renpylens-updater.exe\",\n      \"sha256\": \"f65a1550536c62028536b4813dcd59f87e5fdf010ec1bcf39c192b011283ec5c\",\n      \"size\": 10\n    },\n    {\n      \"path\": \"runtime/RenpyLensRuntime.exe\",\n      \"sha256\": \"0a9b9e9a7c3e89f6e1921aa38032faaab02299438f2ac0ba64f1c5a0f1f5165d\",\n      \"size\": 8\n    },\n    {\n      \"path\": \"runtime/_internal/assets/scene.txt\",\n      \"sha256\": \"ae6e43da7619f229491fa7353b4725dc46f228b39fddde0fca78268e4675d727\",\n      \"size\": 9\n    },\n    {\n      \"path\": \"runtime/_internal/base_library.zip\",\n      \"sha256\": \"842a40bd36de59ca629b12bfbe8d0747037783091e81caca49f6017f1f53042e\",\n      \"size\": 17\n    },\n    {\n      \"path\": \"runtime/plugins/tool/added.txt\",\n      \"sha256\": \"e1c342815be391f01a913ecd46cf993cb58247225405e87ebdf10f1890f9b34c\",\n      \"size\": 11\n    }\n  ],\n  \"payload_layout\": 1,\n  \"platform\": \"windows-x64\",\n  \"product\": \"RenpyLens\",\n  \"requirements\": \"WebView2 Evergreen Runtime\",\n  \"runtime_deps_hash\": \"496311b4f45618d14cb92e7c343c869710b6a654c26f5464eb846cc4e955bc09\",\n  \"schema_version\": 2,\n  \"updater_protocol\": 1,\n  \"version\": \"v2.1.0\"\n}\n",
+    "signature": {
+      "key_id": "fixture-only",
+      "signature": "43fowsDFdQnx32gUAXg3RcJdOJb2jONgHWgNw454i0vI5s4Gx5ONihQ/mkNrvFwHSdxaJAZK0vyds9xq8kCxAw=="
+    }
+  },
+  "reject_vectors": [
+    {
+      "append": " ",
+      "kind": "manifest",
+      "name": "modified-message",
+      "signature": {
+        "key_id": "fixture-only",
+        "signature": "LujzZkPTADWPqziGYmq1XuMKKKGkuSS909fFLR1lv4rW1fdenmfrBQwk9GiPujxESSWwgecJ/oNLvQKN2A5KDQ=="
+      },
+      "source": "old"
+    },
+    {
+      "append": "",
+      "kind": "latest",
+      "name": "wrong-domain",
+      "signature": {
+        "key_id": "fixture-only",
+        "signature": "LujzZkPTADWPqziGYmq1XuMKKKGkuSS909fFLR1lv4rW1fdenmfrBQwk9GiPujxESSWwgecJ/oNLvQKN2A5KDQ=="
+      },
+      "source": "old"
+    },
+    {
+      "append": "",
+      "kind": "manifest",
+      "name": "noncanonical-scalar",
+      "signature": {
+        "key_id": "fixture-only",
+        "signature": "LujzZkPTADWPqziGYmq1XuMKKKGkuSS909fFLR1lv4rDqe27uMr9XeLA6wtutBtZSSWwgecJ/oNLvQKN2A5KHQ=="
+      },
+      "source": "old"
+    }
+  ],
+  "schema_version": 1,
+  "trust": {
+    "keys": [
+      {
+        "key_id": "fixture-only",
+        "public_key": "yT9D9S6jAiGYCUlC71FAGyZ7M4x1KJNytcBg55UvGU0="
+      }
+    ],
+    "schema_version": 1
+  }
+}

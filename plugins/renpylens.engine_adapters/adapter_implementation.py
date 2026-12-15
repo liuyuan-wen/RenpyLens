@@ -11,7 +11,10 @@ import uuid
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Callable
+from managed_files import is_managed_file, managed_file
 
+from renpylens_semantics.character_scan import static_name, static_profiles
+from renpylens_sdk.native_guests import _game_transaction, _plan_guests, _plan_guest_removal
 from injector import inject_hook as inject_renpy_hook
 from injector import remove_hook as remove_renpy_hook
 from game_package import find_renpy_layout
@@ -334,38 +337,41 @@ def _sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def _atomic_write(path: Path, data: bytes):
-    temp = path.with_name(f".{path.name}.renpylens-{uuid.uuid4().hex}.tmp")
+def _atomic_write(path, data):
+    if isinstance(data, Path):
+        # The game transaction already staged, verified and flushed this file.
+        os.replace(data, path)
+        return
+    temporary = path.with_name(f'.{path.name}.renpylens-{uuid.uuid4().hex}.tmp')
     try:
-        with temp.open("wb") as handle:
+        with temporary.open('xb') as handle:
             handle.write(data)
             handle.flush()
             os.fsync(handle.fileno())
-        os.replace(temp, path)
+        os.replace(temporary, path)
     finally:
-        if temp.exists():
-            temp.unlink()
+        temporary.unlink(missing_ok=True)
 
 
-def _remove_named_marker_block(text: str, begin: str, end: str) -> str:
-    pattern = re.compile(
-        re.escape(begin) + r".*?" + re.escape(end) + r"(?:\r?\n)?",
-        flags=re.DOTALL,
-    )
-    return pattern.sub("", text)
+def _marked_blocks(text, begin, end, plugin):
+    pattern = (r"^" + re.escape(begin) + r"\r?\n(\$plugins\.push\(([^\r\n]*)\);)\r?\n"
+               + re.escape(end) + r"(?:\r?\n|$)")
+    matches = list(re.finditer(pattern, text, re.MULTILINE))
+    for match in matches:
+        if json.loads(match[2]).get('name') != plugin:
+            raise ValueError(f'Edited RPG Maker registration block: {begin}')
+    # A malformed marker must never swallow neighbouring plugins.
+    if len(matches) != len(re.findall('^' + re.escape(begin) + r'\r?$', text, re.MULTILINE)):
+        raise ValueError(f'Incomplete RPG Maker registration block: {begin}')
+    return matches
 
 
-def _remove_marker_block(text: str) -> str:
-    return _remove_named_marker_block(text, RPGMAKER_MARKER_BEGIN, RPGMAKER_MARKER_END)
-
-
-def _remove_legacy_qol_blocks(text: str) -> str:
-    text = _remove_named_marker_block(
-        text, RPGMAKER_QOL_MARKER_BEGIN, RPGMAKER_QOL_MARKER_END
-    )
-    return _remove_named_marker_block(
-        text, EDORIAM_QOL_MARKER_BEGIN, EDORIAM_QOL_MARKER_END
-    )
+def _legacy_qol(text):
+    matches = []
+    for begin, end, plugin in ((RPGMAKER_QOL_MARKER_BEGIN, RPGMAKER_QOL_MARKER_END, 'RPGMakerQoL'),
+                               (EDORIAM_QOL_MARKER_BEGIN, EDORIAM_QOL_MARKER_END, 'EdoriamQoL')):
+        matches.extend(_marked_blocks(text, begin, end, plugin))
+    return sorted(matches, key=lambda m: m.start(), reverse=True)
 
 
 def _rpgmaker_parameters(
@@ -397,166 +403,230 @@ def _render_plugin_registration(socket_port, session_id, lookahead_limit=0, nati
     )
 
 
-def _rpgmaker_registry_patch(original, registration):
-    text = original.decode('utf-8-sig')
-    clean = _remove_legacy_qol_blocks(_remove_marker_block(text))
+def _registry_clean(current, backup, manifest):
+    # Decode without stripping the BOM so all unowned bytes round-trip.
+    text = current.decode('utf-8')
+    matches = _marked_blocks(text, RPGMAKER_MARKER_BEGIN, RPGMAKER_MARKER_END, RPGMAKER_BRIDGE_NAME)
+    for match in reversed(matches):
+        if manifest.get('registration_sha256') and _sha256(match[0].encode()) != manifest['registration_sha256']:
+            raise ValueError('Edited RenpyLens registration in plugins.js')
+        start = match.start()
+        separator = manifest.get('separator', '')
+        tail = text[match.end():]
+        if separator and text[:start].endswith(separator) and (not tail or tail.startswith(('\r', '\n'))):
+            start -= len(separator)
+        text = text[:start] + text[match.end():]
+    if backup is not None:
+        # Legacy QoL entries were temporarily disabled during installation.
+        # Restore them even if a mod edited the registry while we were active.
+        original = backup.decode('utf-8')
+        for block in reversed(_legacy_qol(original)):
+            if block[0] not in text:
+                anchor = original[:block.start()]
+                if text.startswith(anchor):
+                    text = anchor + block[0] + text[len(anchor):]
+                else:
+                    text += ('' if not text or text.endswith('\n') else '\n') + block[0]
+    return text.encode('utf-8')
+
+
+def _patch_registry(baseline, registration):
+    text = baseline.decode('utf-8')
+    for block in _legacy_qol(text):
+        text = text[:block.start()] + text[block.end():]
     newline = '\r\n' if '\r\n' in text else '\n'
-    if clean and not clean.endswith(('\n', '\r')):
-        clean += newline
-    bom = b'\xef\xbb\xbf' if original.startswith(b'\xef\xbb\xbf') else b''
-    return bom + (clean + registration.replace('\n', newline)).encode('utf-8')
+    separator = newline if text and not text.endswith(('\n', '\r')) else ''
+    block = registration.replace('\n', newline)
+    return (text + separator + block).encode(), dict(separator=separator, registration_sha256=_sha256(block.encode()))
 
 
-def _install_rpgmaker_bridge(
-    target: GameTarget,
-    bridge_source: str,
-    socket_port: int,
-    session_id: str,
-    lookahead_limit: int = 0,
-    *, guest_sources=(),
-) -> tuple[bool, str]:
-    content_dir = Path(target.content_dir)
-    plugins_js = content_dir / "js" / "plugins.js"
-    plugin_dir = content_dir / "js" / "plugins"
-    bridge_dest = plugin_dir / f"{RPGMAKER_BRIDGE_NAME}.js"
-    state_dir = content_dir / RPGMAKER_STATE_DIR
-    manifest_path = state_dir / RPGMAKER_MANIFEST
-    binary_registry = ((state_dir / 'package.json.original').is_file()
-                       or not plugins_js.is_file() and (content_dir / 'js' / 'plugins.bin').is_file())
-    registration_path = Path(target.root_dir) / 'package.json' if binary_registry else plugins_js
-    backup_path = state_dir / (registration_path.name + '.original')
+def _package_without_startup(current, startup):
+    text = current.decode('utf-8-sig')
+    package = json.loads(text)
+    if package.get('inject_js_end') != startup:
+        return current
+    # Locate the top-level member with the JSON decoder so strings and nested
+    # objects with the same key retain their exact representation.
+    decoder = json.JSONDecoder()
+    cursor = text.index('{') + 1
+    previous_comma = None
+    while True:
+        start = cursor + len(text[cursor:]) - len(text[cursor:].lstrip())
+        key, end = decoder.raw_decode(text, start)
+        value = text.index(':', end) + 1
+        _, end = decoder.raw_decode(text, value + len(text[value:]) - len(text[value:].lstrip()))
+        after = end + len(text[end:]) - len(text[end:].lstrip())
+        if key == 'inject_js_end':
+            if text[after] == ',':
+                end = after + 1
+            elif previous_comma is not None:
+                start = previous_comma
+            bom = b'\xef\xbb\xbf' if current.startswith(b'\xef\xbb\xbf') else b''
+            return bom + (text[:start] + text[end:]).encode()
+        previous_comma, cursor = after, after + 1
 
-    if not registration_path.is_file():
-        return False, f"RPG Maker plugin registry not found: {plugins_js}"
-    if not os.path.isfile(bridge_source):
-        return False, f"RPG Maker bridge source not found: {bridge_source}"
 
-    deployment = None
-    previous = {}
-    try:
-        from guest_plugins import prepare_guests
-        # Snapshot the current installation, including user registry edits. The
-        # original backup remains exclusively the uninstall baseline.
-        previous = {path: path.read_bytes() if path.is_file() else None
-                    for path in (registration_path, bridge_dest, manifest_path, backup_path)}
-        manifest = _read_json(manifest_path) if manifest_path.is_file() else {}
-        bridge_bytes = Path(bridge_source).read_bytes()
-        if bridge_dest.is_file():
-            expected = manifest.get('bridge_sha256')
-            if (_sha256(previous[bridge_dest]) != expected and previous[bridge_dest] != bridge_bytes):
-                raise ValueError('RPG Maker bridge has unowned or edited content')
-        original_bytes = previous[registration_path]
-        backup_bytes = previous[backup_path] if previous[backup_path] is not None else original_bytes
-        startup_script = ''
-        if binary_registry:
-            package = json.loads(original_bytes.decode('utf-8-sig'))
-            app_root = registration_path.parent
-            if (app_root / package.get('main', '')).resolve() != (content_dir / 'index.html').resolve():
-                raise ValueError('NW.js package does not start this RPG Maker entry page')
-            if package.get('nodejs', True) is False:
-                raise ValueError('NW.js Node.js support is disabled')
-            startup_script = bridge_dest.resolve().relative_to(app_root.resolve()).as_posix()
-            if 'inject_js_end' in package and not (package['inject_js_end'] == startup_script
-                    and manifest.get('nwjs_startup') == startup_script and backup_path.is_file()):
-                raise ValueError('NW.js startup script is already in use')
-            package['inject_js_end'] = startup_script
-            patched_bytes = (json.dumps(package, ensure_ascii=False, indent=4) + '\n').encode('utf-8')
-            parameters = _rpgmaker_parameters(socket_port, session_id, lookahead_limit, str(content_dir))
-            start = ('if (typeof window !== "undefined" && typeof PluginManager !== "undefined" && '
-                     'typeof Window_Message === "function") {\n'
-                     f'window.__renpyLensAttachParameters = {json.dumps(parameters)};\n')
-            bridge_bytes = start.encode('utf-8') + bridge_bytes + b'\n}\n'
+def _is_legacy_rpgmaker_bridge(data):
+    """Whole-file ownership survives releases; registry edits remain separate."""
+    if not data:
+        return False
+    if is_managed_file(data, 'rpgmaker-bridge'):
+        return True
+    normalized = data.replace(b'\r\n', b'\n')
+    header = (
+        b'/*:\n'
+        b' * @plugindesc RenpyLens runtime text bridge for RPG Maker MV/MZ.\n'
+        b' * @author RenpyLens\n'
+    )
+    if normalized.startswith(b'if (typeof window !== "undefined"'):
+        prefix, separator, body = normalized.partition(header)
+        if (separator and b'window.__renpyLensAttachParameters = ' in prefix
+                and normalized.endswith(b'\n}\n')):
+            normalized = header + body[:-3]
+    return (normalized.startswith(header)
+            and b'@help This file is installed and removed automatically by RenpyLens.' in normalized
+            and normalized.rstrip(b'\n').endswith(b'})();'))
+
+
+def _rpgmaker_files(tx, target, bridge, bridge_source):
+    content = Path(target.content_dir)
+    state = content / RPGMAKER_STATE_DIR
+    manifest_path = state / RPGMAKER_MANIFEST
+    raw = tx.read(manifest_path)
+    manifest = json.loads(raw) if raw is not None else {}
+    if raw is not None and not all(manifest.get(k) for k in ('bridge_sha256', 'original_sha256', 'patched_sha256')):
+        raise ValueError(f'Unowned RPG Maker install manifest: {manifest_path}')
+    registry = content/'js/plugins.js'
+    if manifest.get('nwjs_startup') or (not registry.is_file() and (content/'js/plugins.bin').is_file()):
+        registry = Path(target.root_dir)/'package.json'
+    backup_path = state/(registry.name + '.original')
+    backup = tx.read(backup_path)
+    if not manifest and backup is not None and registry.name == 'plugins.js':
+        # Releases before journaling could stop after the backup/bridge or
+        # registration write. Reconstruct their exact patch before adopting it.
+        current = tx.read(registry)
+        official = Path(bridge_source).read_bytes()
+        installed_bridge = tx.read(bridge)
+        if current is not None and (installed_bridge == official or _is_legacy_rpgmaker_bridge(installed_bridge)):
+            matches = _marked_blocks(current.decode('utf-8'), RPGMAKER_MARKER_BEGIN,
+                                     RPGMAKER_MARKER_END, RPGMAKER_BRIDGE_NAME)
+            candidate = backup
+            if len(matches) == 1:
+                registration = matches[0][0].replace('\r\n', '\n')
+                candidate, _ = _patch_registry(backup, registration)
+            if current == candidate:
+                manifest = dict(original_sha256=_sha256(backup), patched_sha256=_sha256(current),
+                                bridge_sha256=_sha256(installed_bridge))
+    if backup is not None and _sha256(backup) != manifest.get('original_sha256'):
+        raise ValueError(f'Unowned or edited registry backup: {backup_path}')
+    return manifest_path, manifest, registry, backup_path, backup
+
+
+def _registry_baseline(current, manifest, registry, backup):
+    if backup is not None and _sha256(current) == manifest.get('patched_sha256'):
+        if manifest.get('format') == 2 or current == backup:
+            return backup
+        # The old installer kept the first-ever backup even after merging a
+        # subsequent mod edit on reinstall. Prove the original still generates
+        # this registry before using the legacy backup verbatim.
+        if registry.name == 'package.json':
+            package = json.loads(backup.decode('utf-8-sig'))
+            package['inject_js_end'] = manifest['nwjs_startup']
+            legacy = (json.dumps(package, ensure_ascii=False, indent=4) + '\n').encode()
         else:
-            registration = _render_plugin_registration(socket_port, session_id, lookahead_limit, str(content_dir))
-            patched_bytes = _rpgmaker_registry_patch(original_bytes, registration)
-        deployment = prepare_guests(guest_sources, content_dir, kind='nwjs-guest')
-        deployment.stage()
+            blocks = _marked_blocks(current.decode('utf-8'), RPGMAKER_MARKER_BEGIN,
+                                    RPGMAKER_MARKER_END, RPGMAKER_BRIDGE_NAME)
+            legacy = _patch_registry(backup, blocks[0][0].replace('\r\n', '\n'))[0] if len(blocks) == 1 else None
+        if legacy == current:
+            return backup
+    if registry.name == 'package.json':
+        startup = manifest.get('nwjs_startup')
+        return _package_without_startup(current, startup) if startup else current
+    return _registry_clean(current, backup, manifest)
 
-        state_dir.mkdir(exist_ok=True)
-        plugin_dir.mkdir(exist_ok=True)
-        if not backup_path.is_file():
-            backup_path.write_bytes(backup_bytes)
-        _atomic_write(bridge_dest, bridge_bytes)
-        _atomic_write(registration_path, patched_bytes)
 
-        manifest = {
-            "engine": target.engine,
-            "original_sha256": _sha256(backup_bytes),
-            "patched_sha256": _sha256(patched_bytes),
-            "bridge_sha256": _sha256(bridge_bytes),
-            "session_id": session_id,
-        }
-        if startup_script:
-            manifest['nwjs_startup'] = startup_script
-        _atomic_write(
-            manifest_path,
-            json.dumps(manifest, ensure_ascii=False, indent=2).encode("utf-8"),
-        )
-        deployment.commit()
-        return True, f"Injected RPG Maker bridge: {bridge_dest}"
+def _install_rpgmaker_bridge(target, bridge_source, socket_port, session_id, lookahead_limit=0, *, guest_sources=()):
+    content = Path(target.content_dir)
+    bridge = content/'js/plugins'/f'{RPGMAKER_BRIDGE_NAME}.js'
+    try:
+        with _game_transaction(content, 'install RPG Maker bridge') as tx:
+            manifest_path, old, registry, backup_path, backup = _rpgmaker_files(tx, target, bridge, bridge_source)
+            current = tx.read(registry)
+            if current is None:
+                raise ValueError(f'RPG Maker plugin registry not found: {registry}')
+            baseline = _registry_baseline(current, old, registry, backup)
+            bridge_bytes = Path(bridge_source).read_bytes()
+            previous = tx.read(bridge)
+            if (previous is not None and previous != bridge_bytes
+                    and _sha256(previous) != old.get('bridge_sha256')
+                    and not _is_legacy_rpgmaker_bridge(previous)):
+                raise ValueError('RPG Maker bridge has unowned or edited content')
+            if registry.name == 'package.json':
+                package = json.loads(baseline.decode('utf-8-sig'))
+                if (registry.parent/package.get('main', '')).resolve() != (content/'index.html').resolve():
+                    raise ValueError('NW.js package does not start this RPG Maker entry page')
+                if package.get('nodejs', True) is False:
+                    raise ValueError('NW.js Node.js support is disabled')
+                if 'inject_js_end' in package:
+                    raise ValueError('NW.js startup script is already in use')
+                startup = bridge.resolve().relative_to(registry.parent.resolve()).as_posix()
+                end = baseline.rindex(b'}')
+                patched = baseline[:end] + b',"inject_js_end":' + json.dumps(startup).encode() + baseline[end:]
+                manifest = dict(nwjs_startup=startup)
+                parameters = _rpgmaker_parameters(socket_port, session_id, lookahead_limit, str(content))
+                start = ('if (typeof window !== "undefined" && typeof PluginManager !== "undefined" && '
+                         'typeof Window_Message === "function") {\n'
+                         f'window.__renpyLensAttachParameters = {json.dumps(parameters)};\n')
+                bridge_bytes = start.encode() + bridge_bytes + b'\n}\n'
+            else:
+                registration = _render_plugin_registration(socket_port, session_id, lookahead_limit, str(content))
+                patched, manifest = _patch_registry(baseline, registration)
+            bridge_bytes = managed_file(bridge_bytes, 'rpgmaker-bridge', comment=b'//')
+            # Backup is the latest pristine registry, including intervening mod
+            # edits. Uninstall must never restore a stale first-install snapshot.
+            tx.put(backup_path, baseline)
+            _plan_guests(tx, guest_sources, content, 'nwjs-guest')
+            tx.put(bridge, bridge_bytes)
+            tx.entry(registry, patched, baseline)
+            manifest.update(format=2, engine=target.engine, original_sha256=_sha256(baseline), patched_sha256=_sha256(patched),
+                            bridge_sha256=_sha256(bridge_bytes), session_id=session_id)
+            tx.put(manifest_path, json.dumps(manifest, ensure_ascii=False, indent=2).encode())
+            tx.commit(_atomic_write)
+        return True, f'Injected RPG Maker bridge: {bridge}'
     except Exception as exc:
-        failures = []
-        for path, content in previous.items():
-            try:
-                if content is None:
-                    path.unlink(missing_ok=True)
-                elif not path.is_file() or path.read_bytes() != content:
-                    _atomic_write(path, content)
-            except OSError as error:
-                failures.append(str(error))
-        if deployment:
-            try:
-                deployment.rollback()
-            except OSError as error:
-                failures.append(str(error))
-        suffix = '; rollback failed: ' + '; '.join(failures) if failures else ''
-        return False, f"Failed to install RPG Maker bridge: {exc}{suffix}"
+        return False, f'Failed to install RPG Maker bridge: {exc}'
 
 
 def _uninstall_rpgmaker_bridge(target: GameTarget) -> tuple[bool, str]:
-    content_dir = Path(target.content_dir)
-    plugins_js = content_dir / "js" / "plugins.js"
-    bridge_dest = content_dir / "js" / "plugins" / f"{RPGMAKER_BRIDGE_NAME}.js"
-    state_dir = content_dir / RPGMAKER_STATE_DIR
-    manifest_path = state_dir / RPGMAKER_MANIFEST
+    from application_paths import resource_path
+    content = Path(target.content_dir)
+    bridge = content/'js/plugins'/f'{RPGMAKER_BRIDGE_NAME}.js'
     try:
-        from guest_plugins import remove_guests
-        # Locked .node files keep their index and installation metadata so the
-        # player can close the game and retry removal without losing ownership.
-        remove_guests(content_dir)
-        manifest = _read_json(manifest_path) if manifest_path.is_file() else {}
-        startup_script = manifest.get('nwjs_startup')
-        registration_path = Path(target.root_dir) / 'package.json' if startup_script else plugins_js
-        backup_path = state_dir / (registration_path.name + '.original')
-        current_bytes = registration_path.read_bytes() if registration_path.is_file() else b""
-        patched_hash = str(manifest.get("patched_sha256") or "")
-        if backup_path.is_file() and patched_hash and _sha256(current_bytes) == patched_hash:
-            _atomic_write(registration_path, backup_path.read_bytes())
-        elif startup_script and current_bytes:
-            package = json.loads(current_bytes.decode('utf-8-sig'))
-            if package.get('inject_js_end') == startup_script:
-                del package['inject_js_end']
-                _atomic_write(registration_path, (json.dumps(package, ensure_ascii=False, indent=4) + '\n').encode('utf-8'))
-        elif plugins_js.is_file():
-            current_text = current_bytes.decode("utf-8-sig")
-            cleaned_text = _remove_marker_block(current_text)
-            if cleaned_text != current_text:
-                bom = b"\xef\xbb\xbf" if current_bytes.startswith(b"\xef\xbb\xbf") else b""
-                _atomic_write(plugins_js, bom + cleaned_text.encode("utf-8"))
-
-        expected_bridge_hash = str(manifest.get("bridge_sha256") or "")
-        if bridge_dest.is_file():
-            if not expected_bridge_hash or _sha256(bridge_dest.read_bytes()) == expected_bridge_hash:
-                bridge_dest.unlink()
-
-        for path in (manifest_path, backup_path):
-            if path.exists():
-                path.unlink()
-        if state_dir.is_dir() and not any(state_dir.iterdir()):
-            state_dir.rmdir()
-        return True, "RPG Maker bridge removed"
+        with _game_transaction(content, 'remove RPG Maker bridge') as tx:
+            manifest_path, manifest, registry, backup_path, backup = _rpgmaker_files(
+                tx, target, bridge, resource_path('assets', 'RenpyLensBridge.js'))
+            current = tx.read(registry)
+            if current is not None:
+                tx.put(registry, _registry_baseline(current, manifest, registry, backup))
+            previous = tx.read(bridge)
+            if previous is not None:
+                if not (_is_legacy_rpgmaker_bridge(previous) or
+                        _sha256(previous) == manifest.get('bridge_sha256')):
+                    raise ValueError('RPG Maker bridge not fully removed: unowned file preserved: RenpyLensBridge.js')
+                tx.put(bridge, None)
+            _plan_guest_removal(tx, content)
+            tx.put(backup_path, None)
+            tx.put(manifest_path, None)
+            tx.prune.add(tx.path(manifest_path.parent))
+            tx.commit(_atomic_write)
+        return True, 'RPG Maker bridge removed'
     except Exception as exc:
-        return False, f"Failed to remove RPG Maker bridge: {exc}"
+        return False, f'Failed to remove RPG Maker bridge: {exc}'
+
+
+def _rpgmaker_launch_environment(target):
+    with _game_transaction(target.content_dir, 'launch RPG Maker'):
+        return None
 
 
 def renpy_hook_directory(target: GameTarget) -> str:
@@ -567,9 +637,11 @@ def renpy_hook_directory(target: GameTarget) -> str:
 
 
 def _renpy_launch_environment(target: GameTarget) -> dict[str, str] | None:
+    directory = renpy_hook_directory(target)
+    with _game_transaction(directory, 'launch RenPy'):
+        pass
     if not target.bundle_path:
         return None
-    directory = renpy_hook_directory(target)
     environment = os.environ.copy()
     previous = environment.get("RENPY_SEARCHPATH", "")
     environment["RENPY_SEARCHPATH"] = "::".join(filter(None, (previous, directory)))
@@ -635,7 +707,8 @@ def _rpgmaker_actors(data_dir: Path, check=lambda: None) -> dict[int, str]:
         if isinstance(identity, str) and identity.strip().isdecimal():
             identity = int(identity)
         if type(identity) is int and identity > 0:
-            result[identity] = str(actor.get("name") or "").strip()
+            name = actor.get("name")
+            result[identity] = name.strip() if isinstance(name, str) else ""
     return result
 
 
@@ -857,30 +930,30 @@ def _character_scan_check():
 
 def _scan_characters(target, *, names_policy=None):
     from renpy_character_extractor import scan_character_profiles
-    return scan_character_profiles(target.content_dir, check=_character_scan_check, names_policy=names_policy)
+    plans = scan_character_profiles(target.content_dir, check=_character_scan_check, names_policy=names_policy)
+    return static_profiles(plans, renpy=True, source_bindings=True)
 
 
 def _scan_rpgmaker_characters(target, *, names_policy=None):
     _character_scan_check()
-    return [dict(character_id=_rpgmaker_actor_identity(actor_id), who=name)
-            for actor_id, name in _rpgmaker_actors(Path(target.content_dir) / "data", _character_scan_check).items()
-            if name]
+    actors = _rpgmaker_actors(Path(target.content_dir) / "data", _character_scan_check)
+    return static_profiles(dict(character_id=_rpgmaker_actor_identity(actor_id), who=name)
+                           for actor_id, name in actors.items())
 
 
 def _scan_rgss3_characters(target, *, names_policy=None):
     from rgss3.scanner import actor_profiles
-    return actor_profiles(target.exe_path, _character_scan_check)
+    return static_profiles(actor_profiles(target.exe_path, _character_scan_check))
 
 
 def _stable_character_profiles(rows):
-    profiles = {}
-    for row in rows:
-        _character_scan_check()
-        identity, speaker = row.get('character_id'), row.get('speaker')
-        if identity and speaker and not re.search(r'[{}⟦⟧]', identity + speaker):
-            if profiles.setdefault(identity, speaker) != speaker:
-                profiles[identity] = ''
-    return [dict(character_id=identity, who=speaker) for identity, speaker in profiles.items() if speaker]
+    def candidates():
+        for row in rows:
+            _character_scan_check()
+            identity = row.get('character_id')
+            if identity and not re.search(r'[{}⟦⟧]', identity):
+                yield dict(character_id=identity, who=row.get('speaker'))
+    return static_profiles(candidates())
 
 
 def _scan_native_characters(target, *, names_policy=None):
@@ -905,9 +978,8 @@ def _scan_yofu_characters(target, *, names_policy=None):
     names = {}
     def collect(rows):
         for row in rows:
-            speaker = row.get('speaker')
-            if isinstance(speaker, str) and speaker.strip() and not re.search(r'[<>{}⟦⟧]', speaker):
-                name = speaker.strip()
+            name = static_name(row.get('speaker'))
+            if name:
                 names[name] = dict(character_id=character_key('', name), who=name)
     yofu_bridge.scan(target, collect, _character_scan_check, lambda:False, lambda *args:None)
     return list(names.values())
@@ -1034,10 +1106,10 @@ ENGINE_ADAPTERS = {
         reading_snapshot=True, install_before_attach=True, pending_launch_is_attached=True),
     ENGINE_RPGMAKER_MV: EngineAdapter('RPG Maker MV', EngineCapabilities(offline_scan=True), _detect_rpgmaker,
         _install_rpgmaker, _uninstall_rpgmaker_bridge, scan=_scan_rpgmaker, attach=_attach_rpgmaker,
-        character_scan=_scan_rpgmaker_characters),
+        character_scan=_scan_rpgmaker_characters, launch_environment=_rpgmaker_launch_environment),
     ENGINE_RPGMAKER_MZ: EngineAdapter('RPG Maker MZ', EngineCapabilities(offline_scan=True), None,
         _install_rpgmaker, _uninstall_rpgmaker_bridge, scan=_scan_rpgmaker, attach=_attach_rpgmaker,
-        character_scan=_scan_rpgmaker_characters),
+        character_scan=_scan_rpgmaker_characters, launch_environment=_rpgmaker_launch_environment),
     ENGINE_RPGMAKER_VX_ACE: EngineAdapter('RPG Maker VX Ace (RGSS3)', EngineCapabilities(offline_scan=True),
         _detect_rgss3, lambda t, o: check_rgss3_backend(), _remove_runtime_bridge,
         scan=_scan_rgss3, bridge_factory=_rgss3_bridge, attach_requires_restart=True, bridge_prefetch=True,
@@ -1146,7 +1218,7 @@ def _experimental_bridge(target, session_id, receive, _prefetch):
     if profile.backend == 'suika2':
         return ExperimentalSuika2Bridge(session_id, receive)
     return ExperimentalLunaBridge(session_id, receive, profile.runtime_dir, profile.source,
-                                  emulator=profile.emulator)
+                                  emulator=profile.emulator, embed=profile.embed)
 
 
 _EXPERIMENTAL_ADAPTER = EngineAdapter(

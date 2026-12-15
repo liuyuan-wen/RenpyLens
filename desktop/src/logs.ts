@@ -3,6 +3,8 @@ import { call } from "./api";
 import type { CommandParams } from "../../packages/protocol";
 
 export const LOG_PAGE_SIZE = 100;
+const LOG_CACHE_COUNT = 2000;
+const LOG_CACHE_BYTES = 4 * 1024 * 1024;
 export const logModules = [
   "system",
   "settings",
@@ -30,25 +32,81 @@ export function frontendFailure(value: unknown, fallback = "") {
   });
   return { message: stack, error_type: typeof error?.name === "string" && /^[\w.]{1,80}$/.test(error.name) ? error.name : "Error", locations };
 }
+const logKey = (row: Log) => `${row.session_id ?? ""}:${row.id}`;
+
 function orderLogs(previous: Log[], incoming: Log[]): Log[] {
   const rows = new Map<string, Log>();
   for (const row of [...previous, ...incoming])
-    rows.set(`${row.session_id ?? ""}:${row.id}`, row);
+    rows.set(logKey(row), row);
   return [...rows.values()].sort((a, b) => a.id - b.id);
 }
 
+type LogIndex = { bytes: number; entries: Map<string, { row: Log; bytes: number }> };
+const logIndexes = new WeakMap<Log[], LogIndex>();
+
 export function mergeLogs(previous: Log[] = [], incoming: Log[] = []): Log[] {
-  const sorted = orderLogs(previous, incoming).slice(-2000);
-  let bytes = 0;
-  for (let i = sorted.length - 1; i >= 0; i--) {
-    bytes += encoder.encode(JSON.stringify(sorted[i])).length;
-    if (bytes > 4 * 1024 * 1024 && sorted.length - i > LOG_PAGE_SIZE) return sorted.slice(i + 1);
+  const cached = logIndexes.get(previous);
+  const index: LogIndex = cached ?? { bytes: 0, entries: new Map() };
+  const batch = new Map<string, Log>();
+  if (!cached) for (const row of previous) batch.set(logKey(row), row);
+  for (const row of incoming) batch.set(logKey(row), row);
+
+  const added: Log[] = [];
+  let replaced = false;
+  for (const [key, row] of batch) {
+    const existing = index.entries.get(key);
+    if (existing?.row === row) continue;
+    const bytes = encoder.encode(JSON.stringify(row)).length;
+    index.bytes += bytes - (existing?.bytes ?? 0);
+    index.entries.set(key, { row, bytes });
+    if (existing) replaced = true;
+    else added.push(row);
   }
-  return sorted;
+  if (cached && !replaced && !added.length) return previous;
+
+  const retained = !cached ? [] : replaced
+    ? previous.map(row => index.entries.get(logKey(row))!.row)
+    : previous;
+  added.sort((a, b) => a.id - b.id);
+  let sorted: Log[];
+  if (!retained.length || !added.length || retained.at(-1)!.id <= added[0].id) {
+    sorted = retained.concat(added);
+  } else {
+    sorted = [];
+    let left = 0, right = 0;
+    while (left < retained.length && right < added.length) {
+      if (retained[left].id <= added[right].id) sorted.push(retained[left++]);
+      else sorted.push(added[right++]);
+    }
+    sorted = sorted.concat(retained.slice(left), added.slice(right));
+  }
+  let first = 0;
+  while (sorted.length - first > LOG_CACHE_COUNT ||
+      (index.bytes > LOG_CACHE_BYTES && sorted.length - first > LOG_PAGE_SIZE)) {
+    const key = logKey(sorted[first++]);
+    index.bytes -= index.entries.get(key)!.bytes;
+    index.entries.delete(key);
+  }
+  const next = first ? sorted.slice(first) : sorted;
+  // The index belongs to the latest snapshot. Branching from an older array
+  // rebuilds it without changing the published rows.
+  logIndexes.delete(previous);
+  logIndexes.set(next, index);
+  return next;
+}
+
+function logPageTail(rows: Log[]) {
+  if (rows.length <= LOG_PAGE_SIZE) return rows;
+  // The current run arrives in increasing ID order. Each input's newest
+  // page already excludes entries that cannot reach the combined page.
+  for (let i = 1; i < rows.length; i++) {
+    if (rows[i - 1].id >= rows[i].id) return rows;
+  }
+  return rows.slice(-LOG_PAGE_SIZE);
 }
 
 export function mergeLogPage(previous: Log[] = [], incoming: Log[] = []): Log[] {
-  return orderLogs(previous, incoming).slice(-LOG_PAGE_SIZE);
+  return orderLogs(logPageTail(previous), logPageTail(incoming)).slice(-LOG_PAGE_SIZE);
 }
 
 export async function readLogPage(params: CommandParams["logs.query"], signal?: AbortSignal) {

@@ -4,9 +4,12 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 import contextvars
 import threading
+import time
 from contextlib import ExitStack
-from concurrent.futures import CancelledError
+from concurrent.futures import CancelledError, FIRST_COMPLETED, ThreadPoolExecutor, wait
+from copy import deepcopy
 from functools import wraps
+from types import MappingProxyType
 from .diagnostics import diagnostics as journal
 
 from renpylens_sdk.contracts import (ServiceError, json_value, validate, CallIdentity,
@@ -25,6 +28,23 @@ _cleanup_chain = contextvars.ContextVar('plugin_cleanup_chain', default=False)
 def failure_text(error):
     details = getattr(error, 'details', None)
     return (details.get('traceback') or str(error)) if isinstance(details, dict) else str(error)
+
+def _public_event_payload(event, payload):
+    if event == 'session.message':
+        message = payload['message']
+        if message.get('type') == 'hook_ready' and 'font_transfer_protocol' in message:
+            return {**payload, 'message': {key: value for key, value in message.items()
+                                           if key != 'font_transfer_protocol'}}
+        if message.get('type') == 'font_resource' and ('transfer_id' in message or 'error' in message):
+            public = {key: value for key, value in message.items() if key not in ('transfer_id', 'error')}
+            if 'error' in message:
+                public.update(offset=0, total=0, data='', face=0)
+            return {**payload, 'message': public}
+    return payload
+
+
+def public_event_snapshot(event, payload):
+    return json_value(_public_event_payload(event, payload))
 
 
 def transition(method):
@@ -50,6 +70,7 @@ class PluginDefinition:
     dependency_versions: dict = field(default_factory=dict)
     optional_requires: tuple = ()
     startup_critical: bool = True
+    parallel_start: bool = False
 
 
 class ServiceClient(PublicServiceClient):
@@ -91,10 +112,13 @@ class ActivationContext(ServiceConsumer):
             raise ServiceError("UNDECLARED_DEPENDENCY", f"{self.id} did not declare {service}")
         return ServiceClient(self.runtime, self.id, service, self.scope.generation)
 
-    def _subscribe(self, event, callback):
+    def _subscribe(self, event, callback, *, worker=False):
         if event not in self.definition.subscribes:
             raise ServiceError('UNDECLARED_EVENT', f'{self.id} cannot subscribe to {event}')
-        release = self.runtime.subscribe(self.id, event, callback)
+        # Bundled session observers borrow the decoded packet. The event and
+        # its nested values belong to the Hook and must be treated as read-only.
+        borrowed = self.definition.builtin and event == 'session.message'
+        release = self.runtime.subscribe(self.id, event, callback, borrowed=borrowed, worker=worker)
         try: self.scope.defer(release)
         except Exception:
             release()
@@ -141,6 +165,7 @@ class PluginRuntime:
         self.definitions = {}
         self.bindings = dict(bindings or {})
         self.publish = publish or (lambda *_: None)
+        self._publish_owned_events = publish is not None and not hasattr(publish, 'wants_plugin_event')
         self.scopes, self.states, self.errors = {}, {}, {}
         self.services, self.listeners = {}, {}
         self.features = {}
@@ -233,33 +258,117 @@ class PluginRuntime:
         return order
 
     @transition
-    def start(self, *, isolate=False):
+    def start(self, *, isolate=False, on_ready=None, first=(), cancel=None):
         order = self.resolve(isolate=isolate)
         for owner,error in self.resolution_errors.items(): self.fail(owner,error)
         critical = {key for key,definition in self.definitions.items()
                     if definition.builtin and definition.startup_critical} | set(self.bindings.values())
-        for owner in order:
-            if self.states.get(owner) == 'failed': continue
+
+        def failed(owner, error):
+            affected = self.dependents(owner)
+            self.fail(owner, error)
+            if not isolate or critical.intersection(affected):
+                raise error
+
+        def complete(owner, started):
+            self._finish_activation(owner)
+            if journal.sink:
+                journal.sink.emit('plugins', 'plugin.activation_timing', plugin_id=owner,
+                                  duration_ms=round((time.perf_counter()-started)*1000))
+            if on_ready:
+                on_ready(owner)
+
+        pending = dict.fromkeys([*(key for key in first if key in order), *order])
+        dependencies = {owner: {provider for service in self.definitions[owner].requires
+                               for provider in self.extensions.get(service, (self.selected.get(service),))
+                               if provider != owner}
+                        for owner in order}
+        running = {}
+        # Registry transitions, built-in activation and failure propagation
+        # stay on the coordinator. Only independent worker handshakes fan out.
+        with ThreadPoolExecutor(max_workers=4, thread_name_prefix='plugin-start') as pool:
             try:
-                self._activate(owner)
-            except Exception as error:
-                affected = self.dependents(owner)
-                self.fail(owner,error)
-                if not isolate or critical.intersection(affected):
-                    self.close()
-                    raise
+                while pending or running:
+                    if cancel and cancel.is_set():
+                        raise ServiceError('CANCELLED', 'Plugin startup was cancelled')
+                    for future, (owner, started) in tuple(running.items()):
+                        if not future.done():
+                            continue
+                        del running[future]
+                        try:
+                            future.result()
+                            complete(owner, started)
+                        except Exception as error:
+                            failed(owner, error)
+                    local = None
+                    for owner in tuple(pending):
+                        if self.states[owner] == 'failed':
+                            del pending[owner]
+                        elif all(self.states.get(dependency) == 'ready' for dependency in dependencies[owner]):
+                            if self.definitions[owner].parallel_start:
+                                if len(running) == 4:
+                                    continue
+                                del pending[owner]
+                                started = time.perf_counter()
+                                try:
+                                    scope = self._begin_activation(owner)
+                                    future = pool.submit(self._run_activation, owner, scope)
+                                    running[future] = (owner, started)
+                                except Exception as error:
+                                    failed(owner, error)
+                            elif local is None:
+                                local = owner
+                    if local is not None:
+                        del pending[local]
+                        started = time.perf_counter()
+                        try:
+                            self._run_activation(local, self._begin_activation(local))
+                            complete(local, started)
+                        except Exception as error:
+                            failed(local, error)
+                    elif running:
+                        wait(running, timeout=.05 if cancel else None, return_when=FIRST_COMPLETED)
+                    elif pending:
+                        raise ServiceError('MISSING_DEPENDENCY', 'Unresolved plugin activation dependencies')
+            except BaseException:
+                for owner, _ in running.values():
+                    self.scopes[owner].stop()
+                wait(running)
+                for owner, _ in running.values():
+                    self._dispose(owner)
+                    if self.states[owner] != 'failed':
+                        self.states[owner] = 'stopped'
+                        self.changed(owner)
+                self.close()
+                raise
         return self
 
     def _activate(self, owner):
+        self._run_activation(owner, self._begin_activation(owner))
+        self._finish_activation(owner)
+
+    def _begin_activation(self, owner):
         self.check_cleanup({owner}, dependencies=True)
         self.generation += 1
         scope = self.scopes[owner] = ResourceScope(owner, self.generation)
         self.states[owner] = 'activating'
         self.changed(owner)
+        return scope
+
+    def _run_activation(self, owner, scope):
         definition = self.definitions[owner]
         if definition.activate:
-            release = definition.activate(ActivationContext(self, definition, scope))
-            if release: scope.defer(release)
+            with scope.call():
+                release = definition.activate(ActivationContext(self, definition, scope))
+                if release:
+                    try:
+                        scope.defer(release)
+                    except ServiceError:
+                        release()
+                        raise
+
+    def _finish_activation(self, owner):
+        definition = self.definitions[owner]
         missing = [name for name in definition.provides
                    if (name in self.extensions or self.selected.get(name) == owner) and (owner, name) not in self.services]
         if missing:
@@ -309,6 +418,13 @@ class PluginRuntime:
             self.services.pop((owner, service), None)
 
     def call(self, caller, service, method, params, *, generation=None, cancel=None, on_progress=None, provider=None):
+        from contextlib import nullcontext
+        guard = getattr(self, 'operation_guard', None)
+        with guard(method) if guard else nullcontext():
+            return self._call(caller, service, method, params, generation=generation, cancel=cancel,
+                              on_progress=on_progress, provider=provider)
+
+    def _call(self, caller, service, method, params, *, generation=None, cancel=None, on_progress=None, provider=None):
         definition = self.definitions.get(caller)
         if definition is None or service not in (*definition.requires, *definition.optional_requires, *definition.provides):
             raise ServiceError("UNDECLARED_DEPENDENCY", f"{caller} cannot call {service}")
@@ -395,14 +511,21 @@ class PluginRuntime:
         finally:
             _call_chain.reset(token)
 
-    def subscribe(self, owner, event, callback):
+    def subscribe(self, owner, event, callback, *, borrowed=False, worker=False):
+        private = {
+            'builtin.quota.changed':{'renpylens.providers'},
+            'translation.daily_quota.changed':{'renpylens.gameplay','renpylens.ocr','renpylens.overlay'},
+        }
+        if event in private and owner not in private[event]:
+            raise ServiceError('FORBIDDEN','Daily quota events are private')
+        listener = (owner, callback, borrowed, worker)
         with self.lock:
-            self.listeners.setdefault(event, []).append((owner, callback))
+            self.listeners.setdefault(event, []).append(listener)
         def release():
             with self.lock:
                 values = self.listeners.get(event, [])
-                if (owner, callback) in values:
-                    values.remove((owner, callback))
+                if listener in values:
+                    values.remove(listener)
         return release
 
     def emit(self, owner, event, payload):
@@ -411,16 +534,22 @@ class PluginRuntime:
         for service, provider in self.selected.items():
             if event in self.definitions[provider].provides[service].get('events', ()) and owner != provider:
                 raise ServiceError('EVENT_OWNER', f'{owner} is not the selected publisher of {event}')
-        value = json_value(payload)
         with self.lock:
-            listeners = tuple(self.listeners.get(event, ()))
-        for target, callback in listeners:
-            scope = self.scopes.get(target)
-            if scope and not scope.cancelled.is_set():
+            listeners = [(scope, callback, borrowed, worker)
+                         for target, callback, borrowed, worker in self.listeners.get(event, ())
+                         if (scope := self.scopes.get(target)) and not scope.cancelled.is_set()]
+        owned = self._publish_owned_events or any(not row[2] for row in listeners)
+        value = public_event_snapshot(event, payload) if owned else None
+        view = MappingProxyType(payload) if any(row[2] for row in listeners) else None
+        for scope, callback, borrowed, worker in listeners:
+            if not scope.cancelled.is_set():
+                target = scope.owner
                 failure = None
                 identity = call_identity.set(CallIdentity(owner,self.scopes[owner].generation if owner in self.scopes else 0))
                 try:
-                    with scope.call(): callback(json_value(value))
+                    # Worker callbacks only enqueue; the worker RPC serializes
+                    # this owned JSON snapshot into an independent mutable value.
+                    with scope.call(): callback(view if borrowed else value if worker else deepcopy(value))
                 except Exception as error:
                     journal.exception('plugins', 'plugins.event.failed', error,
                         plugin_id=target, event_name=event, publisher_id=owner, generation=scope.generation)
@@ -430,7 +559,10 @@ class PluginRuntime:
                 if failure:
                     threading.Thread(target=self.fail,args=(target,failure),
                         kwargs={'generation':scope.generation},daemon=True,name='plugin-event-failure').start()
-        self.publish('plugins.event', {'plugin_id':owner, 'name':event, 'payload':value})
+        # Registry diagnostics can observe the raw event. The desktop publisher
+        # decides whether to build a public snapshot at its own subscription boundary.
+        self.publish('plugins.event', {'plugin_id':owner, 'name':event,
+                                      'payload':value if self._publish_owned_events else payload})
 
     @transition
     def fail(self, owner, error, *, generation=None):

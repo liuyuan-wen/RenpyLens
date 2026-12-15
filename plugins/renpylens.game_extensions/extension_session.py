@@ -1,4 +1,6 @@
 """Host-owned transport and resources for manifest-declared game extensions."""
+from concurrent.futures import Future, wait
+from contextvars import copy_context
 from pathlib import Path
 import os
 import secrets
@@ -21,6 +23,8 @@ class GameExtensions:
         self.connection, self.session_id, self.runtime_session = 'disconnected', '', ''
         self.extension_session = ''
         self.handles, self.pending = {}, {}
+        self._owners = set()
+        self._closing = False
 
     def snapshot(self, _=None):
         game = self.session.call('snapshot', {}).get('target')
@@ -95,7 +99,8 @@ class GameExtensions:
             for pending in self.pending.values():
                 pending['message'] = {'error':{'code':'STALE_SCOPE','message':'The game session ended'}}
                 pending['event'].set()
-        for entry in entries: shutil.rmtree(entry['directory'])
+        for entry in entries:
+            self._remove_directory(entry)
         self.changed()
 
     def _entry(self, handle):
@@ -105,7 +110,9 @@ class GameExtensions:
             raise ServiceError('RESOURCE_OWNER', 'Game extension belongs to another plugin generation')
         return entry
 
-    def _request(self, handle, operation, **values):
+    def _request(self, handle, operation, *, deadline=None, **values):
+        if deadline is None:
+            deadline = time.monotonic() + self.RESPONSE_TIMEOUT
         with self.lock:
             session_id = self.session_id
             extension_session = self.extension_session
@@ -119,16 +126,21 @@ class GameExtensions:
             pending = {'handle':handle,'event':threading.Event()}
             self.pending[request_id] = pending
         try:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise ServiceError('HOOK_TIMEOUT','The game did not acknowledge the operation')
             if operation == 'load': entry['loaded'] = True
             ok, error = self.session.call('control', {'command':'game_extension','payload':{
                 'operation':operation,'handle':handle,'session_id':session_id,'request_id':request_id,
                 'game_extensions_session':extension_session,
-                'expires_at':time.time()+self.RESPONSE_TIMEOUT, **values}})
+                'expires_at':time.time()+remaining, **values}})
             if not ok: raise ServiceError('HOOK_DISCONNECTED', error or 'Cannot contact the game Hook')
-            deadline, cancellation = time.monotonic()+self.RESPONSE_TIMEOUT, call_cancelled.get()
-            while not pending['event'].wait(.05):
+            cancellation = call_cancelled.get()
+            while not pending['event'].is_set():
                 if cancellation and cancellation.is_set(): raise ServiceError('CANCELLED','Game extension request cancelled')
-                if time.monotonic() >= deadline: raise ServiceError('HOOK_TIMEOUT','The game did not acknowledge the operation')
+                remaining = deadline - time.monotonic()
+                if remaining <= 0: raise ServiceError('HOOK_TIMEOUT','The game did not acknowledge the operation')
+                pending['event'].wait(min(.05, remaining))
             message = pending['message']
             if message.get('error'):
                 failure = message['error']
@@ -148,16 +160,27 @@ class GameExtensions:
         root, entrypoint = extension_resources(manifest.path, extension)
         directory = Path(tempfile.mkdtemp(prefix='renpylens-game-extension-'))
         handle = secrets.token_urlsafe(24)
-        entry = {'owner':owner,'directory':directory,'session_id':self.session_id,'loaded':False}
-        with self.lock: self.handles[handle] = entry
+        entry = {'owner':owner,'directory':directory,'loaded':False}
         try:
+            with self.lock:
+                if self._closing:
+                    raise ServiceError('STALE_SCOPE', 'The game extension transport is closing')
+                entry['session_id'] = self.session_id
+                self.handles[handle] = entry
             shutil.copytree(root, directory/'code', ignore=shutil.ignore_patterns('__pycache__','*.pyc','*.pyo'))
             # Host cleanup also covers workers that crash without deactivating.
-            self.context.runtime.scopes[owner.plugin_id].defer(lambda:self._unload(handle), last=True)
+            with self.lock:
+                if owner not in self._owners:
+                    self.context.runtime.scopes[owner.plugin_id].defer(lambda:self._release_owner(owner), last=True)
+                    self._owners.add(owner)
             self._request(handle,'load',root=str(directory/'code'),entry=str(entrypoint.relative_to(root)))
             return {'handle':handle}
         except Exception as error:
-            try: self._unload(handle)
+            try:
+                if handle in self.handles:
+                    self._unload(handle)
+                else:
+                    self._remove_directory(entry)
             except Exception as cleanup:
                 raise ServiceError('PLUGIN_CLEANUP',f'{error}; {cleanup}') from error
             raise
@@ -170,25 +193,76 @@ class GameExtensions:
         self._entry(params['handle'])
         return self._unload(params['handle'])
 
-    def _unload(self, handle):
-        with self.lock: entry = self.handles.get(handle)
-        if entry is None: return None
-        if entry.get('cleanup_error'): raise entry['cleanup_error']
+    @staticmethod
+    def _remove_directory(entry):
         try:
-            result = self._request(handle,'unload') if entry['loaded'] else None
             shutil.rmtree(entry['directory'])
+        except FileNotFoundError:
+            if entry['directory'].exists():
+                raise
+
+    def _unload(self, handle, deadline=None):
+        with self.lock:
+            entry = self.handles.get(handle)
+            if entry is None: return None
+            pending = entry.get('unloading')
+            if pending is None:
+                owned = entry['unloading'] = Future()
+        if pending is not None:
+            return pending.result(timeout=None if deadline is None else max(0, deadline-time.monotonic()))
+        try:
+            if entry['loaded']:
+                result = self._request(handle,'unload',deadline=deadline)
+                with self.lock:
+                    entry['loaded'] = False
+                    entry['unload_result'] = result
+            self._remove_directory(entry)
         except Exception as error:
-            entry['cleanup_error'] = error
+            with self.lock:
+                entry.pop('unloading')
+            owned.set_exception(error)
             raise
         with self.lock: self.handles.pop(handle, None)
+        result = entry.get('unload_result')
+        owned.set_result(result)
         return result
 
-    def close(self):
+    def _release_owner(self, owner):
+        with self.lock:
+            self._owners.discard(owner)
+            handles = [handle for handle, entry in self.handles.items() if entry['owner'] == owner]
+        self._unload_group(handles)
+
+    def _unload_group(self, handles):
+        deadline = time.monotonic() + self.RESPONSE_TIMEOUT
+        jobs = []
+        def release(handle, result):
+            try:
+                self._unload(handle, deadline)
+            except Exception as error:
+                result.set_exception(error)
+            else:
+                result.set_result(None)
+        for handle in handles:
+            result = Future()
+            jobs.append(result)
+            context = copy_context()
+            threading.Thread(target=context.run, args=(release, handle, result),
+                             name='game-extension-unload', daemon=True).start()
+        wait(jobs, timeout=max(0, deadline-time.monotonic()))
         errors = []
-        for handle in list(self.handles):
-            try: self._unload(handle)
-            except Exception as error: errors.append(str(error))
+        for result in jobs:
+            if not result.done():
+                errors.append('The game did not acknowledge the operation')
+            elif result.exception() is not None:
+                errors.append(str(result.exception()))
         if errors: raise ServiceError('PLUGIN_CLEANUP','; '.join(errors))
+
+    def close(self):
+        with self.lock:
+            self._closing = True
+            handles = tuple(self.handles)
+        self._unload_group(handles)
 
     def handlers(self):
         return {'snapshot':self.snapshot,'load':self.load,'call':self.call,'unload':self.unload}

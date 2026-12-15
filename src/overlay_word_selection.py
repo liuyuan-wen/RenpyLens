@@ -1,22 +1,19 @@
 """Chinese word boundaries for Qt's otherwise unsegmented Han selections."""
 from functools import lru_cache
 import re
-from threading import Thread
 
 from jieba import Tokenizer
+from threading import Thread
 
 
 _HAN = re.compile(r'[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\U00020000-\U000323af]')
 _tokenizer = Tokenizer()
-_warmup_thread = None
 
 
-def prepare_word_selection(text):
-    """Load the dictionary off the UI thread when Chinese first appears."""
-    global _warmup_thread
-    if _warmup_thread is None and _HAN.search(text):
-        _warmup_thread = Thread(target=_tokenizer.initialize, daemon=True)
-        _warmup_thread.start()
+def warm_word_selection():
+    # Tokenizer.initialize serializes concurrent calls, including a first
+    # selection during startup. Keep dictionary I/O off the Qt event thread.
+    Thread(target=_tokenizer.initialize, name='caption-segmentation', daemon=True).start()
 
 
 @lru_cache(maxsize=128)

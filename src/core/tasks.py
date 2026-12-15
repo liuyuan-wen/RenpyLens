@@ -12,8 +12,11 @@ class TaskCancelled(Exception):
 
 
 class TaskService:
-    def __init__(self, publish):
+    PROGRESS_INTERVAL = .2
+
+    def __init__(self, publish=None):
         self.publish = publish
+        self._notified_rows = 0
         self._lock = RLock()
         self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="workbench-task")
         self.cancelled = Event()
@@ -35,7 +38,9 @@ class TaskService:
             self.state = {"id":uuid.uuid4().hex, "kind":kind, "scope":scope, "state":"running",
                           "progress":0,"total":0,"message":"", "started_at":time.time(), **metadata}
             self._resources = []
+            self._notified_rows = 0
             self._log_progress_at = 0
+            self._progress_at = float('-inf')
             self._log_stage = ""
             journal.emit("tasks", "task.started", kind=kind, task_id=self.state["id"], scope=scope, **metadata)
             result = deepcopy(self.state)
@@ -85,18 +90,27 @@ class TaskService:
             raise TaskCancelled()
 
     def progress(self, current, total=0, message=""):
-        self.check()
-        self.state.update(progress=current,total=total,message=message)
-        now = time.monotonic()
-        # A path/filename is progress data, not a new stage. Stages are explicit.
-        if now - self._log_progress_at >= 5:
-            self._log_progress_at = now
-            journal.emit("tasks", "task.progress", task_id=self.state["id"], progress=current, total=total)
-        self._notify()
+        with self._lock:
+            self.check()
+            self.state.update(progress=current,total=total,message=message)
+            now = time.monotonic()
+            # Every update reaches snapshot and the terminal event. Repeated
+            # updates in one interval need only one broadcast.
+            if now - self._log_progress_at >= 5:
+                self._log_progress_at = now
+                journal.emit("tasks", "task.progress", task_id=self.state["id"], progress=current, total=total)
+            if now - self._progress_at >= self.PROGRESS_INTERVAL:
+                self._progress_at = now
+                self._notify()
 
     def translation_stats(self, stats):
         with self._lock:
             self.state["translation_stats"] = dict(stats)
+
+    def append_scan_game(self, game):
+        with self._lock:
+            self.check()
+            self.state["games"].append(game)
 
     def stage(self, stage):
         if stage != self._log_stage:
@@ -120,7 +134,19 @@ class TaskService:
             return deepcopy(state)
 
     def _notify(self):
-        self.publish("task", self.snapshot())
+        publish = self.publish
+        if publish is None:
+            return
+        if self.state.get("kind") != "library_scan":
+            publish("task", self.snapshot())
+            return
+        with self._lock:
+            rows = self.state["games"]
+            offset = self._notified_rows
+            payload = deepcopy({key: value for key, value in self.state.items() if key != "games"})
+            payload.update(games=deepcopy(rows[offset:]), offset=offset, found=len(rows))
+            publish("task", payload)
+            self._notified_rows = len(rows)
 
     def inspect(self, task_id, *, cancel=False):
         with self._lock:

@@ -3,6 +3,8 @@ from renpylens_semantics.font_coverage import font_excludes
 
 
 def font_segments(text, candidates, fragments, covers):
+    if not candidates:
+        return []
     exclusions = [(frozenset(row['exclude']), tuple(row.get('exclude_name_prefixes', ())))
                   for row in candidates]
     last = len(candidates) - 1

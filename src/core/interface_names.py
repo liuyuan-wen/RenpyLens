@@ -111,7 +111,7 @@ def project_interface_name(row, info):
 
 
 def effective_name(name, source, config):
-    if config.get('keep_original_names', True) and name['entity_type'] == 'person':
+    if config.get('keep_original_names', False) and name['entity_type'] == 'person':
         return source
     value = name['translation']
     return None if not value or untranslated_name_echo(source, value, name, config) else value
@@ -120,7 +120,7 @@ def effective_name(name, source, config):
 def untranslated_name_echo(source, value, name, config):
     """Recognize a Latin spelling echoed for a person who needs a non-Latin rendering."""
     if (not name or name['entity_type'] != 'person' or name['is_manual']
-            or config.get('keep_original_names', True) or not value
+            or config.get('keep_original_names', False) or not value
             or name_key(value) != name_key(source)
             or official_target_language(config['target_lang']) not in _NON_LATIN_TARGETS):
         return False

@@ -4,8 +4,12 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import lru_cache
+import re
 from typing import Iterable, Optional
+from urllib.parse import parse_qsl, urlsplit
 
+from application_paths import application_data_dir
 from plugin_manager import PluginRegistry, is_plugin_provider, split_provider_id
 
 
@@ -170,6 +174,67 @@ def provider_connection_signature(config: dict, provider_id: str) -> tuple:
     if provider is None:
         return ()
     return provider.url, provider.api_key, provider.model
+
+
+_CREDENTIAL = re.compile(
+    r'(?:^|_)(?:api_?key|password|passwd|secret|credentials?|authorization|auth|bearer|cookie|'
+    r'(?:access|refresh|auth|api|session|client|oauth)_?token|(?:private|access|license)_?key)(?:_|$)'
+)
+
+
+def _credential_field(name):
+    normalized = re.sub(r'([a-z0-9])([A-Z])', r'\1_\2', name).lower().replace('-', '_')
+    return normalized in ('key', 'token') or _CREDENTIAL.search(normalized)
+
+
+@lru_cache(maxsize=64)
+def _plugin_setting_schema(profile, plugin_id, revision):
+    # Plugin management bumps the revision on installs, reloads and settings edits.
+    manifest = next((row for row in PluginRegistry(profile).discover() if row.id == plugin_id), None)
+    return tuple(manifest.settings) if manifest else ()
+
+
+def _machine_setting(value):
+    if isinstance(value, dict):
+        return {key: _machine_setting(item) for key, item in value.items() if not _credential_field(key)}
+    if isinstance(value, list):
+        return [_machine_setting(item) for item in value]
+    if isinstance(value, str) and value.lower().startswith(('http://', 'https://')):
+        try:
+            endpoint = urlsplit(value)
+        except ValueError:
+            return 'invalid URL'
+        query = [(key, item) for key, item in parse_qsl(endpoint.query, keep_blank_values=True)
+                 if not _credential_field(key)]
+        return [endpoint.scheme, endpoint.netloc.rsplit('@', 1)[-1].lower(), endpoint.path, query]
+    return value
+
+
+def machine_provider(config):
+    """Describe the active request destination without credentials or display labels."""
+    from renpylens_semantics.story_identity import digest
+    identity = config.get('translation_engine') or 'builtin'
+    if is_plugin_provider(identity):
+        plugin, _ = split_provider_id(identity)
+        schema = _plugin_setting_schema(application_data_dir(), plugin, config.get('plugins_revision', 0))
+        values = {field['id']: field.get('default', '') for field in schema}
+        values.update(config.get('plugins', {}).get(plugin, {}).get('settings', {}))
+        for field in schema:
+            if field.get('type') == 'password':
+                values.pop(field['id'], None)
+        return identity, 'plugin-settings', digest(_machine_setting(values))
+    provider = resolve_provider(config, identity)
+    if not provider:
+        return identity, '', ''
+    model, url, path, profile = provider.model, provider.url, provider.chat_path, provider.profile
+    try:
+        endpoint = urlsplit(url or '')
+    except ValueError:
+        return identity, model, 'invalid'
+    routing = sorted((k,v) for k,v in parse_qsl(endpoint.query)
+                     if k.lower() in ('api-version','version','deployment','model','region'))
+    return identity, model, digest([profile, endpoint.scheme, endpoint.netloc.rsplit('@', 1)[-1].lower(),
+                                    endpoint.path.rstrip('/'), path, routing])
 
 
 def provider_connection_fields_changed(fields: dict) -> bool:

@@ -1,7 +1,7 @@
 {
   "id": "renpylens-tools.renpy",
   "name": "Ren’Py tools",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "entrypoint": "plugin:Plugin",
   "description": "Unlock galleries, adjust dialogue opacity and auto-advance dialogue.",
   "usage": "Enable the plugin to start tools automatically with supported games. All features are selected by default; adjust them in plugin settings and use the in-game toolbar.",

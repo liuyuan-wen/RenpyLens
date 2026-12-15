@@ -1,7 +1,7 @@
 {
   "id": "renpylens-tools.rpgmaker",
   "name": "RPGM tools",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "entrypoint": "plugin:Plugin",
   "description": "Dialogue, movement and battle tools for RPG Maker MV/MZ.",
   "usage": "Enable the plugin to start tools automatically with supported games. All features are selected by default; adjust them in plugin settings and use the in-game toolbar.",

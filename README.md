@@ -48,13 +48,20 @@ Scan folders to organize covers and metadata, group different builds or versions
 
 ## 🎮 Quick start
 
-1. **Open RenpyLens**: Download the Windows package from [Releases](https://github.com/liuyuan-wen/RenpyLens/releases) and run `RenpyLens.exe` (extract the archive first if using the portable ZIP).
+1. **Open RenpyLens**: Download the full portable package `RenpyLens_vX.Y.Z_windows_x64.zip` from [Releases](https://github.com/liuyuan-wen/RenpyLens/releases), fully extract it to a writable, permanent folder, and run `RenpyLens.exe`.
 2. **Drop in your game**: Drag the game onto **Home**, pick the source and target languages, and click **Load Hook and Start Game** (or **Attach by window**).
 3. **Start playing**: View translations in the overlay (click **Show overlay** on Home if hidden), or switch to Embedded Mode from the overlay toolbar where supported.
 
 > **Model tip:** Real-time translation works best with models that do not emit long chain-of-thought output, or where thinking can be disabled. When a provider cannot turn it off, latency increases and reasoning text may appear in translations.
 
 Targets Windows 10/11 x64 and requires [Microsoft Edge WebView2](https://developer.microsoft.com/en-us/microsoft-edge/webview2/); legacy macOS builds are also available in [Releases](https://github.com/liuyuan-wen/RenpyLens/releases).
+
+### Updating on Windows
+
+- **First-time install / upgrading from v2.0.0 or earlier**: Download the full package **`RenpyLens_vX.Y.Z_windows_x64.zip`** from [Releases](https://github.com/liuyuan-wen/RenpyLens/releases), extract it to a permanent folder, and run `RenpyLens.exe`. Existing data in `AppData` migrates automatically into the app's `data/` folder (if your old folder already has a `data/` subfolder, copy it over before launching).
+- **Upgrading from v2.1.0 onward**: Open **About → Check for updates** inside the app, download the update, and click **Restart and update**. Your settings, game library, and manual translations are preserved (if a game is connected, disconnect it in RenpyLens first—the game itself can stay open).
+
+> **Download note:** `*_app_patch.zip`, `latest.json`, and `latest.json.sig` in Releases are only for the built-in updater. For manual downloads, always use `RenpyLens_vX.Y.Z_windows_x64.zip`.
 
 <a id="engine-support"></a>
 
@@ -88,6 +95,18 @@ The desktop core is open source under [GNU GPLv3](LICENSE) with the [RenpyLens P
 [Discord](https://discord.gg/c4putqY5zs) · [Report an issue](https://github.com/liuyuan-wen/RenpyLens/issues) · QQ group `1058127921`
 
 ## 🆕 Release notes
+
+### v2.1.0 (Latest)
+
+- Added Windows in-place updates with full and application patch packages, resumable downloads, signature verification, and rollback on failure.
+- Improved streamed dialogue and speaker alignment, foreground request priority, prefetching, first-frame embedded rendering, and font adaptation stability.
+- Added custom text for font previews, with missing-glyph, fallback-font, and rendering status feedback.
+- Added daily quota reset times, built-in key expiry prompts, and shortcuts to retry, upgrade membership, or configure your own API.
+- Added 50-item Game Library pages and fixed removed installations remaining selectable.
+- Added recent-update sorting for characters, Workbench game search, and direct speaker jumps from the Workbench.
+- Added staged progress and stop-after-current controls for game cleanup.
+- Improved engine compatibility, OCR, auto-height overlay display, in-game tool coordination for auto-advance and text hiding, plugin synchronization, and startup diagnostics.
+- New profiles translate speaker names by default; existing saved preferences are preserved.
 
 <details>
 <summary>Show changes from v2.0.0 back to v1.1.0</summary>

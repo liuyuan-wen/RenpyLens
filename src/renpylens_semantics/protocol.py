@@ -12,6 +12,40 @@ class EventSequencer(object):
         return self.value
 
 
+class RouteInbox(object):
+    """Order navigation facts independently of the disposable page stream."""
+
+    def __init__(self):
+        self.revision = 0
+        self.boundaries = {}
+        self.waiting = {}
+        self.waiting_bytes = 0
+
+    def receive(self, revision, boundary, packet):
+        if type(revision) is not int or revision < 0:
+            return []
+        if boundary:
+            if revision <= self.revision or revision - self.revision > 64:
+                return []
+            self.boundaries.setdefault(revision, packet)
+            ready = []
+            while self.revision + 1 in self.boundaries:
+                self.revision += 1
+                ready.append(self.boundaries.pop(self.revision))
+                pages = self.waiting.pop(self.revision, ())
+                self.waiting_bytes -= sum(map(len, pages))
+                ready.extend(pages)
+            return ready
+        if revision == self.revision:
+            return [packet]
+        if self.revision < revision <= self.revision + 64:
+            waiting = self.waiting.setdefault(revision, [])
+            if self.waiting_bytes + len(packet) <= 16*1024*1024 and sum(map(len, self.waiting.values())) < 64:
+                waiting.append(packet)
+                self.waiting_bytes += len(packet)
+        return []
+
+
 class EventOrderTracker(object):
     """Track v3 state and event order while retaining legacy messages.
 
@@ -33,6 +67,7 @@ class EventOrderTracker(object):
         self.event_seq = -1
         self._text_event_seqs = {}
         self._ordered_event_seq = -1
+        self.route_revision = 0
 
     def establish(self, graph_id="", session_id=""):
         self.reset(graph_id, session_id)
@@ -64,6 +99,19 @@ class EventOrderTracker(object):
             return False
         if self.graph_id and graph_id and graph_id != self.graph_id:
             return False
+        route = message.get('route_revision')
+        if type(route) is int and message.get('engine') in ('rpgmaker_mv', 'rpgmaker_mz'):
+            if message_type in ('menu_selected', 'route_invalidated'):
+                if route != self.route_revision + 1:
+                    return False
+                self.route_revision = route
+                self.session_id, self.graph_id = session_id, graph_id
+                self._ordered_event_seq = max(self._ordered_event_seq, event_seq)
+                self.event_seq = max(self.event_seq, event_seq)
+                self.state_version = max(self.state_version, state_version)
+                return True
+            if message_type in ('current','prefetch','branch_prefetch') and route != self.route_revision:
+                return False
         if event_seq >= 0 and self.event_seq >= 0 and event_seq <= self.event_seq:
             # A later prediction must not hide current text from the same
             # state. Do not reorder these streams across a route control event

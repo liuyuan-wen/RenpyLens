@@ -1,5 +1,6 @@
 """Qt screenshot selection and click-through text overlays. No OCR runs here."""
 import base64
+from bisect import bisect_right
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 import hashlib
@@ -11,22 +12,30 @@ from PyQt5.QtGui import QColor, QFont, QFontMetrics, QImage, QPainter, QPen
 from PyQt5.QtWidgets import (QApplication, QWidget, QLabel, QPushButton, QHBoxLayout,
                             QVBoxLayout, QDialog, QTextEdit, QMenu)
 from desktop_runtime.ocr_capture import capture_windows, capture_macos, crop_frames, capture_guard
-from desktop_runtime.ocr_windows import window_capture_target, capture_target_window
+from desktop_runtime.ocr_windows import window_capture_target, capture_target_window, WindowCaptureWorker
+from core import logging as journal
 from i18n import tr
 from overlay_style import palette, style_popup
 from ocr.settings import normalize_ocr, validate_ocr, chrome_config
 from font_settings import recent_fonts
-from ocr.pipeline import image_difference, comparison_pixels
-from PIL import Image
+from ocr.pipeline import pixels_changed, capture_pixels
 from desktop_runtime.ocr_controls import OcrToolbar, RegionEditor
 from native_window import main_taskbar_window, taskbar_window_visible
 from process_runtime import foreground_process_id
+
+
+OCR_APPEARANCE_FIELDS = frozenset({
+    'ocr', 'ocr_locked', 'ocr_toolbar_pinned', 'ocr_hidden_tools',
+    'font_size', 'font_family', 'font_color', 'overlay_background_opacity',
+    'overlay_opacity', 'overlay_border', 'overlay_theme', 'ui_theme', 'ui_language',
+})
 
 
 class TranslationBox(QLabel):
     def __init__(self, block, parent):
         super().__init__(block['translation'],parent)
         self.block = block
+        self.more = None
         self.setTextFormat(Qt.PlainText)
         self.setWordWrap(True)
         self.setAlignment(Qt.AlignLeft | Qt.AlignTop)
@@ -77,6 +86,8 @@ class ScreenCanvas(QWidget):
         self.origin = None
         self.drag_rect = QRectF()
         self.boxes = []
+        self._boxes_by_id = {}
+        self._geometry_key = None
         self.source_masks = []
         self.paused = False
         self.setAttribute(Qt.WA_TranslucentBackground)
@@ -133,78 +144,148 @@ class ScreenCanvas(QWidget):
         for box in self.boxes:
             box.hide(); box.deleteLater()
         self.boxes.clear()
+        self._boxes_by_id.clear()
         self.source_masks.clear()
         self.update()
 
+    def _block_geometry(self, blocks, image_size):
+        polygons = tuple(tuple(map(tuple, block['polygon'])) for block in blocks)
+        key = polygons, tuple(image_size)
+        if key == self._geometry_key:
+            return
+        self._geometry_key = key
+        width, height = image_size
+        sx, sy = self.region.width() / width, self.region.height() / height
+        offset_x, offset_y = self.region.x() - self.virtual.x(), self.region.y() - self.virtual.y()
+        self._rectangles = []
+        for points in polygons:
+            xs, ys = zip(*points)
+            self._rectangles.append((offset_x + min(xs)*sx, offset_y + min(ys)*sy,
+                                     offset_x + max(xs)*sx, offset_y + max(ys)*sy))
+        self._by_top = sorted((rect[1], i) for i, rect in enumerate(self._rectangles))
+        self._by_left = sorted((rect[0], i) for i, rect in enumerate(self._rectangles))
+        self._lower_limits, self._right_limits = {}, {}
+
+    def _block_limit(self, index, *, horizontal):
+        cache, ordered = ((self._right_limits, self._by_left) if horizontal else
+                          (self._lower_limits, self._by_top))
+        if index not in cache:
+            left, top, right, bottom = self._rectangles[index]
+            after = right if horizontal else top + max(4, (bottom-top)*.5)
+            start = bisect_right(ordered, (after, len(ordered)))
+            limit = self.region.right()-self.virtual.x() if horizontal else self.region.bottom()-self.virtual.y()
+            for position in range(start, len(ordered)):
+                coordinate, neighbor = ordered[position]
+                if coordinate >= limit:
+                    break
+                if neighbor == index:
+                    continue
+                x1, y1, x2, y2 = self._rectangles[neighbor]
+                overlaps = y1 < bottom and y2 > top if horizontal else min(x2, right) > max(x1, left)
+                if overlaps:
+                    limit = coordinate
+                    break
+            cache[index] = limit
+        return cache[index]
+
     def set_blocks(self, blocks, image_size):
-        self.clear_boxes()
         if not self.region:
             return
-        self.rendered_blocks, self.rendered_size = blocks, image_size
         style = normalize_ocr(self.config.get('ocr'))['style']
-        self.cover_color = QColor(self.colors['surface'] if style['inherit'] else style['background'])
-        self.cover_color.setAlpha(255)
-        width,height = image_size
-        sx,sy = self.region.width()/width,self.region.height()/height
-        for block in blocks:
-            if not block['translation']: continue
-            xs,ys = zip(*block['polygon'])
-            left = self.region.x()-self.virtual.x()+min(xs)*sx
-            top = self.region.y()-self.virtual.y()+min(ys)*sy
-            right = self.region.x()-self.virtual.x()+max(xs)*sx
-            bottom = self.region.y()-self.virtual.y()+max(ys)*sy
-            # Mask the full source independently of translated-text layout and
-            # round outward so fractional coordinates cannot expose glyph edges.
+        cover = QColor(self.colors['surface'] if style['inherit'] else style['background'])
+        cover.setAlpha(255)
+        maximum = style['max_size'] or int(self.config.get('font_size',18))
+        minimum = min(maximum, int(style['min_size']))
+        family = self.config.get('font_family', '')
+        font = QFont(family if style['inherit'] else style['font_family'] or family, maximum)
+        color = self.config.get('font_color','auto') if style['inherit'] else style['color']
+        foreground = self.colors['foreground'] if color == 'auto' else color
+        alignment = {'top_left':Qt.AlignLeft|Qt.AlignTop,'top_center':Qt.AlignHCenter|Qt.AlignTop,
+                     'top_right':Qt.AlignRight|Qt.AlignTop,'center':Qt.AlignCenter}[style['alignment']]
+        tooltip = str(tr('ocr.expand'))
+        render_style = (font.key(), minimum, style['auto_fit'], alignment, cover.name(), foreground,
+                        tooltip, self.logicalDpiY(), self.devicePixelRatioF())
+        cover_changed = cover != getattr(self, 'cover_color', None)
+        self.cover_color = cover
+        self.rendered_blocks, self.rendered_size = blocks, image_size
+        self._block_geometry(blocks, image_size)
+        region_right = self.region.right() - self.virtual.x()
+        previous = self._boxes_by_id
+        current = {}
+        masks = []
+        for index, block in enumerate(blocks):
+            if not block['translation']:
+                continue
+            key = block.get('id', index)
+            existing = previous.get(key)
+            text = block['source'] + '\n' + block['translation'] if style['show_source'] else block['translation']
+            left, top, right, bottom = self._rectangles[index]
+            box_left, box_top = round(left), round(top)
+            max_height = max(1, int(self._block_limit(index, horizontal=False))-box_top)
+            available_width = max(1, min(int(region_right)-box_left, max(40,int(right-left)+12)))
+            available_height = min(max_height, max(18,int(bottom-top)+8))
+            box_style = (text, render_style, available_width, available_height, max_height)
+            if existing is None:
+                box = TranslationBox(block, self)
+            else:
+                box = existing[0]
+                box.block = block
+            # A changed neighbor can affect an overflowing label's second fit.
+            expanded_width = max(available_width, int(self._block_limit(index, horizontal=True))-box_left) if (
+                existing and existing[2] is not None and existing[1] == box_style) else None
+            if existing and existing[1] == box_style and existing[2] == expanded_width:
+                width, height = box.width(), box.height()
+                box.move(box_left, box_top)
+            else:
+                if box.text() != text:
+                    box.setText(text)
+                box.setAlignment(alignment)
+                measured = box.fit_text(font, minimum, available_width, available_height, style['auto_fit'])
+                overflowed = measured.height()+2*box.margin() > available_height
+                width = available_width
+                if overflowed:
+                    expanded_width = max(width, int(self._block_limit(index, horizontal=True))-box_left)
+                    width = expanded_width
+                    if width != available_width:
+                        measured = box.fit_text(font, minimum, width, available_height, style['auto_fit'])
+                else:
+                    expanded_width = None
+                height = min(max_height, max(available_height, measured.height()+2*box.margin()))
+                box.setGeometry(box_left, box_top, width, height)
+                sheet = f'background:{cover.name()};color:{foreground};border-radius:0;'
+                if box.styleSheet() != sheet:
+                    box.setStyleSheet(sheet)
+                box.setToolTip(tooltip)
+                clipped = measured.height()+2*box.margin() > height
+                if clipped and box.more is None:
+                    box.more = QLabel('…', box)
+                    box.more.setAlignment(Qt.AlignCenter)
+                    box.more.setAttribute(Qt.WA_TransparentForMouseEvents)
+                if box.more is not None:
+                    box.more.setGeometry(max(0,width-24), max(0,height-20), 24, 20)
+                    box.more.setVisible(clipped)
             source = QRectF(QPointF(left,top),QPointF(right,bottom)).adjusted(-2,-2,2,2)
-            region_right = self.region.right()-self.virtual.x()
-            region_bottom = self.region.bottom()-self.virtual.y()
-            box = TranslationBox(block,self)
-            if style['show_source'] and block['translation']:
-                box.setText(block['source']+'\n'+block['translation'])
-            maximum = style['max_size'] or int(self.config.get('font_size',18))
-            minimum = min(maximum, int(style['min_size']))
-            font = QFont(self.config.get('font_family','') if style['inherit'] else style['font_family'] or self.config.get('font_family',''),maximum)
-            box.setAlignment({'top_left':Qt.AlignLeft|Qt.AlignTop,'top_center':Qt.AlignHCenter|Qt.AlignTop,
-                'top_right':Qt.AlignRight|Qt.AlignTop,'center':Qt.AlignCenter}[style['alignment']])
-            lower_edges = [min(p[1] for p in other['polygon'])*sy+self.region.y()-self.virtual.y()
-                for other in blocks if other is not block
-                and min(p[1] for p in other['polygon'])*sy+self.region.y()-self.virtual.y() > top+max(4,(bottom-top)*.5)
-                and min(max(p[0] for p in other['polygon'])*sx+self.region.x()-self.virtual.x(),right)
-                    > max(min(p[0] for p in other['polygon'])*sx+self.region.x()-self.virtual.x(),left)]
-            # Resolve neighboring rows before choosing the font and padding.
-            # Clipping an already fitted label here can cut through glyphs.
-            bottom_limit = min([region_bottom,*lower_edges])
-            box_left,box_top = round(left),round(top)
-            max_height = max(1,int(bottom_limit)-box_top)
-            available_width = max(1,min(int(region_right)-box_left,max(40,int(right-left)+12)))
-            available_height = min(max_height,max(18,int(bottom-top)+8))
-            measured = box.fit_text(font,minimum,available_width,available_height,style['auto_fit'])
-            if measured.height()+2*box.margin() > available_height:
-                neighbors = [min(p[0] for p in other['polygon'])*sx+self.region.x()-self.virtual.x()
-                    for other in blocks if other is not block
-                    and min(p[0] for p in other['polygon'])*sx+self.region.x()-self.virtual.x() > right
-                    and min(p[1] for p in other['polygon'])*sy+self.region.y()-self.virtual.y() < bottom
-                    and max(p[1] for p in other['polygon'])*sy+self.region.y()-self.virtual.y() > top]
-                available_width = max(available_width,int(min([region_right,*neighbors]))-box_left)
-                measured = box.fit_text(font,minimum,available_width,available_height,style['auto_fit'])
-            height = min(max_height,max(available_height,measured.height()+2*box.margin()))
-            box.setGeometry(box_left,box_top,available_width,height)
-            self.source_masks.append(source.united(QRectF(box.geometry())).toAlignedRect().intersected(self.rect()))
-            color = self.config.get('font_color','auto') if style['inherit'] else style['color']
-            if color == 'auto':
-                color = self.colors['foreground']
-            box.setStyleSheet(f'background:{self.cover_color.name()};color:{color};border-radius:0;')
-            box.setToolTip(str(tr('ocr.expand')))
-            if measured.height()+2*box.margin() > height:
-                more = QLabel('…',box)
-                more.setAlignment(Qt.AlignCenter)
-                more.setGeometry(max(0,available_width-24),max(0,height-20),24,20)
-                more.setAttribute(Qt.WA_TransparentForMouseEvents)
-            box.show()
-            self.boxes.append(box)
-        self.bar.raise_()
-        self.set_message(str(tr('ocr.finished' if blocks else 'ocr.no_text')))
-        self.update()
+            masks.append(source.united(QRectF(box.geometry())).toAlignedRect().intersected(self.rect()))
+            if existing is None:
+                box.show()
+            current[key] = box, box_style, expanded_width
+        for key in previous.keys() - current.keys():
+            box = previous[key][0]
+            box.hide()
+            box.deleteLater()
+        self._boxes_by_id = current
+        boxes = [row[0] for row in current.values()]
+        if boxes != self.boxes:
+            for box in boxes:
+                box.raise_()
+            self.bar.raise_()
+        self.boxes = boxes
+        if cover_changed or masks != self.source_masks:
+            self.source_masks = masks
+            self.update()
+        message = str(tr('ocr.finished' if blocks else 'ocr.no_text'))
+        if message != self.message.text():
+            self.set_message(message)
 
     def paintEvent(self,event):
         painter = QPainter(self)
@@ -262,11 +343,11 @@ class ScreenCanvas(QWidget):
         self.quit_requested.emit()
 
 
-def prepare_capture(image, *, encode=True):
+def prepare_capture(image, *, encode=True, local=False):
     """Worker-only image comparison and encoding; no QWidget access."""
-    rgb = image.convertToFormat(QImage.Format_RGB888)
+    rgb = image.convertToFormat(QImage.Format_RGBX8888)
     pointer = rgb.constBits(); pointer.setsize(rgb.byteCount())
-    pixels = comparison_pixels(Image.frombytes('RGB',(rgb.width(),rgb.height()),bytes(pointer),'raw','RGB',rgb.bytesPerLine()))
+    pixels = capture_pixels((rgb.width(), rgb.height()), memoryview(pointer), local=local)
     if not encode: return image, pixels, None
     return encode_capture(image, pixels)
 
@@ -284,25 +365,33 @@ def encode_capture(image, pixels=None):
 class OcrController(QObject):
     captured = pyqtSignal(object,object,object)
     prepared = pyqtSignal(object,object,object)
-    encoded = pyqtSignal(object,object,object)
     window_captured = pyqtSignal(object,object)
 
-    def __init__(self, overlay, send, *, pending_settings=None):
+    def __init__(self, overlay, send, *, pending_settings=None, pending_frames=lambda: 0, discard_frames=lambda: None):
         super().__init__(overlay)
         self.overlay, self.send = overlay, send
+        self._pending_frames = pending_frames
+        self.discard_frames = discard_frames
+        self._capture_cancel = threading.Event()
+        self._metrics_lock = threading.Lock()
+        self._metrics = dict(capture_backend=None, capture_ms=None, diff_ms=None, encode_ms=None,
+                             native_capture_ms=None, desktop_capture_ms=None, native_timeouts=0)
         self.pending_settings = pending_settings or (lambda: self.overlay._pending_config)
         self.appearance_save_error = ''
         self.pool = ThreadPoolExecutor(max_workers=1,thread_name_prefix='ocr-capture')
         self.session = None
         self.canvas = self.toolbar = self.editor = None
+        self.canvas_creations = 0
         self.frame = self.generation = 0
         self.image_size = (1,1)
-        self.current_pixels = self.sent_pixels = None
-        self.current_hash = self.sent_hash = None
+        self.current_pixels = self.accepted_pixels = None
+        self.accepted_frame = 0
+        self.pending_pixels = {}
         self.stable_at = self.last_sent = self.retry_at = 0
         self.capturing = False
         self.window_job = None
         self.window_failed_target = None
+        self.window_worker = WindowCaptureWorker(lambda *args: capture_target_window(*args), self.window_captured.emit)
         self.window_timeout = QTimer(self)
         self.window_timeout.setSingleShot(True)
         self.window_timeout.timeout.connect(self._expire_window_capture)
@@ -319,7 +408,33 @@ class OcrController(QObject):
         self.captured.connect(self._captured)
         self.window_captured.connect(self._window_capture_finished)
         self.prepared.connect(self._prepared)
-        self.encoded.connect(self._encoded)
+
+    def statistics(self):
+        with self._metrics_lock:
+            return dict(self._metrics, pending_queue_depth=self._pending_frames(), canvas_creations=self.canvas_creations)
+
+    def _record_duration(self, field, started, backend=None):
+        elapsed = (time.perf_counter() - started) * 1000
+        with self._metrics_lock:
+            self._metrics[field] = elapsed
+            if backend:
+                self._metrics['capture_backend'] = backend
+            if backend in ('window', 'window_timeout', 'desktop'):
+                key = 'desktop_capture_ms' if backend == 'desktop' else 'native_capture_ms'
+                self._metrics[key] = elapsed
+                if backend == 'window_timeout':
+                    self._metrics['native_timeouts'] += 1
+        if elapsed > 50:
+            journal.emit('desktop', 'ocr.stage_slow', process='overlay', stage=field,
+                         **{field:round(elapsed, 3)}, capture_backend=backend,
+                         pending_queue_depth=self._pending_frames())
+
+    def _encode_capture(self, image, pixels=None):
+        started = time.perf_counter()
+        try:
+            return encode_capture(image, pixels)
+        finally:
+            self._record_duration('encode_ms', started)
 
     def _delete(self, name):
         widget = getattr(self,name)
@@ -346,8 +461,18 @@ class OcrController(QObject):
             self.session.pop('region',None)
             self.capture('select')
 
-    def stop(self):
+    def _advance_generation(self):
         self.generation += 1
+        self.pending_pixels.clear()
+        self._capture_cancel.set()
+        self._capture_cancel = threading.Event()
+        self.discard_frames()
+        if self.session:
+            self.session.pop('pending_capture', None)
+
+    def stop(self):
+        self._advance_generation()
+        self.window_worker.reset()
         self.timer.stop()
         self.focus_timer.stop()
         self.host_focused = False
@@ -357,14 +482,13 @@ class OcrController(QObject):
         self.window_failed_target = None
         self.frozen_frames = None
         self.blocks = []
-        self.current_pixels = self.sent_pixels = None
-        self.current_hash = self.sent_hash = None
+        self.current_pixels = self.accepted_pixels = None
+        self.accepted_frame = 0
         self.last_sent = self.retry_at = 0
         for name in ('canvas','toolbar','editor'): self._delete(name)
 
     def _show_output(self):
         s = self.session
-        self._delete('canvas')
         if s.get('preview_id'): return
         region = s.get('region')
         hosts = s.get('exclude_windows', [])
@@ -373,9 +497,16 @@ class OcrController(QObject):
         if self.editor and self.editor.anchor is not None:
             region = QRectF(self.editor.region_geometry())
         if region and 'before_selection' not in s:
-            self.canvas = ScreenCanvas(self.overlay.config,region=region,automatic=s['automatic'],colors=self.overlay.colors)
-            self.canvas.set_interactive(s['paused'])
-            if self.blocks: self.canvas.set_blocks(self.blocks,self.image_size)
+            if self.canvas is None or self.canvas.selecting or self.canvas.region != region or self.canvas.frames is not None:
+                self._delete('canvas')
+                self.canvas = ScreenCanvas(self.overlay.config, region=region, automatic=s['automatic'], colors=self.overlay.colors)
+                self.canvas_creations += 1
+            self.canvas.config = self.overlay.config
+            self.canvas.colors = self.overlay.colors
+            self.canvas.automatic = s['automatic']
+            if self.canvas.paused != s['paused']:
+                self.canvas.set_interactive(s['paused'])
+            self.canvas.set_blocks(self.blocks, self.image_size)
         if region:
             if not self.editor:
                 self.editor = RegionEditor(region,self.overlay.colors)
@@ -398,6 +529,11 @@ class OcrController(QObject):
         if not self.toolbar.message:
             self.toolbar.status(str(tr('ocr.paused' if s['paused'] else 'ocr.stage.waiting')))
         self._set_output_visible(not self.host_focused)
+
+    def update_appearance(self, fields):
+        if (self.session.get('region') and 'before_selection' not in self.session
+                and (fields is None or OCR_APPEARANCE_FIELDS.intersection(fields))):
+            self._show_output()
 
     def _set_output_visible(self, visible):
         if self.canvas: self.canvas.setVisible(visible)
@@ -471,6 +607,10 @@ class OcrController(QObject):
         if action == 'refresh':
             self.toolbar.status(str(tr('ocr.stage.recognition')), force=True)
         if action == 'pause': action = 'resume' if self.session['paused'] else 'pause'
+        if action in ('pause', 'reselect', 'refresh', 'capture_current'):
+            self._advance_generation()
+            if action != 'capture_current':
+                self.timer.stop()
         if action == 'stop':
             self.stop()  # Local controls respond before the RPC round trip.
         self.send('ocr.control',{'action':action})
@@ -511,7 +651,7 @@ class OcrController(QObject):
     def _begin_drag(self, *, notify=True):
         s = self.session
         if not s or 'before_selection' in s: return
-        self.generation += 1
+        self._advance_generation()
         self.timer.stop()
         s['before_selection'] = s['paused']
         s['paused'] = True
@@ -528,13 +668,15 @@ class OcrController(QObject):
     def control(self, params):
         if not self.session or params['session_id'] != self.session['session_id']: return
         s = self.session
+        if '_capture_revision' in params:
+            s['_capture_revision'] = params['_capture_revision']
         action = params['action']
         if action == 'adjust_region':
             if s['passthrough']: self.action('passthrough')
             self._begin_drag(notify=False)
             return
         if action == 'reselect':
-            self.generation += 1
+            self._advance_generation()
             self.timer.stop()
             s.pop('refreshing', None)
             s.setdefault('before_selection',s['paused'])
@@ -545,18 +687,18 @@ class OcrController(QObject):
             self.capture('select')
             return
         if action == 'cancel_selection':
-            self.generation += 1
+            self._advance_generation()
             self._delete('editor')
             self._delete('canvas')
             s['paused'] = s.pop('before_selection',params.get('paused',False))
             if s.get('region'):
                 self._show_output()
-                self.current_pixels = self.sent_pixels = None
+                self.current_pixels = self.accepted_pixels = None
                 if s['automatic'] and not s['paused']: self.timer.start()
             return
         if action in ('capture_current', 'refresh'):
+            self._advance_generation()
             if action == 'refresh':
-                self.generation += 1
                 self.frame += 1
                 self.result_frame = self.frame
                 self.session['refreshing'] = True
@@ -568,13 +710,12 @@ class OcrController(QObject):
                     lambda:self.capture('current') if self.session and ticket == (self.session['session_id'],self.generation) else None)
             else: self.capture('current')
             return
-        self.generation += 1
+        self._advance_generation()
         s.pop('refreshing', None)
         s['automatic'] = params.get('automatic',s['automatic'])
         if action == 'start_auto': s['automatic'] = True
         s['paused'] = action == 'pause'
-        self.current_pixels = self.sent_pixels = None
-        self.current_hash = self.sent_hash = None
+        self.current_pixels = self.accepted_pixels = None
         self.last_sent = 0
         if self.toolbar: self.toolbar.update_state(s['automatic'],s['paused'],has_result=bool(self.blocks))
         if s['paused']:
@@ -592,8 +733,15 @@ class OcrController(QObject):
         if sys.platform == 'darwin':
             exclusions = self.session.get('exclude_windows',[])
             def run():
-                try: self.captured.emit(ticket,capture_macos(region,exclusions),None)
-                except Exception as error: self.captured.emit(ticket,None,error)
+                started = time.perf_counter()
+                try:
+                    frames = capture_macos(region,exclusions)
+                except Exception as error:
+                    self.captured.emit(ticket,None,error)
+                else:
+                    self.captured.emit(ticket,frames,None)
+                finally:
+                    self._record_duration('capture_ms', started, 'macos')
             self.pool.submit(run)
         elif (purpose == 'poll' and self.canvas and self.canvas.boxes
               and self._try_window_capture(ticket, region)):
@@ -607,38 +755,36 @@ class OcrController(QObject):
         editor = self.editor if self.editor and area == self.editor.region_geometry() else None
         visible = [w for w in QApplication.topLevelWidgets()
                    if w is not editor and w.isVisible() and (area is None or area.intersects(w.frameGeometry()))]
+        started = time.perf_counter()
         try:
             with capture_guard(visible, wait_for_frame=False) if ticket[2] == 'poll' else capture_guard(visible):
                 frames = capture_windows(region)
+        except Exception as error:
+            self._record_duration('capture_ms', started, 'desktop')
+            self._captured(ticket,None,error)
+        else:
+            self._record_duration('capture_ms', started, 'desktop')
             self._captured(ticket,frames,None)
-        except Exception as error: self._captured(ticket,None,error)
 
     def _try_window_capture(self, ticket, region):
         if self.window_job is not None:
             return False
         target = window_capture_target(region, self.session.get('exclude_windows', []))
-        if target is None or target == self.window_failed_target:
+        identity = getattr(target, 'handle', target)
+        if target is None or (self.window_failed_target and self.window_failed_target[0] == identity
+                              and time.monotonic() < self.window_failed_target[1]):
             return False
-        job = {'ticket': ticket, 'region': QRectF(region), 'target': target, 'expired': False}
+        job = {'ticket': ticket, 'region': QRectF(region), 'target': target, 'expired': False,
+               'cancel': self._capture_cancel, 'identity': identity}
+        job['started'] = time.perf_counter()
         self.window_job = job
 
-        def run():
-            try:
-                frames = capture_target_window(target, job['region'])
-            except Exception:
-                frames = None
-            try:
-                self.window_captured.emit(job, frames)
-            except RuntimeError:
-                pass  # Qt may have disposed the controller during shutdown.
-
-        # PrintWindow depends on the foreign window responding. Keep it out of
-        # the UI and encoding lanes and allow only one in-flight native call.
-        threading.Thread(target=run, name='ocr-window-capture', daemon=True).start()
+        self.window_worker.submit(job)
         self.window_timeout.start(160)
         return True
 
     def _finish_window_poll(self, job, frames):
+        self._record_duration('capture_ms', job['started'], 'window_timeout' if job['expired'] else 'window')
         ticket, region = job['ticket'], job['region']
         if (not self._matches(ticket) or self.host_focused
                 or (self.toolbar and self.toolbar.has_open_popup())):
@@ -653,7 +799,7 @@ class OcrController(QObject):
         if job is not None:
             job['expired'] = True
             if self._matches(job['ticket']):
-                self.window_failed_target = job['target']
+                self.window_failed_target = job['identity'], time.monotonic() + 2
             self._finish_window_poll(job, None)
 
     def _window_capture_finished(self, job, frames):
@@ -663,9 +809,11 @@ class OcrController(QObject):
             return
         if self._matches(job['ticket']):
             if frames is None:
-                self.window_failed_target = job['target']
+                self.window_failed_target = job['identity'], time.monotonic() + 2
             elif window_capture_target(job['region'], self.session.get('exclude_windows', [])) != job['target']:
                 frames = None
+            else:
+                self.window_failed_target = None
         self._finish_window_poll(job, frames)
 
     def _matches(self,ticket):
@@ -677,6 +825,7 @@ class OcrController(QObject):
             self.capture(self.session.pop('pending_capture'))
 
     def _failed(self,error):
+        self._advance_generation()
         self.timer.stop()
         self.session['paused'] = True
         self.send('ocr.capture_error',{'session_id':self.session['session_id'],'message':str(error)})
@@ -698,6 +847,7 @@ class OcrController(QObject):
         if ticket[2] == 'select':
             self._delete('canvas')
             self.canvas = ScreenCanvas(self.overlay.config,frames=frames,colors=self.overlay.colors)
+            self.canvas_creations += 1
             self.canvas.selected.connect(self.selected)
             self.canvas.quit_requested.connect(lambda:self.action('cancel_selection'))
             self.canvas.show(); self.canvas.raise_(); self.canvas.activateWindow(); self.canvas.setFocus()
@@ -707,9 +857,47 @@ class OcrController(QObject):
 
     def _prepare(self,ticket,frames,region):
         self.capturing = True
+        cancel = self._capture_cancel
+        s = self.session
+        previous = self.current_pixels
+        # Suppress repeats while the latest frame is queued. A rejection
+        # removes that fingerprint so the next stable poll can try again.
+        newest_pending = next(reversed(self.pending_pixels), 0)
+        submitted = (self.pending_pixels[newest_pending] if newest_pending > self.accepted_frame
+                     else self.accepted_pixels)
+        stable_at, last_sent, retry_at = self.stable_at, self.last_sent, self.retry_at
+        options = dict(s['automation'])
+        interval = s['interval_ms'] / 1000
+        manual = ticket[2] == 'current'
+
         def run():
-            try: self.prepared.emit(ticket,prepare_capture(crop_frames(frames,region), encode=ticket[2] == "current"),None)
-            except Exception as error: self.prepared.emit(ticket,None,error)
+            try:
+                if cancel.is_set():
+                    self.prepared.emit(ticket, None, None)
+                    return
+                image, pixels, _ = prepare_capture(crop_frames(frames,region), encode=False,
+                    local=bool(options['stable_tolerance'] or options['duplicate_tolerance']))
+                now = time.monotonic()
+                data = None
+                stable_since = stable_at
+                if manual:
+                    current, stable_since, ready = pixels, now, True
+                else:
+                    started = time.perf_counter()
+                    changed = pixels_changed(pixels, previous, options['stable_tolerance'])
+                    current = pixels if changed else previous
+                    if changed:
+                        stable_since = now
+                    ready = (now >= retry_at and now - last_sent >= interval and (
+                        options['mode'] == 'periodic' or (
+                            now - stable_since >= options['stable_ms'] / 1000 and
+                            pixels_changed(pixels, submitted, options['duplicate_tolerance']))))
+                    self._record_duration('diff_ms', started)
+                if ready and not cancel.is_set():
+                    image, _, data = self._encode_capture(image, pixels)
+                self.prepared.emit(ticket, (image, pixels, data, current, stable_since), None)
+            except Exception as error:
+                self.prepared.emit(ticket, None, error)
         self.pool.submit(run)
 
     def _prepared(self,ticket,result,error):
@@ -717,18 +905,27 @@ class OcrController(QObject):
             if error:
                 self._failed(error)
                 return
-            image,pixels,data = result
-            if ticket[2] == 'current':
-                self.current_pixels = self.sent_pixels = pixels
-                self.stable_at = time.monotonic()
+            image, pixels, data, current, stable_since = result
+            manual = ticket[2] == 'current'
+            if manual or not self.session['paused']:
+                self.current_pixels = current
+                self.stable_at = stable_since
+            if data is not None and (manual or not self.session['paused']):
                 self.frame += 1
-                self.result_frame = self.frame
-                self.submit(image,data)
-            elif not self.session['paused']:
-                self.observe(image,pixels,data)
-                if data is None and self.capturing and self.sent_pixels is pixels:
-                    return
+                self.pending_pixels[self.frame] = pixels
+                if manual:
+                    self.result_frame = self.frame
+                self._submit_frame(image, data, automatic=not manual)
         self._done_capture()
+
+    def frame_receipt(self, receipt):
+        session_id, generation, frame, status = receipt
+        if not self._matches((session_id, generation)):
+            return
+        pixels = self.pending_pixels.pop(frame, None)
+        if status == 'accepted' and pixels is not None and frame > self.accepted_frame:
+            self.accepted_frame = frame
+            self.accepted_pixels = pixels
 
     def _accept_region(self, region):
         s = self.session
@@ -736,7 +933,7 @@ class OcrController(QObject):
         s['region'] = QRectF(region)
         s['paused'] = s.pop('before_selection',s['paused'])
         self.blocks = []
-        self.current_pixels = self.sent_pixels = None
+        self.current_pixels = self.accepted_pixels = None
         self.last_sent = 0
         self.frozen_frames = None
         self.frame += 1
@@ -758,42 +955,13 @@ class OcrController(QObject):
             # The screen-capture fallback hides overlapping windows and would close the popup.
             self.capture('poll')
 
-    def observe(self,image,pixels=None,data=None):
-        if pixels is None: image,pixels,_ = prepare_capture(image, encode=False)
-        now = time.monotonic()
-        options = self.session['automation']
-        periodic = options['mode'] == 'periodic'
-        changed = self.current_pixels is None or image_difference(pixels,self.current_pixels) > options['stable_tolerance']
-        if changed:
-            self.current_pixels = pixels
-            self.stable_at = now
-        ready = periodic or (now-self.stable_at >= options['stable_ms']/1000 and
-                    (self.sent_pixels is None or image_difference(pixels,self.sent_pixels) > options['duplicate_tolerance']))
-        if ready and now >= self.retry_at and now-self.last_sent >= self.session['interval_ms']/1000:
-            # A transient change may settle back to the frame already being translated.
-            self.frame += 1
-            self.sent_pixels = pixels
-            self.submit(image,data)
-
-    def _encoded(self, ticket, result, error):
-        if self._matches(ticket) and ticket[3] == self.frame:
-            if error: self._failed(error)
-            else: self.submit(result[0],result[2])
-        self._done_capture()
-
-    def submit(self,image,data=None):
-        if data is None:
-            ticket = (self.session['session_id'],self.generation,'encode',self.frame)
-            self.capturing = True
-            def encode():
-                try: self.encoded.emit(ticket,encode_capture(image),None)
-                except Exception as error: self.encoded.emit(ticket,None,error)
-            self.pool.submit(encode)
-            return
+    def _submit_frame(self, image, data, *, automatic):
         self.image_size = (image.width(),image.height())
         self.last_sent = time.monotonic()
         self.send('ocr.frame',{'session_id':self.session['session_id'],'frame_id':self.frame,
-            'png':data,'image_size':list(self.image_size),
+            'png':data,'image_size':list(self.image_size), '_automatic_capture':automatic,
+            '_capture_generation':self.generation,
+            **({'_capture_revision':self.session['_capture_revision']} if '_capture_revision' in self.session else {}),
             **({'preview_id':self.session['preview_id']} if self.session.get('preview_id') else {})})
 
     def result(self,params):
@@ -816,8 +984,9 @@ class OcrController(QObject):
         if 'before_selection' in self.session or params['frame_id'] < self.result_frame: return
         if not self.session['automatic'] and params['frame_id'] != self.frame: return
         self.show_error(params['message'])
+        self._advance_generation()
         self.retry_at = time.monotonic()+params['retry_after']
-        self.sent_pixels = None
+        self.accepted_pixels = None
         if params['paused']: self.control({'session_id':params['session_id'],'action':'pause'})
 
     def state(self, params):
@@ -848,19 +1017,20 @@ class OcrController(QObject):
         self.overlay.config['ocr'] = settings
         region = self.session.get('region')
         if params.get('invalidate',params['restart']):
-            self.generation += 1
+            self._advance_generation()
             self.frame = max(self.frame,params.get('frame_id',self.frame+1))
             self.result_frame = self.frame
             self.retry_at = 0
             self.session.pop('pending_capture',None)
             self.session.pop('refreshing',None)
+        if '_capture_revision' in params:
+            self.session['_capture_revision'] = params['_capture_revision']
         self.session['paused'] = params.get('paused',self.session['paused'])
         if 'blocks' in params: self.blocks = params['blocks']
         if 'image_size' in params: self.image_size = params['image_size']
         if params['restart']:
             self.blocks = []
-            self.current_pixels = self.sent_pixels = None
-            self.current_hash = self.sent_hash = None
+            self.current_pixels = self.accepted_pixels = None
             self.last_sent = 0
         self._sync_locked()
         if self.session['paused']:
@@ -888,4 +1058,5 @@ class OcrController(QObject):
 
     def close(self):
         self.stop()
+        self.window_worker.close()
         self.pool.shutdown(wait=True,cancel_futures=True)

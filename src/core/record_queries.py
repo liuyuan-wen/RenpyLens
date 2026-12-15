@@ -1,5 +1,7 @@
 """Player-record queries use explicit installation identities, never library tables."""
 from datetime import date, timedelta
+from core import logging as journal
+from core.player_records import READING_BATCH_SIZE
 
 
 class RecordQueries:
@@ -9,9 +11,21 @@ class RecordQueries:
     def delete(self, game_ids):
         with self.cache.transaction() as conn:
             for game_id in game_ids:
-                conn.execute('DELETE FROM play_days WHERE session_id IN (SELECT id FROM play_sessions WHERE game_id=?)', (game_id,))
-                for table in ('play_sessions', 'reading_state', 'reading_blocks', 'reading_seen'):
-                    conn.execute('DELETE FROM ' + table + ' WHERE game_id=?', (game_id,))
+                with journal.cleanup_stage('records.play_days', game_id=game_id):
+                    conn.execute('DELETE FROM play_days WHERE session_id IN (SELECT id FROM play_sessions WHERE game_id=?)', (game_id,))
+                for table in ('play_sessions', 'reading_state', 'reading_catalog_size'):
+                    with journal.cleanup_stage('records.' + table, game_id=game_id):
+                        conn.execute('DELETE FROM ' + table + ' WHERE game_id=?', (game_id,))
+        for game_id in game_ids:
+            for table in ('reading_blocks', 'reading_seen'):
+                with journal.cleanup_stage('records.' + table, game_id=game_id):
+                    while True:
+                        with self.cache.transaction() as conn:
+                            removed = conn.execute(f'DELETE FROM {table} WHERE rowid IN '
+                                f'(SELECT rowid FROM {table} WHERE game_id=? LIMIT ?)',
+                                (game_id, READING_BATCH_SIZE)).rowcount
+                        if removed < READING_BATCH_SIZE:
+                            break
 
     def mark_stale(self, game_id):
         with self.cache.transaction() as conn:
@@ -55,6 +69,8 @@ class RecordQueries:
                 return {'status':'pending' if version['engine'] == 'renpy' else 'unsupported',
                         'read':0,'total':0,'percent':0.0,'inherited':0,'updated_at':0}
             revision,status,updated = state
+            if status == 'pending':
+                return {'status':status,'read':0,'total':0,'percent':0.0,'inherited':0,'updated_at':updated}
             # Aggregate before crossing the storage service boundary. A detail
             # page needs counts, not every dialogue block in a large game.
             # Deduplicate donors across installations and old content revisions;

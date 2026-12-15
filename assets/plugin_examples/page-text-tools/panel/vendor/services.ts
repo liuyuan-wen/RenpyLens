@@ -61,6 +61,7 @@ export type GameFont = { "id": string; "aliases": Array<string>; "family": strin
 export type FontPreview = { "image": string; "glyph_runs": Array<{ "family": string; "style": string; "glyphs": Array<number>; "font_id"?: string }>; "missing": number; "text": string; "unexpected_fallback"?: number; "ready"?: boolean };
 export type FontAdaptation = { "enabled": boolean; "overrides": Record<string, Record<string, { "family": string; "style": string }>> };
 export type AliasMapping = { "source": string; "translation": string };
+export type CleanupProgress = { "cleanup_id": string; "seq": number; "state": "running" | "done" | "failed"; "phase": "waiting" | "preparing" | "disconnecting" | "uninstalling" | "deleting" | "finishing"; "current": number; "total": number; "completed": number; "uninstalled": number; "game_id"?: string; "data_cleared"?: boolean; "failed_phase"?: string; "error_code"?: string };
 export type PluginField = { "id": string; "label"?: string; "name"?: string; "type": "text" | "password" | "integer" | "number" | "boolean" | "choice" | "textarea" | "multiselect" | "slider" | "managed_choice"; "default"?: unknown; "min"?: number; "max"?: number; "step"?: number; "required"?: boolean; "hint"?: string; "options"?: Array<string | { "label": string; "value": string }> };
 export type Condition = { "field": string; "equals": unknown; "source"?: "settings" | "inputs"; "command"?: string };
 export type UiNode = { "type": "group" | "row" | "column" | "collapse" | "tabs" | "field" | "command" | "cancel" | "summary" | "progress" | "texts" | "results" | "preview"; "id"?: string; "label"?: string; "field"?: string; "source"?: "settings" | "inputs"; "command"?: string; "children"?: Array<UiNode>; "visibleWhen"?: Condition; "disabledWhen"?: Condition };
@@ -77,7 +78,7 @@ export type PluginHomeAction = { "id": string; "name": string; "window": string;
 export type PluginAction = { "id": string; "name": string; "placement": "home" | "library.game" | "library.details" | "workbench" | "texts" | "translation.services" | "settings"; "command"?: string; "window"?: string; "state"?: PluginActionState };
 export type PluginSection = { "id": string; "placement": "home" | "library.game" | "library.details" | "workbench" | "texts" | "translation.services" | "settings"; "panel": string };
 export type Domain_texts = { "game_id": string; "source": string; "translation": string; "entry_type": string; "speaker": string; "character_id": string; "is_manual": boolean; "created_at": number; "updated_at": number; "last_seen_at": number; "seen_count": number; "target_lang": string; "row_version": string; "id": string; "fingerprint": string; "context": Array<Record<string, unknown>>; "metadata": Record<string, unknown> };
-export type Domain_characters = { "game_id": string; "character_id": string; "display_name": string; "gender": string; "notes": string; "name_source": string; "translated_name": string; "auto_notes"?: string; "name_translations"?: string; "revision"?: string; "promoted_from"?: string; "entity_type"?: "person" | "place" | "organization" | "object" | "term" | "unknown"; "entity_type_source"?: string; "gender_source"?: string; "aliases"?: string; "variable_locked"?: boolean };
+export type Domain_characters = { "game_id": string; "character_id": string; "display_name": string; "gender": string; "notes": string; "name_source": string; "translated_name": string; "auto_notes"?: string; "name_translations"?: string; "revision"?: string; "promoted_from"?: string; "entity_type"?: "person" | "place" | "organization" | "object" | "term" | "unknown"; "entity_type_source"?: string; "gender_source"?: string; "aliases"?: string; "variable_locked"?: boolean; "updated_at"?: number };
 export type Domain_games = { "game_id": string; "title": string; "target": Record<string, unknown> | null; "added_at": number; "last_launched_at": number; "launch_path": string; "cover_version": string; "cover_custom": boolean; "custom_title": string; "library_hidden": boolean };
 export type Domain_works = { "work_id": string; "title": string; "favorite": boolean; "notes": string; "default_game_id": string; "cover_game_id": string; "cover_candidate_id": string };
 export type Domain_versions = { "game_id": string; "work_id": string; "label": string; "removed": boolean; "auto_link": boolean; "snapshot": Record<string, unknown> | null };
@@ -118,8 +119,8 @@ export interface ServiceParams {
     "games.cover": { "game_id": string; "width"?: number; "height"?: number };
     "games.set_cover": { "game_id": string; "path"?: string };
     "games.directory": { "game_id": string };
-    "games.delete": { "game_id": string; "delete_translations"?: boolean; "delete_manual"?: boolean; "delete_characters"?: boolean; "uninstall_hook"?: boolean; "remove_from_library"?: boolean };
-    "games.delete_all": { "delete_translations"?: boolean; "delete_manual"?: boolean; "delete_characters"?: boolean; "uninstall_hook"?: boolean; "remove_from_library"?: boolean };
+    "games.delete": { "game_id": string; "delete_translations"?: boolean; "delete_manual"?: boolean; "delete_characters"?: boolean; "uninstall_hook"?: boolean; "remove_from_library"?: boolean; "cleanup_id"?: string };
+    "games.delete_all": { "delete_translations"?: boolean; "delete_manual"?: boolean; "delete_characters"?: boolean; "uninstall_hook"?: boolean; "remove_from_library"?: boolean; "cleanup_id"?: string };
     "games.works": {  };
     "games.details": { "work_id": string; "game_id": string; "refresh_content"?: boolean };
     "games.details.update": { "work_id": string; "fields": Record<string, unknown> };
@@ -128,11 +129,12 @@ export interface ServiceParams {
     "games.versions.update": { "game_id": string; "label": string };
     "games.playtime": { "work_id": string; "game_id": string; "offset": number; "limit": number };
     "games.works.media": { "work_id": string; "game_id": string };
-    "games.works.delete": { "work_id": string; "delete_translations": boolean; "delete_manual": boolean; "delete_characters"?: boolean; "uninstall_hook": boolean; "remove_from_library": boolean };
+    "games.works.delete": { "work_id": string; "delete_translations": boolean; "delete_manual": boolean; "delete_characters"?: boolean; "uninstall_hook": boolean; "remove_from_library": boolean; "cleanup_id"?: string };
     "games.media.delete": { "game_id": string; "candidate_id": string };
     "games.media.providers": {  };
     "games.statistics": { "work_id": string; "game_id": string };
     "games.media.reorder": { "game_ids": Array<string> };
+    "games.cleanup_status": { "cleanup_id": string };
   };
   "application": {
     "state.get": {  };
@@ -575,6 +577,7 @@ export interface ServiceResults {
     "games.media.providers": Array<{ "id": string; "name": string }>;
     "games.statistics": { "playtime": Playtime; "reading": ReadingProgress };
     "games.media.reorder": null;
+    "games.cleanup_status": CleanupProgress | null;
   };
   "application": {
     "state.get": InitialState;
@@ -1017,6 +1020,7 @@ export interface ServiceProgress {
     "games.media.providers": unknown;
     "games.statistics": unknown;
     "games.media.reorder": unknown;
+    "games.cleanup_status": unknown;
   };
   "application": {
     "state.get": unknown;
@@ -1302,7 +1306,7 @@ export interface ServiceProgress {
     "open": unknown;
     "close": unknown;
     "priority": unknown;
-    "translate_batch": { "index": number; "text": string; "state": string; "style_spans"?: Array<Record<string, unknown>> };
+    "translate_batch": { "index": number; "text": string; "state": string; "style_spans"?: Array<Record<string, unknown>>; "speaker_translation"?: string };
   };
   "session": {
     "snapshot": unknown;
@@ -1456,5 +1460,6 @@ export interface ServiceEvents {
   "overlay.connection": { "connected": boolean };
   "fonts.changed": { "game_id": string };
   "translation.presentation.changed": { "game_id": string; "mode": "overlay" | "embedded"; "preferred_mode": "overlay" | "embedded"; "available": boolean; "switching": boolean; "error": string; "overlay_fallback"?: boolean };
+  "library.cleanup_progress": CleanupProgress;
 }
 export type EventName = keyof ServiceEvents;

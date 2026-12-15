@@ -590,7 +590,9 @@ def _scan_library_folder(selected, errors, visited, check, on_directory, detecto
             dirs[:] = []
             continue
         visited.add(identity)
-        on_directory(str(current))
+        if on_directory is not None:
+            on_directory(str(current))
+            check()
         dirs[:] = sorted(name for name in dirs if name.casefold() not in {".git", "node_modules", "__pycache__"}
                          and not (current / name).is_symlink()
                          and (sys.platform == "darwin" or Path(name).suffix.lower() != ".app"))
@@ -619,7 +621,7 @@ def _scan_library_folder(selected, errors, visited, check, on_directory, detecto
             dirs[:] = [name for name in dirs if Path(name).suffix.lower() != ".app"]
 
 
-def _discover_library_games(paths, errors, *, check=lambda: None, on_directory=lambda _: None, detector=detect_game):
+def _discover_library_games(paths, errors, *, check=lambda: None, on_directory=None, detector=detect_game):
     visited, discovered = set(), set()
     for path in paths:
         check()
@@ -632,7 +634,9 @@ def _discover_library_games(paths, errors, *, check=lambda: None, on_directory=l
                 targets = _scan_library_folder(selected, errors, visited, check, on_directory, detector)
             else:
                 before = None
-                on_directory(str(selected.parent))
+                if on_directory is not None:
+                    on_directory(str(selected.parent))
+                    check()
                 targets = [resolve_library_game(path, detector)]
             found = False
             for target, launch_path in targets:
@@ -648,12 +652,12 @@ def _discover_library_games(paths, errors, *, check=lambda: None, on_directory=l
 
 
 class GameLibrary:
-    def __init__(self, cache, *, detector=detect_game, source_games=None):
+    def __init__(self, cache, *, detector=detect_game, source_games=None, game_active=lambda: False):
         self.cache = cache
         self.detector = detector
         self.source_games = source_games
         self.auto_cover_filter = lambda game_id, resource: True
-        self.artwork = GameArtwork(cache)
+        self.artwork = GameArtwork(cache, game_active=game_active)
         self.cover_dir = self.artwork.root.with_name("game_covers")
         self.artwork.migrate(self.cover_dir)
         self._cover_lock = threading.Lock()
@@ -727,7 +731,7 @@ class GameLibrary:
                 "LEFT JOIN games g USING(game_id) WHERE COALESCE(g.library_hidden,0)=0"
             )}
 
-    def scan(self, paths, *, check=lambda: None, on_directory=lambda _: None, on_game=lambda _: None):
+    def scan(self, paths, *, check=lambda: None, on_directory=None, on_game=None):
         """Discover launch targets without registering games or generating covers."""
         known, games, errors = self._known_ids(), [], []
         for target, launch_path in _discover_library_games(paths, errors, check=check, on_directory=on_directory, detector=self.detector):
@@ -735,7 +739,8 @@ class GameLibrary:
                     "engine_version": target.engine_version, "path": launch_path,
                     "already_added": target.cache_id in known}
             games.append(game)
-            on_game(game)
+            if on_game is not None:
+                on_game(game)
         return {"games": games, "errors": errors}
 
     def add(self, paths):
@@ -782,7 +787,11 @@ class GameLibrary:
         return str(path.resolve())
 
     def record_launch(self, game_id):
+        from renpylens_sdk.contracts import call_cancelled
         with self.cache.transaction() as conn:
+            cancelled = call_cancelled.get()
+            if cancelled and cancelled.is_set():
+                return
             conn.execute("UPDATE games SET last_launched_at=? WHERE game_id=?", (int(time.time()), game_id))
 
     def _cover(self, game_id, connection=None):
@@ -1109,25 +1118,32 @@ class GameLibrary:
             return self.cover_path(game_id)
 
     def cover(self, game_id, width=0, height=0):
+        # The store publishes complete originals by content hash. Discovery
+        # may be waiting on a provider; only a concurrent retirement needs a retry.
+        path = self.ensure_cover(game_id)
+        try:
+            return self._read_cover(path, width, height)
+        except FileNotFoundError:
+            return self._read_cover(self.ensure_cover(game_id), width, height)
+
+    def _read_cover(self, path, width, height):
         from PIL import Image, ImageOps
-        with self.cover_lock(game_id):
-            path = self.ensure_cover(game_id)
-            if not path.is_file():
-                return {"data_url": ""}
-            if width and height:
-                size = self.artwork.cover_size(width, height)
-                _, data = self.artwork.thumbnail(path, cover_size=size)
-                mime = "image/png"
-                if size != (width, height):
-                    output = BytesIO()
-                    with Image.open(BytesIO(data)) as image:
-                        ImageOps.fit(image, (width, height), Image.Resampling.LANCZOS).save(output, "PNG")
-                    data = output.getvalue()
-            else:
-                with Image.open(path) as image:
-                    mime = Image.MIME[image.format]
-                data = path.read_bytes()
-            return {"data_url": f"data:{mime};base64," + base64.b64encode(data).decode("ascii")}
+        if not path.is_file():
+            return {"data_url": ""}
+        if width and height:
+            size = self.artwork.cover_size(width, height)
+            _, data = self.artwork.thumbnail(path, cover_size=size)
+            mime = "image/png"
+            if size != (width, height):
+                output = BytesIO()
+                with Image.open(BytesIO(data)) as image:
+                    ImageOps.fit(image, (width, height), Image.Resampling.LANCZOS).save(output, "PNG")
+                data = output.getvalue()
+        else:
+            with Image.open(path) as image:
+                mime = Image.MIME[image.format]
+            data = path.read_bytes()
+        return {"data_url": f"data:{mime};base64," + base64.b64encode(data).decode("ascii")}
 
     def set_cover(self, game_id, path):
         with self.cover_lock(game_id):

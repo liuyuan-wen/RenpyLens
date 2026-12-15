@@ -1,18 +1,35 @@
 """Desktop entrypoint: activate plugins, route commands and own shutdown."""
 from __future__ import annotations
 
+import time
+from core import logging as journal
 from plugin_runtime.bootstrap import HostBindings, create_runtime
 from renpylens_sdk.contracts import ServiceError
 from renpylens_sdk.services_generated import COMMAND_ROUTES
 from plugin_runtime.bindings import BindingStore
 
 
+_STARTUP_CALLER = 'kernel.desktop_startup'
+_LIBRARY_READS = {
+    'games.list': ('metadata.list_saved_games', {'with_targets': True}),
+    'games.library': ('library.list', {}),
+    'games.works': ('details.list', {}),
+}
+STARTUP_ROUTES = dict.fromkeys(_LIBRARY_READS, 'library_ready') | dict.fromkeys((
+    'games.select', 'games.activate', 'games.launch', 'games.start', 'games.attach', 'games.disconnect',
+), 'launch_ready')
+
+
 class CommandRouter:
-    def __init__(self, runtime):
+    def __init__(self, runtime, updates=None):
         self.runtime = runtime
         self.handlers = {command:(lambda params, service=service, method=method:
             runtime.call('kernel.gateway', service, method, params))
             for command,(service,method) in COMMAND_ROUTES.items()}
+        if updates:
+            self.handlers.update({'updates.online_check':lambda _:updates.online_check(),
+                'updates.download_start':lambda p:updates.download_start(**p),
+                'updates.status':lambda _:updates.status(), 'updates.cancel':lambda p:updates.cancel(**p)})
 
     def call(self, method, params):
         if method not in self.handlers:
@@ -22,7 +39,9 @@ class CommandRouter:
 
 class ApplicationCore:
     def __init__(self, settings=None, *, config=None, db_path=None, publish=None, host_call=None,
-                 start_bridge=True, overlay_factory=None, plugin_registry=None):
+                 start_bridge=True, overlay_factory=None, plugin_registry=None, on_startup_stage=None,
+                 startup_cancel=None):
+        checkpoint = time.perf_counter()
         from config import load_config, save_config, normalize_config
         from plugin_manager import PluginRegistry
         from plugin_runtime.configuration import ConfigurationStore
@@ -31,7 +50,9 @@ class ApplicationCore:
         values = configuration.snapshot()['values']
         registry = plugin_registry or PluginRegistry()
         from plugin_runtime.bundled import seed, migrate_game_tools
+        checkpoint = journal.startup_step('configuration_and_registry', checkpoint)
         seed(registry, configuration)
+        checkpoint = journal.startup_step('seed_plugins', checkpoint)
         snapshot = configuration.snapshot()
         from copy import deepcopy
         migrated = deepcopy(snapshot['values'])
@@ -40,29 +61,86 @@ class ApplicationCore:
             configuration.commit({key:value for key,value in migrated.items()
                 if value != snapshot['values'].get(key)}, expected_revision=snapshot['revision'], kernel=True)
         values = configuration.snapshot()['values']
+        checkpoint = journal.startup_step('migrate_configuration', checkpoint)
         self.host = HostBindings(values, registry, settings,
             db_path, publish, host_call, overlay_factory, start_bridge, self)
         self.host.configuration = configuration
         self.host.bindings = BindingStore(configuration)
         self._release_configuration = configuration.subscribe(lambda event:values.update(event['fields']))
         self.closing = False
-        from plugin_runtime.runtime import PluginRuntime
+        from core.updates import UpdateService
+        self.updates = UpdateService(values['version'], publish=publish, activity=self._update_activity)
+        from plugin_runtime.runtime import PluginDefinition, PluginRuntime
         self.runtime = PluginRuntime(publish=publish)
         self.host.registry.bind_runtime(self.runtime)
         self.startup_error = None
+        self._startup_stages = set()
+        self._startup_stage_callback = on_startup_stage
         try:
+            checkpoint = journal.startup_step('host_bindings', checkpoint)
             self.runtime = create_runtime(self.host)
-            self.runtime.start(isolate=True)
+            self.runtime.operation_guard = self.updates.guard
+            if on_startup_stage:
+                self.runtime.add(PluginDefinition(_STARTUP_CALLER, builtin=True,
+                    optional_requires=('store.library', 'library', 'session')))
+            checkpoint = journal.startup_step('create_runtime', checkpoint)
+            self.runtime.start(isolate=True, first=(_STARTUP_CALLER,),
+                               on_ready=(lambda _: self.advance_startup()) if on_startup_stage else None,
+                               cancel=startup_cancel)
+            checkpoint = journal.startup_step('activate_plugins', checkpoint)
             self.host.bindings.confirm()
         except Exception as error:
             self.startup_error = error
             self.host.bindings.failed(error)
-        self.commands = CommandRouter(self.runtime)
+        self.commands = CommandRouter(self.runtime, self.updates)
         self.development = None
         if not self.startup_error and self.runtime.states.get('kernel.gateway')=='ready':
             from plugin_runtime.development import DevelopmentServer
             self.development = DevelopmentServer(self.host)
             self.host.components['plugin_api'].development = self.development
+
+        journal.startup_step('finalize_application' if not self.startup_error else 'startup_recovery', checkpoint)
+
+    def advance_startup(self, *, handoff_complete=False):
+        if (not self._startup_stage_callback or self.startup_error
+                or self.runtime.states.get(_STARTUP_CALLER) != 'ready'):
+            return
+
+        def services_ready(*services):
+            return all(self.runtime.states.get(self.runtime.selected.get(service)) == 'ready'
+                       for service in services)
+
+        def announce(stage):
+            self._startup_stages.add(stage)
+            self._startup_stage_callback(self, stage)
+
+        stock_library = self.runtime.selected.get('library') == 'renpylens.library'
+        library_ready = services_ready('store.library', 'kernel.data_ready') if stock_library else services_ready('library')
+        if 'library_ready' not in self._startup_stages and library_ready:
+            announce('library_ready')
+        if ('launch_ready' in self._startup_stages
+                or not services_ready('engines', 'session', 'library', 'translation.live',
+                                      'translation.presentation', 'application')):
+            return
+        if self.host.config.get('translation_engine') == 'builtin' and not services_ready('builtin.channel'):
+            return
+        session = (getattr(self.host, 'gameplay', None) or {}).get('session')
+        listener = getattr(session.server, '_thread', None) if session else None
+        if not listener or not listener.is_alive():
+            return
+        from application_paths import session_path
+        if handoff_complete or not session_path().is_file():
+            announce('launch_ready')
+
+    def dispatch_startup(self, method, params):
+        if self.closing or self.startup_error or STARTUP_ROUTES.get(method) not in self._startup_stages:
+            raise ServiceError('SERVICE_UNAVAILABLE', 'Startup stage is unavailable')
+        if (method in _LIBRARY_READS and
+                self.runtime.selected.get('library') == 'renpylens.library'):
+            operation, values = _LIBRARY_READS[method]
+            return self.runtime.call(_STARTUP_CALLER, 'store.library', operation, values)
+        service, operation = COMMAND_ROUTES[method]
+        return self.runtime.call(_STARTUP_CALLER, service, operation, params)
 
     @property
     def application(self):
@@ -107,6 +185,7 @@ class ApplicationCore:
                 'contributions':contributions}
 
     def restore_session(self):
+        if self.updates.blocked: return None
         if self.startup_error: return None
         return self.runtime.call('kernel.gateway', 'application', 'session.restore', {})
 
@@ -124,10 +203,15 @@ class ApplicationCore:
             'runtime':self.runtime_status()}
 
     def dispatch(self, method, params):
+        if method.startswith('__desktop.'):
+            raise ServiceError('UNKNOWN_METHOD', 'Desktop internal command')
         if self.closing and method != 'shutdown':
             raise RuntimeError('Core is shutting down')
         if method == 'shutdown':
             return self.close()
+        if method == 'games.hook_status':
+            session = (getattr(self.host, 'gameplay', None) or {}).get('session')
+            return session.hook_cleanup_status() if session else dict(game_id='', hook_state='no_game', command='games.uninstall_bridge')
         if method == 'plugins.runtime': return self.runtime_status()
         if method == 'plugins.bindings': return self.host.bindings.stage(params['bindings'], self.runtime.definitions.values())
         if method == 'plugins.discard_bindings': return self.host.bindings.discard()
@@ -167,6 +251,7 @@ class ApplicationCore:
     def close(self, *, preserve_hook=False):
         if self.closing:
             return {'closed':True}
+        self.updates.close()
         errors = self.runtime.prepare_stop()
         if errors:
             if len(errors) == 1: raise errors[0]
@@ -180,3 +265,12 @@ class ApplicationCore:
         if errors:
             raise ExceptionGroup('Plugin shutdown failed', errors)
         return {'closed':True}
+
+    def _update_activity(self):
+        state = self.initial_state()
+        session = (getattr(self.host, 'gameplay', None) or {}).get('session')
+        live = (getattr(self.host, 'gameplay', None) or {}).get('translation')
+        bridge = getattr(getattr(session, 'state', None), 'bridge', None)
+        return {'game_connected':state.get('game_connected',False) or bool(bridge and bridge.connected),
+                'task_running':state.get('task',{}).get('state') in ('running','cancelling') or
+                    bool(live and live.foreground_translation_pending.is_set())}

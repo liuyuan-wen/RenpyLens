@@ -7,7 +7,7 @@ import time
 from dataclasses import asdict,replace
 from core import logging as journal
 from core.game_submission import game_submission_allowed, submission_paused
-from core.interface_localization import localized_file_time
+from core.interface_localization import localized_file_time, ui_name_labels
 from core.interface_names import InterfaceNames, effective_name, interface_usage, untranslated_name_echo
 
 from core.presentation_text import has_interface_text, interface_template, resolve_template
@@ -15,7 +15,7 @@ from renpylens_sdk.translation_types import BatchRequest
 from request_policy import RequestOptions
 from translator import create_translator
 from renpylens_sdk.interface_text import normalize_interface_entry, numeric_interface_parts
-from renpylens_semantics.render_pack import shared_ui_id, shared_ui_key, ui_source, ui_values
+from renpylens_semantics.render_pack import localize_ui_values, shared_ui_id, shared_ui_key, ui_source, ui_values
 from renpylens_semantics.text_markup import translation_ranges
 from renpylens_sdk.translation_quality import validate_translation
 from renpylens_sdk.standard_ui import fixed_ui_translation, official_target_language
@@ -26,15 +26,15 @@ def _names_stamp(config):
     if not config.get('auto_collect_names',True):
         return None
     if config.get('entity_protocol')=='source-v1':
-        return '3:original' if config.get('keep_original_names',True) else '3:translated'
-    return '1:original' if config.get('keep_original_names',True) else '1:translated'
+        return '3:original' if config.get('keep_original_names',False) else '3:translated'
+    return '1:original' if config.get('keep_original_names',False) else '1:translated'
 
 
 def _interface_request_policy(request, config):
     stamp=_names_stamp(config)
     source_entities=config.get('entity_protocol')=='source-v1'
     return replace(request,extract_names=stamp is not None,
-                    collect_name_translations=source_entities or not config.get('keep_original_names',True),
+                    collect_name_translations=source_entities or not config.get('keep_original_names',False),
                     entity_protocol='source-v1' if source_entities else 'legacy')
 
 
@@ -46,7 +46,8 @@ def _translate_interface_batch(cache,client,request,rows,config,scope,valid,name
     snapshot=cache.characters.snapshot(cache.game_id) if persist else None
     versions={row['id']:cache.entry_version(row['id']) for row in rows}
     started=time.perf_counter()
-    outcome=client.translate_batch(request)
+    with journal.scope(game_id=scope[0], target_lang=scope[1], generation=scope[2]):
+        outcome=client.translate_batch(request)
     values=outcome.translations if submission_paused(outcome.error) else outcome.require_values()
     returned=time.perf_counter()
     checked_stamp=stamp if valid() or not outcome.name_updates else None
@@ -96,7 +97,7 @@ def _saved_label(cache, source, config, context=None):
     if len(matches) != 1:
         return None
     profile = matches[0]
-    if config.get('keep_original_names',True) and profile.get('entity_type') == 'person':
+    if config.get('keep_original_names',False) and profile.get('entity_type') == 'person':
         return source
     return translated_spelling(profile,source) or None
 
@@ -114,6 +115,7 @@ def typed_interface_id(game_id, entry):
 
 def typed_bindings(game_id, entries):
     rows, bindings, keys, examples = {}, [], {}, {}
+    observed = time.time_ns()
     for raw in entries:
         entry=normalize_interface_entry(raw)
         source, structure, values = shared_ui_key(entry['source'], entry.get('template'))
@@ -124,6 +126,7 @@ def typed_bindings(game_id, entries):
         tokens = ui_values(structure,values)
         examples.setdefault(identity, tokens)
         rows.setdefault(identity, dict(id=identity, source=source, fingerprint=identity, entry_type='interface',
+            _observation_version=observed,
             screen_text=True, purpose=entry['purpose'], context_key=entry['context_key'],
             template=entry.get('template', source), disambiguation=entry['disambiguation'],
             render_example=entry['source'], number_structure=list(structure),
@@ -133,9 +136,11 @@ def typed_bindings(game_id, entries):
 
 
 def interface_registrations(rows, bindings, names, lookup, config, resolve, identities):
+    from renpylens_semantics.ui_bindings import keycap
     result = {}
     for entry, identity, _ in bindings:
-        if identity not in identities or identity in result or not rows[identity]['source'].strip():
+        if (identity not in identities or identity in result or not rows[identity]['source'].strip()
+                or keycap(entry['source'],entry)):
             continue
         row = rows[identity]
         saved = lookup(identity)
@@ -145,7 +150,7 @@ def interface_registrations(rows, bindings, names, lookup, config, resolve, iden
         result[identity] = {**row, 'translation': resolve(entry, identity) or '',
                             'expected_name_revision': name['revision'] if name else None,
                             'keep_source_name': bool(name and name['entity_type'] == 'person'
-                                and config.get('keep_original_names', True))}
+                                and config.get('keep_original_names', False))}
     return list(result.values())
 
 
@@ -153,6 +158,14 @@ def shared_ui_record(game_id, row):
     """Return the storage identity proved by a saved UI row."""
     source = row['source']
     structure = row.get('number_structure') or ()
+    if not row.get('purpose') and not structure and row.get('token_values') and row.get('display_text'):
+        concrete=resolve_template(source,row['token_values'])
+        if concrete == row['display_text'] and concrete != source:
+            # Older UI records predate number_structure. Their observed text
+            # proves this one caption, not a dynamic-number template. Restore
+            # that exact identity so literal years remain literal on first draw.
+            row=dict(row,translation=resolve_template(row['translation'],row['token_values']))
+            source=concrete
     if interface_usage(row):
         return dict(row, number_structure=list(structure), legacy_id=row['id'])
     example = row.get('render_example')
@@ -201,8 +214,17 @@ def shared_ui_rows(game_id, rows, config):
 
 
 def typed_local_value(entry, row, game_id, config, context, lookup, *, legacy=False, names=None):
+    from renpylens_semantics.ui_bindings import keycap
+    if keycap(entry['source'],entry):
+        return entry['source']
     saved = lookup(row['id'])
     usage = interface_usage(row)
+    structure = row.get('number_structure') or ()
+    if not usage and structure and not structure[0].startswith('variable:'):
+        exact = lookup(shared_ui_id(game_id, ui_source(entry['source'])))
+        if (exact and exact.get('translation') and exact.get('is_manual')
+                and not (saved and saved.get('is_manual'))):
+            return exact['translation']
     if legacy and not usage and not (saved and saved['is_manual']):
         old = lookup(typed_interface_id(game_id, entry))
         if old and (saved is None or old['is_manual']):
@@ -259,7 +281,15 @@ def translate_typed_interfaces(cache, game, config, entries, valid, batch_servic
         cache.set_game(game['exe_path'], game_id=game['cache_id'], register=False, preload=False)
     scope = cache.scope_token()
     rows, bindings, examples = typed_bindings(game['cache_id'],entries)
-    names = InterfaceNames(cache.characters.render_profiles(game_id=game['cache_id']))
+    profiles = cache.characters.render_profiles(game_id=game['cache_id'])
+    names = InterfaceNames(profiles)
+    labels = ui_name_labels(config, profiles)
+    if labels:
+        for index, (entry, identity, tokens) in enumerate(bindings):
+            if tokens and rows[identity]['number_structure'][0].startswith('variable:'):
+                _, structure, items = shared_ui_key(entry['source'], entry.get('template'))
+                items = localize_ui_values(entry.get('template'), structure, items, labels)
+                bindings[index] = (entry, identity, ui_values(structure, items))
     contexts = dict(zip(rows,_interface_contexts(cache,list(rows.values()))))
     reused = set()
     def value(entry, identity):
@@ -338,7 +368,7 @@ def translate_typed_interfaces(cache, game, config, entries, valid, batch_servic
     return result
 
 
-def render_interface_binding(row, game_id, config, *, context=None, selected=None, names=None):
+def render_interface_binding(row, game_id, config, *, context=None, selected=None, names=None, labels=None):
     """Export a previously translated concrete caption in its typed context."""
     from renpylens_semantics.ui_bindings import ui_binding
     stamp=_names_stamp(config)
@@ -356,6 +386,8 @@ def render_interface_binding(row, game_id, config, *, context=None, selected=Non
         return None
     if shared['id']==row['id']:
         _, structure, items = shared_ui_key(example, binding['template'])
+        if labels and structure and structure[0].startswith('variable:'):
+            items = localize_ui_values(binding['template'], structure, items, labels)
         values = ui_values(structure,items)
     elif normalized!=row['source'] or typed_interface_id(game_id,dict(binding,source=example))!=row['id']:
         literal=row['source']
@@ -400,16 +432,22 @@ def interface_record(cache, source, token_values=None):
     return _interface_record(cache.game_id,cache.get_entry,source,token_values)
 
 
-def _interface_record(game_id, lookup, source, token_values=None):
+def _interface_line(game_id, source, token_values):
     template, values, structure = numeric_interface_parts(ui_source(source), token_values)
     legacy = interface_id(game_id, template)
     machine = shared_ui_id(game_id, template, structure)
-    current = lookup(machine)
-    prior = lookup(legacy) if machine != legacy else current
-    identity = legacy if prior and prior['is_manual'] and not (current and current['is_manual']) else machine
-    return dict(id=identity, machine_id=machine, legacy_id=legacy, source=template,
+    return dict(machine_id=machine, legacy_id=legacy, source=template,
                 token_values=values, number_structure=structure, fingerprint=machine,
                 entry_type='interface', screen_text=True)
+
+
+def _interface_record(game_id, lookup, source, token_values=None):
+    record = _interface_line(game_id, source, token_values)
+    machine, legacy = record['machine_id'], record['legacy_id']
+    current = lookup(machine)
+    prior = lookup(legacy) if machine != legacy else current
+    record['id'] = legacy if prior and prior['is_manual'] and not (current and current['is_manual']) else machine
+    return record
 
 
 def _interface_value(cache, row, config=None, context=None, name_stamp=None, *, lookup=None, names=None):
@@ -465,10 +503,10 @@ def _resolve_interface_parts(cache, parts, *, resolve=True, config=None, context
     return ''.join(translated)
 
 
-def _foreground_interface_value(cache, source, pages,*,name_stamp=None,game_id=None,lookup=None):
+def _foreground_fragments(source, pages):
     lines = source.strip().splitlines()
     if not lines:
-        return None
+        return
     for page in pages:
         parts = re.split(r'(\r\n|\r|\n)', page['source'])
         tokens = page.get('token_values', {})
@@ -477,11 +515,31 @@ def _foreground_interface_value(cache, source, pages,*,name_stamp=None,game_id=N
             if resolve_template(fragment, tokens).strip().splitlines() == lines:
                 # Retain the parent's actual placeholder indices. Retokenizing
                 # a later widget would restart numbering and read another ID.
-                records=(_interface_parts(cache,fragment,tokens) if lookup is None else
-                         _split_interface_records(game_id,lookup,fragment,tokens))
-                value = _resolve_interface_parts(cache,records,name_stamp=name_stamp,lookup=lookup)
-                if value is not None:
-                    return value
+                yield fragment, tokens
+
+
+def foreground_interface_ids(game_id, bindings, pages):
+    """Collect the line identities and prior edit keys for matching controls."""
+    ids, edits = set(), set()
+    for entry, identity, _ in bindings:
+        if entry['purpose'] != 'other_ui' or interface_usage(entry):
+            continue
+        for fragment, tokens in _foreground_fragments(entry['source'], pages):
+            edits.update((identity, typed_interface_id(game_id, entry)))
+            for line in fragment.splitlines():
+                if has_interface_text(line):
+                    row = _interface_line(game_id, line, tokens)
+                    ids.update((row['machine_id'], row['legacy_id']))
+    return ids, edits
+
+
+def _foreground_interface_value(cache, source, pages,*,name_stamp=None,game_id=None,lookup=None):
+    for fragment, tokens in _foreground_fragments(source, pages):
+        records=(_interface_parts(cache,fragment,tokens) if lookup is None else
+                 _split_interface_records(game_id,lookup,fragment,tokens))
+        value = _resolve_interface_parts(cache,records,name_stamp=name_stamp,lookup=lookup)
+        if value is not None:
+            return value
     return None
 
 
@@ -497,6 +555,7 @@ def translate_interfaces(cache, game, config, sources, valid, batch_service, *, 
     if cache.game_id != game['cache_id']:
         cache.set_game(game['exe_path'], game_id=game['cache_id'], register=False, preload=False)
     scope = cache.scope_token()
+    observed = time.time_ns()
     inputs = (entries if entries is not None else [dict(id=source, source=source,
         token_values=(token_values or {}).get(source, {})) for source in sources])
     bindings, rows = [], {}
@@ -510,7 +569,7 @@ def translate_interfaces(cache, game, config, sources, valid, batch_service, *, 
     names = InterfaceNames(cache.characters.render_profiles(game_id=game['cache_id']))
     unseen = [row for row in rows.values() if cache.get_entry(row['id']) is None]
     if unseen and not cached_only:
-        cache.observe_sources(unseen, scope=scope)
+        cache.observe_sources([dict(row,_observation_version=observed) for row in unseen], scope=scope)
     missing = [row for row in rows.values()
                if _interface_value(cache, row, config,contexts[row['machine_id']],names=names) is None]
     if missing and not cached_only and valid() and game_submission_allowed():
@@ -536,7 +595,7 @@ def translate_interfaces(cache, game, config, sources, valid, batch_service, *, 
             saved = cache.get_entry(row['machine_id'])
             if saved and saved['translation'] and (name := names.association(saved).get('linked')):
                 registrations.append({**row, 'translation': saved['translation'], 'expected_name_revision': name['revision'],
-                                      'keep_source_name': config.get('keep_original_names', True) and name['entity_type'] == 'person'})
+                                      'keep_source_name': config.get('keep_original_names', False) and name['entity_type'] == 'person'})
         if registrations and valid():
             changed = cache.register_interfaces(items=registrations, scope=scope,
                                                 collect_names=config.get('auto_collect_names', True))
@@ -553,6 +612,17 @@ class InterfaceTranslations:
         self.names_changed=names_changed
         self.texts_changed=texts_changed
         self.lock = threading.Lock()
+        self._active_page = None
+
+    def owns_page(self, game_id, config, pages, entries):
+        # A non-visible control can arrive while the ordered screen request
+        # still owns these lines. Its typed path rechecks after that commit.
+        active = self._active_page
+        if active is None or active[:3] != (game_id, config['target_lang'], _names_stamp(config)):
+            return False
+        owned = [page for page in pages if page['source'] in active[3]]
+        return any(entry['purpose'] == 'other_ui' and not interface_usage(entry)
+                   and any(_foreground_fragments(entry['source'], owned)) for entry in entries)
 
     def translate(self, game, config, sources, valid, batch_service, *, token_values=None, resolve=True,
                   entries=None,cached_only=False):
@@ -571,7 +641,17 @@ class InterfaceTranslations:
         if cached_only:
             return execute()
         with self.lock:
-            return execute()
+            if entries is None:
+                sources = tuple(sources)
+                page_sources = sources
+            else:
+                entries = tuple(entries)
+                page_sources = tuple(entry['source'] for entry in entries)
+            self._active_page = game['cache_id'], config['target_lang'], _names_stamp(config), page_sources
+            try:
+                return execute()
+            finally:
+                self._active_page = None
 
     def translate_typed(self, game, config, entries, valid, batch_service, *, cached_only=False,
                         foreground_pages=lambda:(),on_ready=None):

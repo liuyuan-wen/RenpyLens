@@ -1147,20 +1147,25 @@ exports.activate = function(context) {
             event.preventDefault();
         }, true);
 
+        function revealPhase(win) {
+            var bridge = window.__renpyLensBridge;
+            return bridge && bridge.nativeRevealPhase ? bridge.nativeRevealPhase(win) : null;
+        }
         var originalUpdateMessage = Window_Message.prototype.updateMessage;
         toolsContext.replace(Window_Message.prototype, "updateMessage", function() {
             var data = state();
             var mode = featureEnabled("textSpeed") && data ? data.textSpeed : "normal";
-            if (mode === "normal") return originalUpdateMessage.apply(this, arguments);
+            var phase = revealPhase(this), page = this._textState;
+            if (mode === "normal" || (phase && phase !== "revealing")) return originalUpdateMessage.apply(this, arguments);
             if (mode === "instant") {
                 var previousShowFast = this._showFast;
                 this._showFast = true;
-                var instantResult = originalUpdateMessage.apply(this, arguments);
-                this._showFast = previousShowFast;
-                return instantResult;
+                try { return originalUpdateMessage.apply(this, arguments); }
+                finally { this._showFast = previousShowFast; }
             }
             var firstResult = originalUpdateMessage.apply(this, arguments);
-            if (firstResult && this._textState && !this.pause && !(this._waitCount > 0)) {
+            phase = revealPhase(this);
+            if (firstResult && page && this._textState===page && (!phase || phase==="revealing") && !this.pause && !(this._waitCount > 0)) {
                 return originalUpdateMessage.apply(this, arguments) || firstResult;
             }
             return firstResult;
@@ -1227,7 +1232,8 @@ exports.activate = function(context) {
                     this._renpyLensAutoFrames = null;
                     return result;
                 }
-                if (this._textState && this._textState.index < this._textState.text.length) {
+                var phase = revealPhase(this);
+                if ((phase && phase!=="complete") || (this._textState && this._textState.index < this._textState.text.length)) {
                     this._renpyLensAutoFrames = null;
                     return result;
                 }
@@ -1236,6 +1242,8 @@ exports.activate = function(context) {
                 }
                 this._renpyLensAutoFrames -= 1;
                 if (this._renpyLensAutoFrames <= 0) {
+                    var bridge=window.__renpyLensBridge;
+                    if (bridge && bridge.waitingForTranslation && bridge.waitingForTranslation()) return true;
                     this._renpyLensAutoFrames = null;
                     this.pause = false;
                     this._textState = null;

@@ -24,6 +24,7 @@ import {
   FieldHelp,
   Input,
   Loading,
+  ReadOnlyText,
   Select,
   Textarea,
 } from "../ui";
@@ -41,7 +42,7 @@ const entityTypes = [
   "term",
   "unknown",
 ] as const;
-const sortColumns = ["name", "translated_name", "variable"] as const;
+const sortColumns = ["name", "translated_name", "variable", "updated_at"] as const;
 type SortColumn = (typeof sortColumns)[number];
 type SortDirection = "ascending" | "descending";
 export type CharacterSort = { column: SortColumn; direction: SortDirection } | null;
@@ -153,7 +154,7 @@ export function CharacterSortControl({ value, onChange }: {
           ...sortColumns.map((column) => ({ value: column, label: t(`characters.${column}`) })),
         ]}
         onChange={(column) => onChange(column
-          ? { column: column as SortColumn, direction: value?.direction ?? "ascending" }
+          ? { column: column as SortColumn, direction: column === "updated_at" ? "descending" : value?.direction ?? "ascending" }
           : null)}
       />
       <Button
@@ -363,20 +364,30 @@ export const CharacterPanel = forwardRef<
   });
   if (sort) {
     const { column, direction } = sort;
-    const collator = new Intl.Collator(data?.locale.replaceAll("_", "-"),
-      {numeric:true,sensitivity:"base"});
-    const value = (profile: Character) => {
-      switch (column) {
-        case "variable": return profile.character_id.startsWith("name:") ? "" : profile.character_id;
-        case "name": return profile.display_name;
-        case "translated_name": return profile.translated_name || "";
-      }
-    };
-    visibleProfiles.sort((left,right) => {
-      const a=value(left).trim(), b=value(right).trim();
-      if (!a || !b) return a ? -1 : b ? 1 : 0;
-      return collator.compare(a,b) * (direction === "ascending" ? 1 : -1);
-    });
+    const order = direction === "ascending" ? 1 : -1;
+    if (column === "updated_at") {
+      visibleProfiles.sort((left, right) => {
+        const a = left.updated_at ?? 0;
+        const b = right.updated_at ?? 0;
+        if (!a || !b) return a ? -1 : b ? 1 : 0;
+        return (a - b) * order;
+      });
+    } else {
+      const collator = new Intl.Collator(data?.locale.replaceAll("_", "-"),
+        {numeric:true,sensitivity:"base"});
+      const value = (profile: Character) => {
+        switch (column) {
+          case "variable": return profile.character_id.startsWith("name:") ? "" : profile.character_id;
+          case "name": return profile.display_name;
+          case "translated_name": return profile.translated_name || "";
+        }
+      };
+      visibleProfiles.sort((left,right) => {
+        const a=value(left).trim(), b=value(right).trim();
+        if (!a || !b) return a ? -1 : b ? 1 : 0;
+        return collator.compare(a,b) * order;
+      });
+    }
   }
   return (
     <section
@@ -773,14 +784,20 @@ function CharacterEditor({
       </Field>
       <div className="character-editor-properties">
         <Field label={t("characters.variable")} help={t("characters.help_variable")}>
-          <Input
-            aria-label={`${profile.display_name} · ${t("characters.variable")}`}
-            value={profile.variable_ids?.join(", ") ?? (variableId.startsWith("name:") ? "" : variableId)}
-            disabled={deleting}
-            readOnly={variableLocked}
-            onChange={variableLocked ? undefined : (event) => update({ character_id: event.target.value })}
-            onBlur={() => void flush()}
-          />
+          {variableLocked ? (
+            <ReadOnlyText
+              aria-label={`${profile.display_name} · ${t("characters.variable")}`}
+              value={profile.variable_ids?.join(", ") ?? (variableId.startsWith("name:") ? "" : variableId)}
+            />
+          ) : (
+            <Input
+              aria-label={`${profile.display_name} · ${t("characters.variable")}`}
+              value={profile.variable_ids?.join(", ") ?? (variableId.startsWith("name:") ? "" : variableId)}
+              disabled={deleting}
+              onChange={(event) => update({ character_id: event.target.value })}
+              onBlur={() => void flush()}
+            />
+          )}
         </Field>
         <Field label={t("characters.entity_type")} help={t("characters.help_entity_type")}>
           <EntityTypeInput

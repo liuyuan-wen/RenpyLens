@@ -74,6 +74,9 @@
 !/scripts/runtime.spec
 !/scripts/sync_plugin_development.mjs
 !/scripts/sync_plugin_sdk.py
+!/scripts/upx_cache.py
+!/scripts/update_packages.py
+!/scripts/update_signing.py
 !/packages/
 !/desktop/
 !/package.json
@@ -108,6 +111,8 @@
 *.db-wal
 *.sqlite
 *.sqlite3
+# This built-in plugin uses a service ID as its source directory name.
+!/plugins/renpylens.sqlite/
 
 # ==================================
 # 4. 在已放行的规则中，做特定的额外排除
@@ -128,32 +133,31 @@
 /assets/MkxpZPresentation.rb
 /assets/Suika2Capture.js
 /assets/Suika2Presentation.js
-!/data/
-/data/*
-!/data/plugins/
-/data/plugins/*
-!/data/plugins/renpylens-automatic.names/
-!/data/plugins/renpylens-channel.builtin/
-!/data/plugins/renpylens-embedded.mode/
-!/data/plugins/renpylens-font.adaptation/
-!/data/plugins/renpylens-story.prefetch/
-/data/plugins/*/**
-!/data/plugins/*/plugin.json
-!/data/plugins/*/build-info.json
-!/data/plugins/*/LICENSE
-!/data/plugins/*/*.pyd
-!/data/plugins/*/*.so
-!/data/plugins/*/native/
-!/data/plugins/*/native/renpy/
-!/data/plugins/*/native/nwjs/
-!/data/plugins/*/native/*/*/
-!/data/plugins/*/native/*/*/plugin.json
-!/data/plugins/*/native/*/*/build-info.json
-!/data/plugins/*/native/*/*/*.pyd
-!/data/plugins/*/native/*/*/*.so
-!/data/plugins/*/native/*/*/*.node
-/data/plugins/renpylens-tools.*/
-/data/plugins/**/node_modules/
+/data/
+!/bundled_plugins/
+/bundled_plugins/*
+!/bundled_plugins/renpylens-automatic.names/
+!/bundled_plugins/renpylens-channel.builtin/
+!/bundled_plugins/renpylens-embedded.mode/
+!/bundled_plugins/renpylens-font.adaptation/
+!/bundled_plugins/renpylens-story.prefetch/
+/bundled_plugins/*/**
+!/bundled_plugins/*/plugin.json
+!/bundled_plugins/*/build-info.json
+!/bundled_plugins/*/LICENSE
+!/bundled_plugins/*/*.pyd
+!/bundled_plugins/*/*.so
+!/bundled_plugins/*/native/
+!/bundled_plugins/*/native/renpy/
+!/bundled_plugins/*/native/nwjs/
+!/bundled_plugins/*/native/*/*/
+!/bundled_plugins/*/native/*/*/plugin.json
+!/bundled_plugins/*/native/*/*/build-info.json
+!/bundled_plugins/*/native/*/*/*.pyd
+!/bundled_plugins/*/native/*/*/*.so
+!/bundled_plugins/*/native/*/*/*.node
+/bundled_plugins/**/node_modules/
+/bundled_plugins/**/__pycache__/
 !/plugins/
 !/profiles/
 /plugins/**/node_modules/

@@ -1,0 +1,15 @@
+{
+  "plugin_id": "renpylens-embedded.mode",
+  "python": "3.12.14",
+  "platform": "windows-x64",
+  "cython": "3.2.4",
+  "source_inputs": {
+    "rl_embedded_mode.pyx": "9aba3be03f6f6358eaf3af9a40d7285a7999fbceb43313c76ec92f8f5e3cb322",
+    "../feature_access.pxi": "e9ed3913e0795ef889932de07f5e323a997c0f7a4be27390496ffc4f09153869",
+    "../../src/renpylens_sdk/feature_access.py": "2140eac10686f086cb1fedb4f22d8615f55349002b782a864da9b702686fe8e3",
+    "rl_embedded_mode.py": "0b48364b7a0219155c960f56cacf2338dc5b2a9032713363d250557deb4ee63d"
+  },
+  "source_sha256": "4308ff4a8f202a4ee8f6dcb93a3a79cebf07190c8b3be959fc8629a3eec49188",
+  "binary_sha256": "130837f89dd0e270a1de6e12cf697c44aaec43898073f4eaec6fd65eeb673a8e",
+  "binary": "rl_embedded_mode.cp312-win_amd64.pyd"
+}

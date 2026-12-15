@@ -2,12 +2,13 @@
 """Identifiers shared by the pack compiler and guests, including Ren'Py 7."""
 from __future__ import unicode_literals
 
+import binascii
 import hashlib
 import json
 import re
 import unicodedata
-import uuid
 
+from .runtime_compat import normalize_speaker_name
 from renpylens_semantics.text_markup import plain_template
 
 
@@ -17,6 +18,10 @@ NUMBER = re.compile(r'\d+(?:[.,:/]\d+)*(?:[%％])?')
 NUMBER_TOKEN = re.compile(r'⟦RL_NUMBER_\d+⟧')
 UI_FIELD = re.compile(r'(?<!\[)\[([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)([^\[\]]*)\](?!\])')
 VARIABLE_TOKEN = re.compile(r'⟦RL_V_\d+⟧')
+try:
+    _STRING = basestring
+except NameError:
+    _STRING = str
 
 
 def ui_source(source):
@@ -27,14 +32,16 @@ def shared_ui_key(source, template=None):
     source = ui_source(source)
     if template is not None:
         plain = ui_source(plain_template(template))
-        if plain == source:
+        if plain == source and not source.endswith(('.', '!', '?', '。', '！', '？', '…')):
+            # Explicit short captions can use the number as their identity
+            # (e.g. chapter buttons). Prose can also arrive as screen text.
             return source, (), []
         fields = list(UI_FIELD.finditer(plain))
         if fields:
             literals = [plain[0 if not index else fields[index-1].end():field.start()]
                         for index,field in enumerate(fields)]
             literals.append(plain[fields[-1].end():])
-            if len(fields) == 1 and not any(literals):
+            if len(fields) == 1 and not any(c.isalnum() for part in literals for c in part):
                 # A complete caption supplied by a screen argument is the
                 # translatable text, e.g. the contents of a notification.
                 return numeric_key(source)
@@ -57,7 +64,11 @@ def shared_ui_id(game_id, source, structure=()):
         name = 'interface:' + game_id + ':' + source
     else:
         name = 'interface-number-v2:' + json.dumps([game_id, source, structure], ensure_ascii=False)
-    return uuid.uuid5(uuid.NAMESPACE_URL, name).hex
+    # Keep existing UUID5 cache IDs without importing uuid, which old Ren'Py
+    # distributions omit. The URL namespace and version/variant bits are fixed.
+    namespace = binascii.unhexlify(b'6ba7b8119dad11d180b400c04fd430c8')
+    value = hashlib.sha1(namespace + name.encode('utf-8')).hexdigest()[:32]
+    return value[:12] + '5' + value[13:16] + '%x' % ((int(value[16], 16) & 3) | 8) + value[17:]
 
 
 def ui_pack_binding(structure):
@@ -70,7 +81,7 @@ def ui_values(structure, values):
 
 
 def ui_name_key(variable, value):
-    return json.dumps([variable, ui_source(value)], ensure_ascii=True)
+    return json.dumps([variable, normalize_speaker_name(ui_source(value))], ensure_ascii=True)
 
 
 def localize_ui_values(template, structure, values, names):
@@ -79,7 +90,7 @@ def localize_ui_values(template, structure, values, names):
     fields = list(UI_FIELD.finditer(plain_template(template)))
     if len(fields) != len(values):
         return values
-    return [names.get(ui_name_key(field.group(1), value), value)
+    return [names.get(ui_name_key(field.group(1), value), names.get(ui_name_key('', value), value))
             if field.group(2) in ('', '!s') else value for field,value in zip(fields,values)]
 
 
@@ -107,11 +118,20 @@ def render_numbers(template, values):
     return NUMBER_TOKEN.sub(lambda match:values[int(match.group(0).split('_')[-1][:-1])],template)
 
 
+def valid_numeric_template(source, translation, structure):
+    """All parameters must survive once, including format and literal signs."""
+    expected = ['⟦RL_NUMBER_%d⟧' % index for index in range(len(structure))]
+    return bool(expected and sorted(NUMBER_TOKEN.findall(source)) == sorted(expected)
+                and sorted(NUMBER_TOKEN.findall(translation)) == sorted(expected)
+                and not re.search(r'⟦RL_[^⟧]*⟧', NUMBER_TOKEN.sub('',translation))
+                and all(isinstance(part,_STRING) and re.match(r'^n(?:[.,:/]n)*(?:[%％])?\Z',part) for part in structure))
+
+
 def context_key(history):
     if not history or not history.get('aligned'):
         return ''
     rows = [(row.get('display_text') or row.get('what') or row.get('source', ''),
-             row.get('who') or row.get('speaker', '')) for row in history.get('entries', ())[-8:]]
+             normalize_speaker_name(row.get('who') or row.get('speaker', ''))) for row in history.get('entries', ())[-8:]]
     if len(rows) < 8 and not history.get('complete'):
         return ''
     encoded = json.dumps([rows, history.get('choice_context', '')], ensure_ascii=True, separators=(',', ':'))
@@ -125,7 +145,7 @@ def binding_key(binding):
 def story_binding(role, binding, speaker):
     if role != 'dialogue':
         return dict(binding)
-    return dict(binding, character_id=speaker.get('character_id', ''), speaker=speaker.get('source', ''))
+    return dict(binding, character_id=speaker.get('character_id', ''), speaker=normalize_speaker_name(speaker.get('source', '')))
 
 
 def mirror_units(units, include_entry_id):
@@ -134,8 +154,7 @@ def mirror_units(units, include_entry_id):
     for row in units:
         key = (row['visit'],row['role'],binding_key(row['binding']),row['source'])
         prior = entries.get(key)
-        value = {field:item for field,item in row.items() if field!='entry_version'
-                 and (include_entry_id or field!='entry_id')}
+        value = {field:item for field,item in row.items() if include_entry_id or field!='entry_id'}
         if prior is not None and prior.get('ambiguous'):
             continue
         if prior is not None and prior['translation']!=row['translation']:

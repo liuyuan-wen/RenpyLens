@@ -14,4 +14,8 @@ def application_data_dir() -> str:
     return str(prepare_profile())
 
 
+def session_path() -> Path:
+    return Path(application_data_dir()) / 'desktop-session.json'
+
+
 DEFAULT_FONT_FAMILY = "PingFang SC" if sys.platform == "darwin" else "Microsoft YaHei"

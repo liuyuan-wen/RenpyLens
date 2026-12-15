@@ -133,7 +133,16 @@ do
       local file=not family:match('^[/\\]') and not family:match('^%a:') and family or nil
       return {font={id='artemis:'..family,family=family,file=file}}
     end
-    local function draw(id, tags, translation, fonts, scale, measure)
+    local function single_face(unit)
+      if unit.single_face then return unit.single_face end
+      local best, score=nil,-2
+      for _,face in ipairs(unit.fallback_fonts or {}) do
+        local covered=face.coverage and face.coverage.covered_count or -1
+        if covered>score then best,score=face,covered end
+      end
+      return best
+    end
+    local function draw(id, tags, translation, face, scale, measure)
       local pieces, total={},0
       for _,tag in ipairs(tags) do
         if tag:sub(1,11)=='print,data,' then total=total+#utf8(tag:sub(12)) end
@@ -162,7 +171,7 @@ do
             for i=2,#fields-1,2 do command[fields[i]]=fields[i+1] end
             if name=='font' then
               if firstfont then command.stack='0' firstfont=false end
-              if translation and fonts and fonts[1] then command.face=fonts[1].path:gsub('\\','/') end
+              if translation and face then command.face=face.path:gsub('\\','/') end
               if scale and tonumber(command.size) then command.size=tostring(math.floor(tonumber(command.size)*scale)) end
               -- Measure all lines, including those the original message box
               -- would clip. Retained layer dimensions alone omit that tail.
@@ -182,7 +191,7 @@ do
       native{'/chgmsg'}
       return width,height
     end
-    local function render(id, tags, translation, fonts)
+    local function render(id, tags, translation, face)
       local scale
       if translation then
         local width,height,size
@@ -200,7 +209,7 @@ do
         if width and height and size and width>0 and height>0 and size>0 then
           local probe='__renpylens_measure'
           local function fits(candidate)
-            local w,h=draw(probe,tags,translation,fonts,candidate/size,true)
+            local w,h=draw(probe,tags,translation,face,candidate/size,true)
             return w<=width and h<=height
           end
           if not fits(size) then
@@ -215,7 +224,7 @@ do
           native{'lydel',id=probe}
         end
       end
-      draw(id,tags,translation,fonts,scale)
+      draw(id,tags,translation,face,scale)
       repaint=true
     end
     local function restore(slot)
@@ -311,6 +320,7 @@ do
     end
     function P.command(command)
       local applied=command.action=='apply' and {} or nil
+      local gaps={}
       local ok,failure=pcall(function()
         if command.action=='mode' then
           if command.mode=='overlay' then P.clear() end
@@ -326,7 +336,10 @@ do
           for _,unit in ipairs(command.units or {}) do
             local slot=P.units[unit.id]
             if slot and slot.source==unit.source and slot.revision==unit.revision then
-              render(slot.id,slot.tags,unit.translation,unit.fallback_fonts)
+              local face=single_face(unit)
+              local coverage=face and face.coverage or unit.coverage
+              if coverage and #coverage.missing_chars>0 then gaps[unit.id]=coverage.missing_chars end
+              render(slot.id,slot.tags,unit.translation,face)
               slot.applied=table.concat(tags_for(slot.id),'\0')
               applied[#applied+1]=slot.id
             end
@@ -337,7 +350,7 @@ do
       P.busy=false
       if not ok and applied then applied={} end
       emit('presentation_result',{request_id=command.request_id,mode=P.enabled and 'embedded' or 'overlay',
-        error=not ok and tostring(failure) or '',applied_unit_ids=applied})
+        error=not ok and tostring(failure) or '',applied_unit_ids=applied,font_gaps=gaps})
     end
     function P.close()
       P.clear() P.enabled=false

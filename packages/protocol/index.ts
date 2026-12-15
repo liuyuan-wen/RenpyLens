@@ -86,9 +86,10 @@ export interface CommandParams {
   "games.cancel_window_pick": {  };
   "games.attach": { pid: number };
   "games.install_bridge": {  };
-  "games.uninstall_bridge": {  };
-  "games.delete": { game_id: string; delete_translations?: boolean; delete_manual?: boolean; delete_characters?: boolean; uninstall_hook?: boolean; remove_from_library?: boolean };
-  "games.delete_all": { delete_translations?: boolean; delete_manual?: boolean; delete_characters?: boolean; uninstall_hook?: boolean; remove_from_library?: boolean };
+  "games.hook_status": {  };
+  "games.uninstall_bridge": { game_id?: string };
+  "games.delete": { game_id: string; delete_translations?: boolean; delete_manual?: boolean; delete_characters?: boolean; uninstall_hook?: boolean; remove_from_library?: boolean; cleanup_id?: string };
+  "games.delete_all": { delete_translations?: boolean; delete_manual?: boolean; delete_characters?: boolean; uninstall_hook?: boolean; remove_from_library?: boolean; cleanup_id?: string };
   "texts.query": { game_id: string; target_lang: string; offset?: number; limit?: number; search?: string; status?: "all" | "missing" | "manual"; entry_type?: "interface" | "story"; association?: "all" | "linked" | "unlinked" };
   "texts.save": { game_id: string; target_lang: string; source: string; translation: string; expected_version: string; id?: string; expected_name_revision?: string };
   "texts.interface_name": { game_id: string; target_lang: string; id: string; expected_version: string; character_id: string; expected_name_revision?: string; prefer?: "interface" | "name" };
@@ -109,6 +110,7 @@ export interface CommandParams {
   "plugins.install": { replacement?: { "id"?: string; "installed"?: string; "incoming"?: string }; path: string };
   "plugins.configure": { plugin_id: string; values: Record<string, unknown> };
   "plugins.reload": { plugin_id?: string };
+  "logs.watch": { window: "main" | "workbench"; active: boolean };
   "logs.list": {  };
   "locale.get": {  };
   "overlay.toggle": {  };
@@ -145,7 +147,7 @@ export interface CommandParams {
   "games.versions.update": { game_id: string; label: string };
   "games.playtime": { work_id: string; game_id?: string; offset?: number; limit?: number };
   "games.works.media": { work_id: string; game_id: string };
-  "games.works.delete": { work_id: string; delete_translations?: boolean; delete_manual?: boolean; delete_characters?: boolean; uninstall_hook?: boolean; remove_from_library?: boolean };
+  "games.works.delete": { work_id: string; delete_translations?: boolean; delete_manual?: boolean; delete_characters?: boolean; uninstall_hook?: boolean; remove_from_library?: boolean; cleanup_id?: string };
   "ocr.status": {  };
   "ocr.start": { automatic?: boolean };
   "ocr.control": { action: "stop" | "pause" | "resume" | "reselect" | "retranslate" | "capture_current" | "refresh" | "toggle_pause" | "start_auto" | "adjust_region" | "cancel_selection" };
@@ -195,6 +197,14 @@ export interface CommandParams {
   "translation.presentation.snapshot": {  };
   "translation.presentation.set_mode": { mode: "overlay" | "embedded" };
   "games.media.reorder": { game_ids: Array<string> };
+  "updates.online_check": {  };
+  "updates.download_start": { offer_id: string; kind: "full" | "patch" };
+  "updates.status": {  };
+  "updates.cancel": { job_id: string };
+  "updates.apply": { job_id: string };
+  "translation.daily_quota.status": {  };
+  "translation.daily_quota.retry": {  };
+  "games.cleanup_status": { cleanup_id: string };
 }
 export type CommandName = keyof CommandParams;
 export interface EventPayloads {
@@ -225,6 +235,11 @@ export interface EventPayloads {
   "plugin.task": { "plugin_id": string; "task": Record<string, unknown> };
   "fonts": { "game_id": string };
   "game_connection": { "connected": boolean };
+  "updates.progress": DesktopUpdateStatus;
+  "updates.result": DesktopUpdateResult;
+  "daily_quota": DailyQuotaState;
+  "open_translation_services": {  };
+  "games.cleanup_progress": CleanupProgress;
 }
 export type EventName = keyof EventPayloads;
 export type DesktopEvent = { [K in EventName]: [method: K, params: EventPayloads[K]] }[EventName];
@@ -272,7 +287,8 @@ export interface CommandResults {
   "games.cancel_window_pick": null;
   "games.attach": { "running": boolean };
   "games.install_bridge": { "message": string };
-  "games.uninstall_bridge": { "message": string };
+  "games.hook_status": GameHookStatus;
+  "games.uninstall_bridge": { "game_hook"?: GameHookStatus; "message": string };
   "games.delete": null;
   "games.delete_all": null;
   "texts.query": TextPage;
@@ -293,8 +309,9 @@ export interface CommandResults {
   "tasks.cancel": Task;
   "plugins.list": Array<Plugin>;
   "plugins.install": Array<Plugin>;
-  "plugins.configure": SettingsSnapshot;
+  "plugins.configure": PluginConfigurationResult;
   "plugins.reload": Array<Plugin>;
+  "logs.watch": null;
   "logs.list": Array<LogEntry>;
   "locale.get": { "locale": string; "messages": Record<string, string> };
   "overlay.toggle": { "available": boolean; "visible": boolean };
@@ -381,6 +398,14 @@ export interface CommandResults {
   "translation.presentation.snapshot": { "game_id": string; "mode": "overlay" | "embedded"; "preferred_mode": "overlay" | "embedded"; "available": boolean; "switching": boolean; "error": string; "overlay_fallback"?: boolean };
   "translation.presentation.set_mode": { "game_id": string; "mode": "overlay" | "embedded"; "preferred_mode": "overlay" | "embedded"; "available": boolean; "switching": boolean; "error": string; "overlay_fallback"?: boolean };
   "games.media.reorder": null;
+  "updates.online_check": DesktopUpdateOffer;
+  "updates.download_start": DesktopUpdateStatus;
+  "updates.status": DesktopUpdateStatus;
+  "updates.cancel": DesktopUpdateStatus;
+  "updates.apply": { "accepted": boolean; "reason"?: "source_mode" | "legacy_manifest" | "untrusted_release" | "unsupported_platform" | "updater_invalid" | "game_connected" | "task_running" | "patch_base_changed" | "update_busy" | "stale_offer" | "stale_job" | "cancelled" | "signature_invalid" | "release_mismatch" | "manual_release" | "invalid_release" | "invalid_package" | "unsafe_url" | "unauthorized_url" | "redirect_limit" | "content_encoding" | "metadata_too_large" | "proxy_error" | "network_error" | "retryable_http" | "range_mismatch" | "unexpected_http" | "oversized_download" | "incomplete_download" | "package_hash_mismatch" | "manifest_hash_mismatch" | "incomplete_payload" | "unsafe_path" | "invalid_transaction" | "oversized_archive" | "download_busy" | "permission_denied" | "disk_full" | "shutdown_failed" | "recovery_required" | "profile_conflict" | null };
+  "translation.daily_quota.status": DailyQuotaState;
+  "translation.daily_quota.retry": DailyQuotaState;
+  "games.cleanup_status": CleanupProgress | null;
 }
 export interface WindowActionParams {
   "minimize": null;
@@ -394,6 +419,8 @@ export interface WindowActionParams {
   "focus_workbench": null;
   "open_config_directory": null;
   "pin": boolean;
+  "plugin_page_event": { "instance": string; "action": "subscribe" | "unsubscribe" | "clear"; "name"?: string };
+  "shortcut_retry": null;
   "shortcut_capture": boolean;
   "navigate_main": string;
   "open_game_directory": string;
@@ -413,6 +440,8 @@ export interface WindowActionParams {
   "plugin_page": { "plugin_id": string; "page_id": string; "context"?: PluginCommandContext };
   "plugin_page_close": string;
   "plugin_save_result": { "request_id": string; "saved": boolean };
+  "update_boot_ready": {  };
+  "update_save": {  };
 }
 export interface WindowActionResults {
   "minimize": null;
@@ -426,6 +455,8 @@ export interface WindowActionResults {
   "focus_workbench": null;
   "open_config_directory": null;
   "pin": null;
+  "plugin_page_event": null | { "name": string };
+  "shortcut_retry": null;
   "shortcut_capture": null;
   "navigate_main": null;
   "open_game_directory": null;
@@ -445,6 +476,8 @@ export interface WindowActionResults {
   "plugin_page": { "url": string; "instance": string };
   "plugin_page_close": null;
   "plugin_save_result": null;
+  "update_boot_ready": { "active": boolean };
+  "update_save": null;
 }
 export const commandMetadata = {
   "games.media.list": {
@@ -587,6 +620,11 @@ export const commandMetadata = {
     "side_effects": true,
     "owner": "core"
   },
+  "games.hook_status": {
+    "description": "Read the selected game hook cleanup status.",
+    "side_effects": false,
+    "owner": "core"
+  },
   "games.uninstall_bridge": {
     "description": "Remove the selected game bridge and restore original game resources.",
     "side_effects": true,
@@ -701,6 +739,11 @@ export const commandMetadata = {
     "description": "Rediscover plugin code and stop affected workers and windows.",
     "side_effects": true,
     "owner": "kernel"
+  },
+  "logs.watch": {
+    "description": "Set native log viewer interest for a desktop window.",
+    "side_effects": true,
+    "owner": "native"
   },
   "logs.list": {
     "description": "Read the bounded in-memory log buffer.",
@@ -1131,6 +1174,46 @@ export const commandMetadata = {
     "description": "Order pending automatic artwork discovery to follow the visible library.",
     "side_effects": true,
     "owner": "core"
+  },
+  "updates.online_check": {
+    "description": "Trusted desktop update online check.",
+    "side_effects": false,
+    "owner": "core"
+  },
+  "updates.download_start": {
+    "description": "Trusted desktop update download start.",
+    "side_effects": true,
+    "owner": "core"
+  },
+  "updates.status": {
+    "description": "Trusted desktop update status.",
+    "side_effects": false,
+    "owner": "core"
+  },
+  "updates.cancel": {
+    "description": "Trusted desktop update cancel.",
+    "side_effects": true,
+    "owner": "core"
+  },
+  "updates.apply": {
+    "description": "Trusted desktop update apply.",
+    "side_effects": true,
+    "owner": "native"
+  },
+  "translation.daily_quota.status": {
+    "description": "Private desktop daily allowance state.",
+    "side_effects": false,
+    "owner": "core"
+  },
+  "translation.daily_quota.retry": {
+    "description": "Private desktop daily allowance state.",
+    "side_effects": true,
+    "owner": "core"
+  },
+  "games.cleanup_status": {
+    "description": "Read the current or recent result of an identified game cleanup.",
+    "side_effects": false,
+    "owner": "core"
   }
 } as const;
 export type MediaRelease = { "id": string; "title": string; "type": string; "languages": Array<string> };
@@ -1150,6 +1233,7 @@ export type PreviewEntry = { "id": string; "source": string; "translation": stri
 export type ChangePreview = { "id": string; "scope": Scope; "entries": Array<PreviewEntry> };
 export type StructuredError = { "code": string; "message": string; "details"?: unknown };
 export type GameCapabilities = { "realtime_text": boolean; "speaker": boolean; "choices": boolean; "prefetch": boolean; "offline_scan": boolean; "runtime_scan": boolean; "native_history"?: boolean };
+export type PluginConfigurationResult = { "values": Settings; "revision": number; "game_hook"?: GameHookStatus };
 export type SettingsSnapshot = { "values": Settings; "revision": number };
 export type LogEntry = { "id": number; "time": number; "message": string; "session_id"?: string; "level"?: "DEBUG" | "INFO" | "WARNING" | "ERROR"; "module"?: string; "source"?: string; "event"?: string; "details"?: Record<string, unknown>; "body"?: boolean; "summary"?: boolean };
 export type PluginExample = { "id": string; "name": string; "description": string; "usage": string };
@@ -1179,6 +1263,7 @@ export type Provider = { "id": string; "name": string; "protocol": string; "url"
 export type Character = { "character_id": string; "variable_locked"?: boolean; "variable_ids"?: Array<string>; "display_name": string; "translated_name": string; "gender": string; "notes": string; "game_id"?: string; "created_at"?: number; "updated_at"?: number; "promoted_from"?: string; "entity_type"?: "person" | "place" | "organization" | "object" | "term" | "unknown"; "auto_notes"?: string; "manual_notes"?: string; "aliases"?: Array<AliasMapping>; "revision"?: string } & Record<string, unknown>;
 export type Plugin = { "id": string; "name": string; "version": string; "description": string; "usage": string; "error": string; "path": string; "enabled": boolean; "template": boolean; "compatible": boolean; "settings": Array<PluginField>; "values": Record<string, unknown>; "commands": Array<PluginCommand>; "translators": Array<PluginTranslator>; "ui": PluginUi; "builtin": boolean; "restart_required": boolean; "development"?: boolean; "category"?: "capture" | "translation" | "display" | "tools" | "library" | "core" | "other"; "management_group"?: "membership" | "game_tools" | "custom" | "basic" | "system"; "source_kind"?: "official_source" | "official_binary" | "installed_source" | "installed_binary"; "disable_reason"?: "" | "required" | "in_use"; "cleanup_required"?: boolean; "restart_pending"?: boolean; "related_to"?: string; "entry_pages"?: Array<string>; "bundled_update_version"?: string; "blocked_by"?: string; "engines"?: Array<{ "id": string; "label": string; "enabled": boolean }> };
 export type ShortcutAction = { "id": string; "group": string; "scope": string; "default": string; "allow_in_input": boolean; "conflicts_with": Array<string> };
+export type GameHookStatus = { "game_id": string; "hook_state": "no_game" | "absent" | "present" | "retained" | "unknown" | "in_use"; "command": string; "effect"?: string };
 export type InitialState = { "protocol_version": number; "version": string; "settings": Settings; "settings_recovery"?: { "path": string; "from_backup": boolean }; "games": Array<SavedGame>; "game": Game | null; "scope": Scope; "task": Task; "status": string; "capabilities": { "platform": string; "wayland": boolean; "overlay": boolean }; "game_running": boolean; "game_connected"?: boolean; "overlay_visible": boolean; "overlay_passthrough": boolean; "game_options": { "enabled": boolean; "features": Record<string, boolean> }; "translation_languages": Array<string>; "shortcut_defaults": Record<string, string>; "shortcut_actions": Array<ShortcutAction>; "providers": Array<Provider>; "locale": string; "messages": Record<string, string>; "runtime"?: PluginRuntimeState };
 export type OverlayInteraction = { "passthrough": boolean; "available"?: boolean; "reason"?: string };
 export type ShortcutResult = { "handled": boolean } | { "available"?: boolean; "visible": boolean } | OverlayInteraction | OcrState | null | { "shown": boolean };
@@ -1203,3 +1288,8 @@ export type GameFont = { "id": string; "aliases": Array<string>; "family": strin
 export type FontPreview = { "image": string; "glyph_runs": Array<{ "family": string; "style": string; "glyphs": Array<number>; "font_id"?: string }>; "missing": number; "text": string; "unexpected_fallback"?: number; "ready"?: boolean };
 export type FontAdaptation = { "enabled": boolean; "overrides": Record<string, Record<string, { "family": string; "style": string }>> };
 export type AliasMapping = { "source": string; "translation": string };
+export type DesktopUpdateStatus = { "seq": number; "phase": "idle" | "downloading" | "verifying" | "staging" | "ready" | "cancelling" | "cancelled" | "failed" | "applying"; "received_bytes": number; "total_bytes": number; "job_id"?: string; "kind"?: "full" | "patch"; "target_version"?: string; "reason"?: "source_mode" | "legacy_manifest" | "untrusted_release" | "unsupported_platform" | "updater_invalid" | "game_connected" | "task_running" | "patch_base_changed" | "update_busy" | "stale_offer" | "stale_job" | "cancelled" | "signature_invalid" | "release_mismatch" | "manual_release" | "invalid_release" | "invalid_package" | "unsafe_url" | "unauthorized_url" | "redirect_limit" | "content_encoding" | "metadata_too_large" | "proxy_error" | "network_error" | "retryable_http" | "range_mismatch" | "unexpected_http" | "oversized_download" | "incomplete_download" | "package_hash_mismatch" | "manifest_hash_mismatch" | "incomplete_payload" | "unsafe_path" | "invalid_transaction" | "oversized_archive" | "download_busy" | "permission_denied" | "disk_full" | "shutdown_failed" | "recovery_required" | "file_in_use" | "rolled_back" | "profile_conflict" | null; "last_result"?: DesktopUpdateResult };
+export type DesktopUpdateResult = { "transaction_id": string; "result": "committed" | "rolled_back" | "rollback_pending"; "version": string; "reason"?: "source_mode" | "legacy_manifest" | "untrusted_release" | "unsupported_platform" | "updater_invalid" | "game_connected" | "task_running" | "patch_base_changed" | "update_busy" | "stale_offer" | "stale_job" | "cancelled" | "signature_invalid" | "release_mismatch" | "manual_release" | "invalid_release" | "invalid_package" | "unsafe_url" | "unauthorized_url" | "redirect_limit" | "content_encoding" | "metadata_too_large" | "proxy_error" | "network_error" | "retryable_http" | "range_mismatch" | "unexpected_http" | "oversized_download" | "incomplete_download" | "package_hash_mismatch" | "manifest_hash_mismatch" | "incomplete_payload" | "unsafe_path" | "invalid_transaction" | "oversized_archive" | "download_busy" | "permission_denied" | "disk_full" | "shutdown_failed" | "recovery_required" | "file_in_use" | "rolled_back" | "profile_conflict" | null; "seq": number };
+export type DesktopUpdateOffer = { "status": "current" | "available" | "manual_only" | "failed"; "current_version": string; "target_version"?: string; "release_url": string; "notes_summary"?: Record<string, string>; "packages": Array<{ "kind": "full" | "patch"; "size": number }>; "preferred_kind"?: "full" | "patch"; "offer_id"?: string; "reason"?: "source_mode" | "legacy_manifest" | "untrusted_release" | "unsupported_platform" | "updater_invalid" | "game_connected" | "task_running" | "patch_base_changed" | "update_busy" | "stale_offer" | "stale_job" | "cancelled" | "signature_invalid" | "release_mismatch" | "manual_release" | "invalid_release" | "invalid_package" | "unsafe_url" | "unauthorized_url" | "redirect_limit" | "content_encoding" | "metadata_too_large" | "proxy_error" | "network_error" | "retryable_http" | "range_mismatch" | "unexpected_http" | "oversized_download" | "incomplete_download" | "package_hash_mismatch" | "manifest_hash_mismatch" | "incomplete_payload" | "unsafe_path" | "invalid_transaction" | "oversized_archive" | "download_busy" | "permission_denied" | "disk_full" | "shutdown_failed" | "recovery_required" | "file_in_use" | "rolled_back" | "profile_conflict" | null };
+export type DailyQuotaState = { "blocked": boolean; "checking": boolean; "current_limit": number | null; "reset_at": string; "reset_local": string; "revision": number; "retry_after": number };
+export type CleanupProgress = { "cleanup_id": string; "seq": number; "state": "running" | "done" | "failed"; "phase": "waiting" | "preparing" | "disconnecting" | "uninstalling" | "deleting" | "finishing"; "current": number; "total": number; "completed": number; "uninstalled": number; "game_id"?: string; "data_cleared"?: boolean; "failed_phase"?: string; "error_code"?: string };

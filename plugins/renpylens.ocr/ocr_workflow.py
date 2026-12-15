@@ -16,6 +16,8 @@ def activate(context, host):
         plugin_registry=host.registry,batch_service=context.require('translation.batch'),
         recognizer=RecognitionClient(context.require('ocr.recognition'),context.require('kernel.resources')))
     context.defer(workflow.close)
+    from core.builtin_access import watch_daily_quota
+    watch_daily_quota(context,workflow.set_daily_quota)
     settings.changed.connect(workflow.settings_changed)
     context.subscribe('overlay.disconnected',lambda _:workflow.stop())
     def emit(name,payload):

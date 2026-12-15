@@ -24,6 +24,6 @@ class BatchClient(PublicBatchClient):
                 for key,value in self.last_quota.items(): setattr(quota,key,getattr(quota,key)+value)
         error = result.error
         if isinstance(error, ServiceError):
-            if error.code == 'rate_limit': result.error = RateLimitError(**error.details)
+            if error.code in ('rate_limit','daily_quota'): result.error = RateLimitError.from_details(error.details)
             elif error.code == 'key_expired': result.error = KeyExpiredError(str(error))
         return result

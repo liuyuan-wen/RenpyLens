@@ -1,0 +1,15 @@
+{
+  "id": "renpylens-embedded.nwjs-guest",
+  "version": "1.0.0",
+  "runtime": {
+    "kind": "nwjs-guest"
+  },
+  "compat": {
+    "platform": "win32",
+    "arch": "x64",
+    "guest_contract": 1,
+    "binding": "napi",
+    "napi_min": 1
+  },
+  "capability": "embedded"
+}

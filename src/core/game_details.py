@@ -158,7 +158,9 @@ class GameDetails:
     @classmethod
     def _default(cls, work, versions):
         if work['default_game_id']:
-            return next((v for v in versions if v['game_id'] == work['default_game_id']), versions[0])
+            selected = next((v for v in versions if v['game_id'] == work['default_game_id'] and not v['removed']), None)
+            if selected:
+                return selected
         return cls._automatic(versions)
 
     def list(self):
@@ -511,6 +513,7 @@ class GameDetails:
         self._sync(game_ids=game_ids, refresh_content=False)
         with self.cache.transaction() as conn:
             conn.executemany('UPDATE library_versions SET removed=1 WHERE game_id=?', [(i,) for i in game_ids])
+            conn.executemany("UPDATE library_works SET default_game_id='' WHERE default_game_id=?", [(i,) for i in game_ids])
         for game_id in game_ids:
             self.notify(self.work_for(game_id), game_id)
 

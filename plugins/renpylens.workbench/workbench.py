@@ -20,7 +20,7 @@ def activate(context, host):
         if name == 'task': context.emit('workflow.task', {'active':payload['state'] in ('running','cancelling')})
     tasks = TaskService(task_event)
     failures = SessionTranslationFailures()
-    workflow = WorkbenchService(config=settings.values, cache=data['cache'],translation=LiveClient(context),
+    workflow = WorkbenchService(config=settings.values, cache=data['cache'],library=data['library'],translation=LiveClient(context),
         session=SessionClient(context), tasks=tasks,failures=failures, media=data['media'],
         publish=publish,host_call=host.host_call or (lambda *_:None),state_lock=threading.RLock(),
         db_path=host.db_path,plugin_registry=host.registry,engines=EngineClient(context))
@@ -28,11 +28,7 @@ def activate(context, host):
     context.defer(data['cache'].close)
     context.defer(tasks.close)
     context.defer(workflow.close)
-    def selected(payload):
-        game = workflow.session.state.target
-        if game: data['cache'].set_game(game.exe_path,game_id=game.cache_id,register=False,preload=False)
-        workflow.selected_game = payload['game_id']
-    context.subscribe('session.selected', selected)
+    context.subscribe('session.selected',lambda p:workflow.bind_session(p['game_id']))
     context.subscribe('session.invalidating',lambda _:workflow.invalidate_scope())
     context.subscribe('session.exited',lambda _:workflow.on_game_exit())
     context.subscribe('session.message',lambda p:workflow.on_message(p['message']))

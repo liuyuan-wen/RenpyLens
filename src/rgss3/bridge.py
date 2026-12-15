@@ -1,5 +1,7 @@
 """RGSS3 observer transport and protocol v3 conversion."""
 import base64
+from collections import OrderedDict
+from core.hook_protocol import LatestForecast
 from hashlib import sha256
 import json
 import re
@@ -60,6 +62,9 @@ class RGSS3Bridge(FridaBridge):
         self._menu_choices = {}
         self.settings = None
         self.prefetch_policy = None
+        self._forecast = LatestForecast()
+        self._forecast_cache = OrderedDict()
+        self._forecast_page = None
 
     @property
     def prefetch_count(self):
@@ -67,6 +72,8 @@ class RGSS3Bridge(FridaBridge):
 
     @prefetch_count.setter
     def prefetch_count(self, value):
+        self._forecast.invalidate()
+        self._forecast_page = None
         self._prefetch_count = value
 
     def start(self, exe_path, **options):
@@ -84,18 +91,30 @@ class RGSS3Bridge(FridaBridge):
         return 'globalThis.RENPYLENS_RGSS3=' + json.dumps(config) + ';\n' + super()._source()
 
     def _before_detach(self):
+        self._forecast.invalidate()
+        self._forecast_page = None
         if self._script: self._script.exports_sync.shutdown()
 
     def _envelope(self, kind, **fields):
         self._sequence += 1
         return dict(type=kind, engine='rpgmaker_vx_ace', protocol_version=3,
                     session_id=self.session_id, graph_id=self.graph_id,
-                    event_seq=self._sequence, state_version=self._sequence, **fields)
+                    event_seq=self._sequence, state_version=fields.pop("state_version", self._sequence), **fields)
 
     def _packet(self, payload):
         if payload.get('type') == 'ruby_event':
             payload = plain(loads(base64.b64decode(payload['data'], validate=True)))
         kind = payload.get('type')
+        if kind == '_rgss_forecast':
+            if (payload['page'] != self._forecast_page or self._closed.is_set()
+                    or payload['policy'] is not self.prefetch_policy
+                    or payload['generation'] != self.prefetch_policy.generation):
+                return None
+            version, node = payload['page']
+            return self._envelope('prefetch', state_version=version, node_id=node, prefetch=payload['rows'])
+        if kind in ('reset', 'menu_selected', 'choices', 'hook_ready'):
+            self._forecast.invalidate()
+            self._forecast_page = None
         if kind == 'presentation_snapshot':
             units = []
             for raw in payload['units']:
@@ -131,11 +150,32 @@ class RGSS3Bridge(FridaBridge):
             self._menu_id = ''
             current = segment(payload['raw'], payload.get('text'), payload.get('speaker', ''), payload.get('values'))
             if not current['source']: return None
-            prefetch = self.prefetch_policy.engine('rgss3', dict(snapshot=payload.get('prefetch_snapshot'),
-                count=self.prefetch_policy.sizes(self.prefetch_count)['lookahead']),
-                str(visit), lambda _:None) or [] if self.prefetch_policy and self.prefetch_policy.available else []
-            return self._envelope('current', node_id=node, current_segment=current, **self.dialogue_metadata(payload),
-                                  choice_segments=[], prefetch=prefetch)
+            token = self._forecast.invalidate()
+            packet = self._envelope('current', node_id=node, current_segment=current, **self.dialogue_metadata(payload),
+                                    choice_segments=[], prefetch=[])
+            page = self._forecast_page = (packet['state_version'], node)
+            snapshot = payload.get('prefetch_snapshot')
+            policy, count = self.prefetch_policy, self.prefetch_count
+            if snapshot and policy and count:
+                generation = policy.generation
+                def predict():
+                    if not policy.available or policy.generation != generation:
+                        return []
+                    revision = sha256(json.dumps(snapshot, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+                    key = generation, revision, count
+                    if key not in self._forecast_cache:
+                        rows = policy.engine('rgss3', dict(snapshot=snapshot, count=policy.sizes(count)['lookahead']),
+                                             revision, lambda _: None)
+                        if rows is None:
+                            return []
+                        self._forecast_cache[key] = rows
+                        if len(self._forecast_cache) > 16:
+                            self._forecast_cache.popitem(last=False)
+                    return self._forecast_cache[key]
+                packet['prefetch_pending'] = True
+                self._forecast.submit(predict, lambda rows: self._messages.put(dict(type='_rgss_forecast', page=page,
+                    policy=policy, generation=generation, rows=rows)), token)
+            return packet
         self._menu_id = node
         choices = []
         for row in payload['choices']:

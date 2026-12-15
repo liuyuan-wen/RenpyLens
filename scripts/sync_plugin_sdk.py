@@ -22,7 +22,7 @@ for directory in (SDK, UI, python_sdk):
 for plugin_id in GAME_TOOL_PLUGIN_IDS:
     outputs[ROOT / 'plugins' / plugin_id / 'LICENSE'] = gpl
 for plugin_id in NATIVE_PLUGIN_IDS:
-    directory = ROOT / 'data/plugins' / plugin_id
+    directory = ROOT / 'bundled_plugins' / plugin_id
     if (directory / 'plugin.json').is_file():
         outputs[directory / 'LICENSE'] = official_license
 

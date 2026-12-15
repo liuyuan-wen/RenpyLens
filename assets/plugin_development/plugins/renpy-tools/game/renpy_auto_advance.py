@@ -7,6 +7,7 @@ class AutoAdvance(object):
         self.renpy = renpy
         self.speed = 50
         self.original, self.applied = {}, {}
+        self.afm_gate = None
 
     @property
     def enabled(self):
@@ -36,7 +37,31 @@ class AutoAdvance(object):
     def set_enabled(self, enabled):
         if enabled:
             self.apply_speed()
+            behavior = getattr(getattr(self.renpy,'display',None),'behavior',None)
+            say = getattr(behavior,'SayBehavior',None)
+            if self.afm_gate is None and say is not None:
+                self.previous_event = original = getattr(say.event,'__func__',say.event)
+                def event(widget, *args, **kwargs):
+                    waiting = getattr(self.renpy,'_renpylens_waiting_for_translation',None)
+                    length = getattr(widget,'afm_length',None)
+                    if self.afm_gate is not event or not length or not waiting or not waiting():
+                        return original(widget,*args,**kwargs)
+                    widget.afm_length = None
+                    try:
+                        self.renpy.game.interface.timeout(.1)
+                        return original(widget,*args,**kwargs)
+                    finally:
+                        widget.afm_length = length
+                self.afm_gate = say.event = event
+        elif self.afm_gate:
+            self.release_gate()
         self.write('afm_enable', enabled)
+
+    def release_gate(self):
+        say = self.renpy.display.behavior.SayBehavior
+        if getattr(say.event,'__func__',say.event) is self.afm_gate:
+            say.event = self.previous_event
+        self.afm_gate = None
 
     def set_speed(self, speed):
         self.speed = speed
@@ -52,6 +77,8 @@ class AutoAdvance(object):
             self.apply_speed()
 
     def close(self):
+        if self.afm_gate:
+            self.release_gate()
         preferences = self.renpy.game.preferences
         for name in ('afm_enable', 'afm_time'):
             if name in self.applied and getattr(preferences, name) == self.applied[name]:

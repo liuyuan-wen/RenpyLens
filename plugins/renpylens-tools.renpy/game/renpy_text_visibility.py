@@ -60,6 +60,9 @@ class DialogueVisibility(object):
 
         def render(text, *args, **kwargs):
             original = original_render(text, *args, **kwargs)
+            translated = getattr(tools.renpy,'_renpylens_translated_widget',None)
+            if translated and translated(text):
+                return original
             if tools.active and ((tools.hidden_name and text in tools.names) or
                                  (tools.hidden_dialogue and text in tools.dialogue)):
                 empty = tools.renpy.display.render.Render(original.width, original.height)

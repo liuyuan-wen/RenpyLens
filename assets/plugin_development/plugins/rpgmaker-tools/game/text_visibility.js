@@ -20,6 +20,8 @@ exports.create = function(context) {
 
     function clip(windowObject, name, used) {
         if (!windowObject || typeof PIXI === "undefined") return;
+        var bridge=window.__renpyLensBridge;
+        if (bridge && bridge.translatedWindow && bridge.translatedWindow(windowObject)) return;
         var sprite = windowObject._contentsSprite || windowObject._windowContentsSprite;
         if (!sprite || !sprite.parent) return;
         var entry = entries.filter(function(row) { return row.sprite === sprite; })[0];

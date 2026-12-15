@@ -1,0 +1,22 @@
+{
+  "id": "renpylens-embedded.renpy-guest",
+  "name": "Ren'Py embedded presentation guest",
+  "version": "1.0.0",
+  "entrypoint": "rl_renpy_embedded:Presentation",
+  "guest_protocols": {
+    "story_cache": 1
+  },
+  "platforms": [
+    "windows-x64"
+  ],
+  "runtime": {
+    "kind": "renpy-guest",
+    "python_abi": "cp27",
+    "bits": 64,
+    "maxunicode": 65535,
+    "extension_suffix": ".pyd",
+    "protocols": {
+      "story_cache": 1
+    }
+  }
+}

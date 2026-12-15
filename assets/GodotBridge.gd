@@ -1,3 +1,4 @@
+# RENPYLENS_MANAGED_FILE: godot-bridge
 extends Node
 ## External Godot 4 observer. All SceneTree and ResourceLoader work stays on the main thread.
 
@@ -86,7 +87,7 @@ func _finish_startup():
 		_runtime_ready = true
 		if _connected:
 			_emit("runtime_ready")
-			_emit("presentation_ready")
+			_emit("presentation_ready", {"actual_mode":"embedded" if _embedded else "overlay"})
 
 
 func _process(delta):
@@ -146,7 +147,7 @@ func _send_ready():
 	_emit("hook_ready", {"control_port": _port + 1, "prefetch_control": true})
 	if _runtime_ready:
 		_emit("runtime_ready")
-		_emit("presentation_ready")
+		_emit("presentation_ready", {"actual_mode":"embedded" if _embedded else "overlay"})
 
 
 func _network_tick():

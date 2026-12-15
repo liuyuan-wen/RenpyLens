@@ -9,6 +9,7 @@ import copy
 import hashlib
 from pathlib import Path
 import tempfile
+from urllib.parse import urlsplit
 
 from core.locale import system_locale_name
 
@@ -26,6 +27,21 @@ CONFIG_FILE = os.path.join(CONFIG_DIR, "config.json")
 
 AUTO_SOURCE_LANGUAGE = "auto"
 BUILTIN_MAINLAND_URL = "https://www-api-1.h53633179.nyat.app:50588/v1"
+BUILTIN_GLOBAL_URL = "https://www-api-2.h3043b325.nyat.app:42747/v1"
+
+
+def is_official_builtin_url(url):
+    """Recognize the transport endpoints owned by the built-in service."""
+    try:
+        parsed = urlsplit(str(url or '').strip())
+        endpoint = (parsed.hostname, parsed.port)
+    except ValueError:
+        return False
+    return (parsed.scheme == 'https' and not parsed.username and not parsed.password
+            and not parsed.query and not parsed.fragment
+            and parsed.path.rstrip('/') in ('', '/v1', '/v1/chat/completions')
+            and endpoint in tuple((urlsplit(node).hostname, urlsplit(node).port)
+                                  for node in (BUILTIN_MAINLAND_URL, BUILTIN_GLOBAL_URL)))
 
 TRANSLATION_LANGUAGES = [
     "简体中文", "繁體中文", "English", "日本語", "한국어",
@@ -49,7 +65,7 @@ DEFAULT_CONFIG = {
     "plugin_binding_error": "",
     "ocr": copy.deepcopy(DEFAULT_OCR),
     "font_adaptation": copy.deepcopy(DEFAULT_FONT_ADAPTATION),
-    "version": "v2.0.0",
+    "version": "v2.1.0",
     "ui_language": "auto",
     "ui_theme": "dark",
     "window_pinned": False,
@@ -90,7 +106,7 @@ DEFAULT_CONFIG = {
     "builtin_plus_trial_info": {},
     "builtin_nodes": [
         {"name": "中国大陆节点", "url": BUILTIN_MAINLAND_URL},
-        {"name": "全球节点", "url": "https://www-api-2.h3043b325.nyat.app:42747/v1"},
+        {"name": "全球节点", "url": BUILTIN_GLOBAL_URL},
     ],
     "openai_api_key": "",
     "openai_url": "https://api.openai.com",
@@ -141,7 +157,7 @@ DEFAULT_CONFIG = {
         "Never translate word-for-word."
     ),
     "temperature": 0.3,
-    "keep_original_names": True,
+    "keep_original_names": False,
     "source_lang": AUTO_SOURCE_LANGUAGE,
     "target_lang": "简体中文",
     "socket_port": 19876,
@@ -366,17 +382,16 @@ def _atomic_config_write(path, data):
             os.fsync(stream.fileno())
         os.replace(temporary, path)
     finally:
-        if os.path.exists(temporary):
-            os.unlink(temporary)
+        Path(temporary).unlink(missing_ok=True)
 
 
 def save_config(cfg: dict):
-    path = Path(CONFIG_FILE)
-    path.parent.mkdir(parents=True, exist_ok=True)
     data = json.dumps(cfg, ensure_ascii=False, indent=2).encode('utf-8')
+    path = Path(CONFIG_FILE)
     try:
         previous = path.read_bytes()
     except FileNotFoundError:
+        path.parent.mkdir(parents=True, exist_ok=True)
         previous = None
     if previous == data:
         return
@@ -386,5 +401,13 @@ def save_config(cfg: dict):
         except (ValueError, TypeError, AttributeError, KeyError):
             _preserve_corrupt_config(path, previous)
         else:
-            _atomic_config_write(_backup_path(path), previous)
+            backup = _backup_path(path)
+            # A retry after a failed replacement may already have saved this
+            # recovery point. Leave its flushed bytes in place.
+            try:
+                backed_up = backup.read_bytes() == previous
+            except FileNotFoundError:
+                backed_up = False
+            if not backed_up:
+                _atomic_config_write(backup, previous)
     _atomic_config_write(path, data)

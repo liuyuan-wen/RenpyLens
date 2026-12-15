@@ -52,8 +52,11 @@ class DomainSnapshots:
             try:
                 with self.repository.connection() as connection:
                     connection.execute('BEGIN')
+                    definitions = SERVICES[self.service]['$defs']
                     for collection,table in COLLECTIONS[self.service].items():
-                        columns = [row[1] for row in connection.execute('PRAGMA table_info('+table+')')]
+                        fields = definitions['Domain_' + collection]['properties']
+                        columns = [row[1] for row in connection.execute('PRAGMA table_info('+table+')')
+                                   if row[1] in fields]
                         # Canonical field order gives stable snapshots across backends.
                         order = ','.join(columns)
                         snapshot = pages[collection] = JsonSnapshot()
@@ -123,6 +126,10 @@ class DomainSnapshots:
                                     value = int(value)
                                 values.append(value)
                             connection.execute('INSERT INTO '+table+'('+','.join(fields)+') VALUES('+','.join('?' for _ in fields)+')', values)
+                            if name == 'characters' and row.get('updated_at', 0) == 0:
+                                # The insert trigger timestamps new profiles. Imported profiles can have unknown dates.
+                                connection.execute('UPDATE characters SET updated_at=0 WHERE game_id=? AND character_id=?',
+                                                   (row['game_id'], row['character_id']))
             self.invoke('import.abort',p)
             return {'verified':True}
         if method == 'import.abort':

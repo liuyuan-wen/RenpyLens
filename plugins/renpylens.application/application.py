@@ -45,6 +45,10 @@ class ApplicationServices:
         self._status_message = (key, params)
         self.publish("status", {"key":key,"params":params,"message":str(tr(key,**params))})
 
+    def status_text(self):
+        key, params = self._status_message
+        return str(tr(key, **params))
+
 
     def _record_log(self, item):
         self.publish("log", self._logs.append(item))
@@ -77,7 +81,7 @@ class ApplicationServices:
         overlay = self.overlay.snapshot()
         return {"protocol_version":1,"version":self.config["version"],"settings":deepcopy(self.config),
                 "games":self.cache.list_saved_games(with_targets=True),"game":asdict(session.target) if session.target else None,
-                "scope":self.workbench.scope(),"task":self.tasks.snapshot(),"status":str(tr(*self._status_message[:1],**self._status_message[1])),
+                "scope":self.workbench.scope(),"task":self.tasks.snapshot(),"status":self.status_text(),
                 "capabilities":{"platform":{"Darwin":"macos"}.get(platform.system(),platform.system().lower()),"wayland":bool(os.environ.get("WAYLAND_DISPLAY")),
                                 "overlay":bool(self.overlay.service.providers()) and not bool(os.environ.get("WAYLAND_DISPLAY"))},
                 "game_running":session.running,

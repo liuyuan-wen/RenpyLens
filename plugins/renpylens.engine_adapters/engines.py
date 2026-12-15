@@ -22,11 +22,16 @@ def activate(context, host):
     context.subscribe('services.providers_changed',
         lambda event:policy.invalidate() if event['service'] == 'translation.prefetch' else None)
     handles, prefetch = {}, {}
+    def release(handle):
+        _, item = handles.pop(handle)
+        close = getattr(item, 'close', None)
+        if close is not None:
+            close()
     def revoke(payload):
         owner = CallIdentity(**payload)
-        for handle,(identity,item) in list(handles.items()):
+        for handle,(identity,_) in list(handles.items()):
             if identity == owner:
-                handles.pop(handle); item.close()
+                release(handle)
     context.subscribe('kernel.scope_stopped',revoke)
     def adapter(params): return engine_adapter(params['target']['engine'])
     def options(params):
@@ -75,8 +80,7 @@ def activate(context, host):
         elif operation == 'prefetch': item.prefetch_count = params['values']['count']
         elif operation == 'presentation': item.presentation(params['values']['message'])
         elif operation == 'close':
-            handles.pop(params['handle'])
-            item.close()
+            release(params['handle'])
             return None
         return {'pid':item.pid or 0, 'exit_code':item.poll(), 'connected':bool(getattr(item,'connected',False))}
     def attach(params):

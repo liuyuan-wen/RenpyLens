@@ -113,13 +113,14 @@ class ToolbarAutoHide(QObject):
     """Shared delayed hiding and pointer recovery for floating toolbars."""
 
     def __init__(self, owner, toolbar, *, enabled, hovered, keep_visible,
-                 reveal=None, hide=None, revealed=None):
+                 reveal=None, hide=None, revealed=None, tracking_interval=None):
         super().__init__(owner)
         self.toolbar = toolbar
         self.enabled, self.hovered, self.keep_visible = enabled, hovered, keep_visible
         self._reveal = reveal or self._show_toolbar
         self._hide = hide or toolbar.hide
         self._revealed = revealed or toolbar.isVisible
+        self._tracking_interval = tracking_interval
         self.hide_timer = QTimer(self)
         self.hide_timer.setSingleShot(True)
         self.hide_timer.setInterval(800)
@@ -139,9 +140,20 @@ class ToolbarAutoHide(QObject):
             self._reveal()
 
     def update(self):
-        if not self.enabled(): return
-        if self.hovered() or self.keep_visible(): self.reveal()
-        elif self._revealed() and not self.hide_timer.isActive(): self.hide_timer.start()
+        if not self.enabled():
+            self.stop()
+            return
+        hovered = self.hovered()
+        if hovered or self.keep_visible():
+            self.reveal()
+        elif self._revealed() and not self.hide_timer.isActive():
+            self.hide_timer.start()
+        if self._tracking_interval is not None:
+            interval = self._tracking_interval(hovered)
+            if not interval:
+                self.hover_timer.stop()
+            elif not self.hover_timer.isActive() or interval != self.hover_timer.interval():
+                self.hover_timer.start(interval)
 
     def hide(self):
         if not (self.keep_visible() or self.hovered()):

@@ -88,7 +88,7 @@ VNDB、Steam 与外部封面来源实现同一 `library.media.source`（`info`�
 
 完整流程见[快速开始](plugin-quickstart.zh-CN.md)。`check` 静态检查；`test` 执行自有测试，`renpylens_sdk.testing` 提供契约模拟服务、真实 httpx 模拟传输、可控事件／取消和临时数据；`doctor` 检查宿主／SDK 兼容、资源与强依赖契约版本。`dev 目录` 直接把源码挂到当前软件，`--watch` 在检查后重载生成资源，不启动第二个实例。
 
-本机认证连接描述在 Windows 上保存在 `%LOCALAPPDATA%/RenpyLens/data`，其他平台保存在软件目录下的 `data`。使用其他配置目录时，可以传入 `--config-dir 路径` 或设置 `RENPYLENS_CONFIG_DIR`。`--replace` 只临时替换同 ID、可热重载的外部安装版本；开发配置和数据隔离在 plugin_development/id。退出或断线会停止挂载并恢复安装版本与原启用状态，永不删除源码。保存失败保留当前代次，清理失败阻止替换／移除并明确提示；静态检查失败保留运行版本，激活失败后可修复重试。
+本机认证连接描述在所有平台上均保存在软件目录下的 `data`。显式 `--config-dir` 优先于 `RENPYLENS_CONFIG_DIR`。源码开发可在 `.renpylens-dev.json` 中设置 `data_dir`，相对路径以仓库根目录为基准。使用其他配置目录时，可以传入 `--config-dir 路径` 或设置 `RENPYLENS_CONFIG_DIR`。`--replace` 只临时替换同 ID、可热重载的外部安装版本；开发配置和数据隔离在 plugin_development/id。退出或断线会停止挂载并恢复安装版本与原启用状态，永不删除源码。保存失败保留当前代次，清理失败阻止替换／移除并明确提示；静态检查失败保留运行版本，激活失败后可修复重试。
 
 模板包括 `application`、`text`、`translator`、`service`、`background`、`web` 和 `command` 别名。`create --template service --service library.media.source` 填入标准契约及带类型的方法骨架；create 同时生成类型和测试，修改自定义接口后用 types 重新生成。运行器自动加载随插件携带的 vendor/ 依赖。
 

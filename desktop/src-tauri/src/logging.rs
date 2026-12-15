@@ -1,7 +1,7 @@
 //! Host-owned bounded journal. No core connection is required to read/export it.
 use serde_json::{json, Value};
 use std::{
-    collections::VecDeque,
+    collections::{HashMap, VecDeque},
     fs::{self, OpenOptions},
     io::{BufRead, BufReader, Write},
     path::PathBuf,
@@ -15,6 +15,7 @@ const MEMORY_BYTES: usize = 4 * 1024 * 1024;
 const FILE_BYTES: u64 = 10 * 1024 * 1024;
 const TOTAL_BYTES: u64 = 50 * 1024 * 1024;
 const CAPTURE_BYTES: usize = 10 * 1024 * 1024;
+const RETENTION_INTERVAL: Duration = Duration::from_secs(60);
 
 fn priority(entry: &Value) -> u8 {
     match entry["level"].as_str().unwrap_or("INFO") {
@@ -104,6 +105,35 @@ mod tests {
         assert!(state.dropped > 0);
     }
     #[test]
+    fn closing_batch_persists_dropped_count_with_a_new_session_entry_id() {
+        let profile = Profile::new();
+        let store = LogStore::new(&profile.0);
+        for _ in 0..520 {
+            store.event("INFO", "system", "fixture", "queued");
+        }
+        let (batch, options) = {
+            let mut state = store.shared.0.lock().unwrap();
+            state.closing = true;
+            assert_eq!(state.dropped, 8);
+            (state.take_batch(&store.session), state.options.clone())
+        };
+        assert_eq!(batch.len(), 513);
+        assert_eq!(batch.last().unwrap()["id"], 521);
+        JournalWriter::default().write(&store, &batch, &options).unwrap();
+
+        let reopened = LogStore::new(&profile.0);
+        let mut exported = Vec::new();
+        let summary = reopened.export_run(&mut exported, &store.session).unwrap();
+        assert_eq!(summary["dropped_reported"], 8);
+        assert_eq!(summary["last_retained_id"], 521);
+        let batch_marker: Value = serde_json::from_slice(exported.split(|byte| *byte == b'\n')
+            .filter(|line| !line.is_empty()).last().unwrap()).unwrap();
+        assert_eq!(batch_marker["event"], "logs.dropped");
+        assert_eq!(batch_marker["session_id"], store.session);
+        assert_eq!(batch_marker["level"], "WARNING");
+        assert!(batch_marker["time"].is_number());
+    }
+    #[test]
     fn body_and_summary_policy_does_not_suppress_warnings() {
         let profile = Profile::new();
         let store = LogStore::new(&profile.0);
@@ -168,6 +198,89 @@ mod tests {
         let active = store.shared.0.lock().unwrap().active_file.clone().unwrap();
         store.prune(0, true).unwrap();
         assert!(active.exists());
+    }
+    #[test]
+    fn normal_batches_do_not_scan_and_rotation_and_retention_deadline_do() {
+        let profile = Profile::new();
+        let store = LogStore::new(&profile.0);
+        let mut writer = JournalWriter::default();
+        let options = json!({});
+        let small = json!({"message":"short journal entry"});
+        writer.write(&store, std::slice::from_ref(&small), &options).unwrap();
+        let scans = || store.shared.0.lock().unwrap().directory_scans;
+        assert_eq!(scans(), 1);
+        for _ in 0..32 {
+            writer.write(&store, std::slice::from_ref(&small), &options).unwrap();
+        }
+        assert_eq!(scans(), 1, "ordinary nonempty batches scanned the directory");
+        for part in 1..=192 {
+            fs::File::create(store.directory.join(format!("1000000000000-abcdef01-{part:03}.jsonl"))).unwrap();
+        }
+        for _ in 0..32 {
+            writer.write(&store, std::slice::from_ref(&small), &options).unwrap();
+        }
+        assert_eq!(scans(), 1, "a large directory caused scans on ordinary batches");
+
+        let block = json!({"message":"x".repeat(1024 * 1024)});
+        let bytes = block.to_string().len() as u64 + 1;
+        while writer.size + bytes <= FILE_BYTES {
+            writer.write(&store, std::slice::from_ref(&block), &options).unwrap();
+        }
+        assert_eq!(scans(), 1);
+        writer.write(&store, &[block], &options).unwrap();
+        assert_eq!((writer.part, scans()), (2, 2));
+        let total = writer.retained_bytes;
+        assert!(writer.size <= FILE_BYTES && total <= TOTAL_BYTES);
+
+        writer.last_cleanup -= RETENTION_INTERVAL;
+        writer.write(&store, &[], &options).unwrap();
+        assert_eq!(scans(), 3);
+        assert_eq!(writer.retained_bytes, total);
+    }
+
+    #[test]
+    fn incremental_byte_budget_prunes_the_oldest_part_without_needing_rotation() {
+        let profile = Profile::new();
+        let store = LogStore::new(&profile.0);
+        fs::create_dir_all(&store.directory).unwrap();
+        let mut history = Vec::new();
+        for part in 1..=5 {
+            let path = store.directory.join(format!("1000000000000-12345678-{part:03}.jsonl"));
+            let bytes = if part == 5 { FILE_BYTES - 1024 } else { FILE_BYTES };
+            fs::File::create(&path).unwrap().set_len(bytes).unwrap();
+            history.push(path);
+        }
+        let mut writer = JournalWriter::default();
+        let options = json!({});
+        writer.write(&store, &[json!({"message":"initial"})], &options).unwrap();
+        assert!(history[0].exists());
+        writer.write(&store, &[json!({"message":"x".repeat(1024)})], &options).unwrap();
+
+        assert_eq!(writer.part, 1);
+        assert_eq!(store.shared.0.lock().unwrap().directory_scans, 2);
+        assert!(!history[0].exists());
+        assert!(history[1..].iter().all(|path| path.exists()));
+        assert!(writer.retained_bytes <= TOTAL_BYTES);
+        assert_eq!(writer.retained_bytes, FILE_BYTES * 4 - 1024 + writer.size);
+    }
+
+    #[test]
+    fn realtime_receivers_require_interest_and_focus_while_history_remains_available() {
+        let profile = Profile::new();
+        let store = LogStore::new(&profile.0);
+        assert!(store.log_receivers().is_empty());
+        {
+            let mut viewers = store.viewers.lock().unwrap();
+            viewers.insert("main".into(), LogInterest { subscribed: true, focused: Some(false) });
+            viewers.insert("workbench".into(), LogInterest { subscribed: false, focused: Some(true) });
+        }
+        store.event("ERROR", "system", "example.failed", "saved while hidden");
+        assert!(store.log_receivers().is_empty());
+        assert_eq!(store.query(&json!({})).unwrap()["entries"][0]["event"], "example.failed");
+        {
+            store.viewers.lock().unwrap().get_mut("main").unwrap().focused = Some(true);
+        }
+        assert_eq!(store.log_receivers(), ["main"]);
     }
     #[test]
     fn cleanup_only_removes_owned_history_and_age_retention_works() {
@@ -514,21 +627,29 @@ fn collect_plugin_passwords(profile: &std::path::Path, values: &Value, output: &
     }
 }
 
-#[derive(Default)]
 struct JournalWriter {
     file: Option<fs::File>,
     part: u32,
     size: u64,
-    last_cleanup: f64,
+    retained_bytes: u64,
+    last_cleanup: Instant,
+}
+impl Default for JournalWriter {
+    fn default() -> Self {
+        Self { file: None, part: 0, size: 0, retained_bytes: 0, last_cleanup: Instant::now() }
+    }
 }
 impl JournalWriter {
     fn write(&mut self, store: &LogStore, batch: &[Value], options: &Value) -> std::io::Result<()> {
-        fs::create_dir_all(&store.directory)?;
+        let mut opened_part = false;
         for entry in batch {
             let data = entry.to_string() + "\n";
-            if self.file.is_none() || self.size + data.len() as u64 > FILE_BYTES {
+            let bytes = data.len() as u64;
+            if self.file.is_none() || self.size + bytes > FILE_BYTES {
                 if let Some(mut previous) = self.file.take() {
                     previous.flush()?;
+                } else {
+                    fs::create_dir_all(&store.directory)?;
                 }
                 self.part += 1;
                 let path = store
@@ -537,16 +658,18 @@ impl JournalWriter {
                 self.file = Some(OpenOptions::new().create(true).append(true).open(&path)?);
                 store.shared.0.lock().unwrap().active_file = Some(path);
                 self.size = 0;
+                opened_part = true;
             }
             self.file.as_mut().unwrap().write_all(data.as_bytes())?;
-            self.size += data.len() as u64;
+            self.size += bytes;
+            self.retained_bytes += bytes;
         }
-        if let Some(file) = self.file.as_mut() {
+        if let Some(file) = self.file.as_mut().filter(|_| !batch.is_empty()) {
             file.flush()?;
         }
-        if !batch.is_empty() || now() - self.last_cleanup > 60. {
-            store.prune(options["log_retention_days"].as_u64().unwrap_or(3), false)?;
-            self.last_cleanup = now();
+        if opened_part || self.retained_bytes > TOTAL_BYTES || self.last_cleanup.elapsed() >= RETENTION_INTERVAL {
+            self.retained_bytes = store.prune(options["log_retention_days"].as_u64().unwrap_or(3), false)?;
+            self.last_cleanup = Instant::now();
         }
         Ok(())
     }
@@ -573,10 +696,53 @@ struct State {
     options: Value,
     secrets: Vec<String>,
     active_file: Option<PathBuf>,
+    #[cfg(test)]
+    directory_scans: usize,
 }
+
+impl State {
+    fn remember(&mut self, entry: &Value, size: usize) {
+        self.next += 1;
+        self.bytes += size;
+        self.rows.push_back((entry.clone(), size));
+        while self.rows.len() > 2000 || self.bytes > MEMORY_BYTES {
+            if let Some((_, size)) = self.rows.pop_front() {
+                self.bytes -= size;
+            }
+        }
+    }
+
+    fn take_batch(&mut self, session: &str) -> Vec<Value> {
+        let mut batch = self.pending.drain(..).collect::<Vec<_>>();
+        self.pending_bytes = 0;
+        let dropped = std::mem::take(&mut self.dropped);
+        if dropped > 0 {
+            let entry = json!({"id":self.next + 1,"time":now(),"session_id":session,
+                "level":"WARNING","module":"system","event":"logs.dropped",
+                "message":"","details":{"count":dropped}});
+            self.remember(&entry, entry.to_string().len());
+            batch.push(entry);
+        }
+        batch
+    }
+}
+
+#[derive(Default)]
+struct LogInterest {
+    subscribed: bool,
+    focused: Option<bool>,
+}
+
+impl LogInterest {
+    fn receives_batches(&self) -> bool {
+        self.subscribed && self.focused == Some(true)
+    }
+}
+
 #[derive(Clone)]
 pub struct LogStore {
     shared: Arc<(Mutex<State>, Condvar)>,
+    viewers: Arc<Mutex<HashMap<String, LogInterest>>>,
     pub directory: PathBuf,
     session: String,
 }
@@ -593,6 +759,7 @@ impl LogStore {
         secrets.sort_by_key(|v| std::cmp::Reverse(v.len()));
         Self {
             directory: profile.join("logs"),
+            viewers: Arc::new(Mutex::new(HashMap::new())),
             session: format!(
                 "{:013}-{:08x}",
                 (now() * 1000.) as u64,
@@ -610,6 +777,8 @@ impl LogStore {
                     options,
                     secrets,
                     active_file: None,
+                    #[cfg(test)]
+                    directory_scans: 0,
                     pending_bytes: 0,
                     capture_until: None,
                     capture_expires_at: 0.,
@@ -829,17 +998,9 @@ impl LogStore {
         if entry["event"] == "diagnostics.snapshot" {
             state.latest_snapshot = entry["details"].clone();
         }
-        state.next += 1;
-        let size = entry.to_string().len();
-        state.bytes += size;
-        state.rows.push_back((entry.clone(), size));
-        while state.rows.len() > 2000 || state.bytes > MEMORY_BYTES {
-            if let Some((_, size)) = state.rows.pop_front() {
-                state.bytes -= size;
-            }
-        }
+        state.remember(&entry, entry_size);
         state.pending.push_back(entry);
-        state.pending_bytes += size;
+        state.pending_bytes += entry_size;
         self.shared.1.notify_one();
     }
     pub fn start(&self, app: tauri::AppHandle) {
@@ -863,7 +1024,7 @@ impl LogStore {
                                 .await;
                         });
                     }
-                    let (batch, options, closing, dropped) = {
+                    let (batch, options, closing) = {
                         let state = store.shared.0.lock().unwrap();
                         let mut state = store
                             .shared
@@ -883,14 +1044,14 @@ impl LogStore {
                                 .unwrap()
                                 .0;
                         }
-                        let batch = state.pending.drain(..).collect::<Vec<_>>();
-                        state.pending_bytes = 0;
-                        let dropped = std::mem::take(&mut state.dropped);
-                        (batch, state.options.clone(), state.closing, dropped)
+                        (state.take_batch(&store.session), state.options.clone(), state.closing)
                     };
                     if options["log_to_file"].as_bool().unwrap_or(true) {
                         let result = writer.write(&store, &batch, &options);
-                        store.shared.0.lock().unwrap().write_failed = result.is_err();
+                        // An idle tick without I/O cannot confirm recovery.
+                        if result.is_err() || !batch.is_empty() {
+                            store.shared.0.lock().unwrap().write_failed = result.is_err();
+                        }
                         if result.is_err() && !warned {
                             let error = result.as_ref().unwrap_err();
                             warned = true;
@@ -902,22 +1063,8 @@ impl LogStore {
                     } else {
                         writer.file = None;
                     }
-                    if !batch.is_empty() {
-                        for label in ["main", "workbench"] {
-                            if app.get_webview_window(label).is_some() {
-                                let _ = app.emit_to(
-                                    label,
-                                    "core-event",
-                                    json!({"method":"log_batch","params":batch}),
-                                );
-                            }
-                        }
-                    }
-                    if dropped > 0 {
-                        store.record(
-                            json!({"level":"WARNING","module":"system","event":"logs.dropped",
-                            "message":"","details":{"count":dropped}}),
-                        );
+                    if !batch.is_empty() && !closing && !app.state::<crate::runtime::Host>().is_closing() {
+                        store.emit_batch(&app, batch);
                     }
                     if closing {
                         break;
@@ -938,10 +1085,64 @@ impl LogStore {
             .1
             .wait_timeout_while(state, Duration::from_secs(2), |s| !s.done);
     }
+    fn watch_window(&self, window: &tauri::WebviewWindow, active: bool) -> Result<(), String> {
+        let label = window.label().to_owned();
+        {
+            let mut viewers = self.viewers.lock().unwrap();
+            if let Some(interest) = viewers.get_mut(&label) {
+                interest.subscribed = active;
+                return Ok(());
+            }
+            if !active {
+                return Ok(());
+            }
+            viewers.insert(label.clone(), LogInterest::default());
+        }
+        let viewers = self.viewers.clone();
+        let watched = label.clone();
+        window.on_window_event(move |event| {
+            let mut viewers = viewers.lock().unwrap();
+            match event {
+                tauri::WindowEvent::Focused(focused) => {
+                    if let Some(interest) = viewers.get_mut(&watched) {
+                        interest.focused = Some(*focused);
+                    }
+                }
+                tauri::WindowEvent::Destroyed => {
+                    viewers.remove(&watched);
+                }
+                _ => {}
+            }
+        });
+        let visible = window.is_visible().map_err(|error| error.to_string())?;
+        let focused = visible && window.is_focused().map_err(|error| error.to_string())?;
+        if let Some(interest) = self.viewers.lock().unwrap().get_mut(&label) {
+            interest.focused.get_or_insert(focused);
+            interest.subscribed = true;
+        }
+        Ok(())
+    }
+    fn emit_batch(&self, app: &tauri::AppHandle, batch: Vec<Value>) {
+        let labels = self.log_receivers();
+        if labels.is_empty() {
+            return;
+        }
+        let event = json!({"method":"log_batch","params":batch});
+        for label in labels {
+            let _ = app.emit_to(label.as_str(), "core-event", &event);
+        }
+    }
+    fn log_receivers(&self) -> Vec<String> {
+        self.viewers.lock().unwrap().iter()
+            .filter(|(_, interest)| interest.receives_batches())
+            .map(|(label, _)| label.clone()).collect()
+    }
     fn files(&self) -> std::io::Result<Vec<PathBuf>> {
         if !self.directory.is_dir() {
             return Ok(vec![]);
         }
+        #[cfg(test)]
+        { self.shared.0.lock().unwrap().directory_scans += 1; }
         let mut files = fs::read_dir(&self.directory)?
             .filter_map(Result::ok)
             .map(|v| v.path())
@@ -973,30 +1174,40 @@ impl LogStore {
         }
         Some(session.into())
     }
-    fn prune(&self, days: u64, all: bool) -> std::io::Result<()> {
-        let files = self.files()?;
-        let mut total: u64 = files
-            .iter()
-            .filter_map(|p| p.metadata().ok())
-            .map(|m| m.len())
-            .sum();
-        for path in files {
-            let metadata = path.metadata()?;
+    fn prune(&self, days: u64, all: bool) -> std::io::Result<u64> {
+        let mut files = Vec::new();
+        let mut total = 0;
+        for path in self.files()? {
+            match path.metadata() {
+                Ok(metadata) if metadata.is_file() => {
+                    total += metadata.len();
+                    files.push((path, metadata));
+                }
+                Ok(_) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error),
+            }
+        }
+        let active = self.shared.0.lock().unwrap().active_file.clone();
+        for (path, metadata) in files {
             // During rotation only the latest part is active; history cleanup
             // intentionally preserves the entire current run.
-            let active = self.shared.0.lock().unwrap().active_file.clone();
             if active.as_ref() == Some(&path)
                 || (all && Self::file_session(&path).as_deref() == Some(&self.session))
             {
                 continue;
             }
             let age = metadata.modified()?.elapsed().unwrap_or_default().as_secs();
-            if all || age > days * 86400 || total > TOTAL_BYTES {
-                fs::remove_file(path)?;
+            if all || age > days.saturating_mul(86400) || total > TOTAL_BYTES {
+                match fs::remove_file(path) {
+                    Ok(()) => {}
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(error) => return Err(error),
+                }
                 total = total.saturating_sub(metadata.len());
             }
         }
-        Ok(())
+        Ok(total)
     }
     pub fn sessions(&self) -> Result<Value, String> {
         let mut runs = vec![self.session.clone()];
@@ -1073,8 +1284,12 @@ impl LogStore {
                 if Self::file_session(&path).as_deref() != Some(session) {
                     continue;
                 }
-                for line in BufReader::new(fs::File::open(path).map_err(|e| e.to_string())?).lines()
-                {
+                let file = match fs::File::open(path) {
+                    Ok(file) => file,
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                    Err(error) => return Err(error.to_string()),
+                };
+                for line in BufReader::new(file).lines() {
                     if let Ok(entry) =
                         serde_json::from_str::<Value>(&line.map_err(|e| e.to_string())?)
                     {
@@ -1187,6 +1402,16 @@ impl LogStore {
         params: Value,
     ) -> Result<Value, String> {
         match method {
+            "logs.watch" => {
+                let label = params["window"].as_str()
+                    .filter(|label| matches!(*label, "main" | "workbench"))
+                    .ok_or("Invalid log viewer window")?;
+                let active = params["active"].as_bool().ok_or("Missing log viewer interest")?;
+                if let Some(window) = app.get_webview_window(label) {
+                    self.watch_window(&window, active)?;
+                }
+                Ok(Value::Null)
+            }
             "logs.status" => Ok(self.status()),
             "logs.capture" => {
                 let status = self.capture(params["enabled"].as_bool().unwrap_or(false));

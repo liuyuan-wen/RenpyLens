@@ -5,6 +5,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 from fonts.presentation import faces
 from renpylens_semantics.font_coverage import requires_glyph
+from .legacy_text_fit import legal_line_break
 
 
 def page_mask(text, width, height, size, fonts):
@@ -46,15 +47,14 @@ def page_mask(text, width, height, size, fonts):
                     line = candidate
                     continue
                 space = line.rfind(' ')
-                if space > 0:
-                    lines.append(line[:space])
-                    line = line[space+1:] + char
-                elif line:
-                    lines.append(line)
-                    line = char
-                else:
+                cut = space if space > 0 else len(line)
+                while cut > 0 and not legal_line_break(candidate[:cut].rstrip(), candidate[cut:].lstrip()):
+                    cut -= 1
+                if cut == 0:
                     failed = True
                     break
+                lines.append(candidate[:cut].rstrip(' '))
+                line = candidate[cut:].lstrip(' ')
                 if font.getlength(line) > width:
                     failed = True
                     break

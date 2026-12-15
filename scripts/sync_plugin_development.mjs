@@ -142,6 +142,12 @@ for (const name of examples) {
   const readme = await readFile(path.join(root, source, 'README.md'), 'utf8');
   put('examples/'+name+'/index.html',html(name,new Marked().parse(readme)+'<p><a href="plugin.json">plugin.json</a> · <a href="plugin.py">plugin.py</a></p>',false,'../../docs/'));
 }
+for (const file of await files(path.join(root, 'assets/plugin_examples'))) {
+  if (path.basename(file) === 'services.ts' && path.basename(path.dirname(file)) === 'vendor' &&
+      !(await readFile(file)).equals(outputs.get('packages/web-sdk/services.ts'))) {
+    throw new Error(`Outdated example Web SDK: ${path.relative(root, file)}. Run python -B scripts/sync_plugin_sdk.py first.`);
+  }
+}
 put('examples/index.html', html('Plugin examples', '<h1>插件开发示例 / Plugin examples</h1><p><a href="../docs/plugin-examples.zh-CN.html" lang="zh-CN">中文</a> · <a href="../docs/plugin-examples.html" lang="en">English</a></p>', false, '../docs/'));
 for (const chinese of [true, false]) {
   const suffix = chinese ? '.zh-CN' : '';

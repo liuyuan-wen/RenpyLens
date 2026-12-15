@@ -1,3 +1,4 @@
+# RENPYLENS_MANAGED_FILE: godot-bridge
 extends Node
 ## Godot 3.5 lacks Godot 4's TextServer and dialogue resources. Keep the
 ## same host envelopes and restrict writeback to proven native properties.
@@ -22,6 +23,7 @@ var text_signature = null
 var display_signature = null
 var elapsed = 0.0
 var markup = RegEx.new()
+var startup_error = ""
 
 
 func _ready():
@@ -37,11 +39,16 @@ func _ready():
 		return
 	session = str(decoded.result.get("session_id", ""))
 	port = int(decoded.result.get("port", 0))
-	if session.empty() or port < 1 or port > 65534 or control.listen(port + 1, "127.0.0.1") != OK:
+	if session.empty() or port < 1 or port > 65534:
 		push_error("RenpyLens: could not initialize the Godot 3 control channel")
 		queue_free()
 		return
 	graph = "godot:%s:%s" % [OS.get_process_id(), OS.get_ticks_usec()]
+	var error = control.listen(port + 1, "127.0.0.1")
+	if error != OK:
+		startup_error = "Godot 3 control port %s is busy (error %s)." % [port + 1, error]
+		push_error("RenpyLens: " + startup_error)
+		return
 	markup.compile("\\[/?(?:b|i|u|s|center|left|right)\\]")
 	get_tree().connect("node_added", self, "register")
 	get_tree().connect("node_removed", self, "unregister")
@@ -80,9 +87,12 @@ func emit(kind, fields = {}):
 
 
 func handshake():
+	if not startup_error.empty():
+		emit("bridge_error", {"message":startup_error})
+		return
 	emit("hook_ready", {"control_port": port + 1})
 	emit("runtime_ready")
-	emit("presentation_ready", {"overlay_required": true})
+	emit("presentation_ready", {"overlay_required": true, "actual_mode":"embedded" if embedded else "overlay"})
 
 
 func _process(delta):
@@ -93,11 +103,12 @@ func _process(delta):
 			text_signature = null
 			display_signature = null
 			handshake()
-		receive_controls()
-		elapsed += delta
-		if elapsed >= 0.1:
-			elapsed = 0.0
-			snapshot()
+		if startup_error.empty():
+			receive_controls()
+			elapsed += delta
+			if elapsed >= 0.1:
+				elapsed = 0.0
+				snapshot()
 		if not pending.empty():
 			var sent = wire.put_partial_data(pending)
 			if sent[0] != OK:

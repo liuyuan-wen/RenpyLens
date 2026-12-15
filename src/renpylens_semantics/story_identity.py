@@ -2,7 +2,9 @@
 """Stable story references shared by the live engine, exporter, and host."""
 from __future__ import unicode_literals
 
+from .runtime_compat import normalize_speaker_name
 import hashlib
+from itertools import chain
 import json
 import re
 
@@ -41,8 +43,31 @@ def story_key(node, role, source, speaker='', character='', index=None, values=N
     # A value not represented in the source cannot be safely reapplied to a
     # different visit. Engine adapters may give it a separate identity.
     semantic_values = dict((key, value) for key, value in (values or {}).items() if key not in source)
-    return digest([role, node, index, source, speaker, character, semantic_values])
+    return digest([role, node, index, source, normalize_speaker_name(speaker), character, semantic_values])
 
 
 def translation_id(scope, key):
     return digest(['story-translation-v1', list(scope), key])
+
+
+def compatible_story_record(row, recorded, current, legacy_policy=None):
+    """Check the saved occurrence and the evidence available for its policy."""
+    key = row.get('story_key')
+    return bool(key and len(recorded) == len(current) == 4
+                and tuple(recorded[:3]) == tuple(current[:3])
+                and row.get('id') == translation_id(recorded, key)
+                and (recorded[3] == current[3] or row.get('is_manual')
+                     or (recorded[3] == legacy_policy and row.get('story_machine_policy') == current[3])))
+
+
+def story_context(history, preceding=(), choices=()):
+    """Reuse story translations directly by script node, slot, speaker and source."""
+    return ''
+
+
+def contextual_key(key, context):
+    return digest(['prefix', key, context]) if key and context else key
+
+
+def speaker_slot(key):
+    return digest(['story-slot', key, 'speaker'])

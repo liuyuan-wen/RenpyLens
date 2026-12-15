@@ -265,7 +265,8 @@ body {
   background: var(--danger);
 }
 .delete-game-dialog {
-  max-width: min(480px, 90vw);
+  max-width: min(480px, 90%);
+  max-height: 85%;
 }
 .delete-game-options {
   margin-top: 16px;
@@ -282,9 +283,7 @@ body {
   min-height: 48px;
   padding: 10px 0;
 }
-.library-footer {
-  display: flex;
-  justify-content: flex-end;
+.pagination.library-footer {
   margin-top: 20px;
 }
 .library-scan-dialog {
@@ -942,10 +941,36 @@ body {
   flex: none;
 }
 .workbench-game-select .control-value,
+.workbench-game-menu .control-value,
 .workbench-toolbar-actions .select-trigger .control-value {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.workbench-game-menu {
+  width: min(var(--radix-dropdown-menu-trigger-width), calc(100vw - 16px));
+  max-height: min(
+    calc(13 * var(--rl-control-height) + 18px),
+    var(--radix-dropdown-menu-content-available-height)
+  );
+}
+.workbench-game-menu .search {
+  flex: none;
+  margin: 2px 2px 6px;
+}
+.workbench-game-menu [role="status"] {
+  padding: 6px 10px;
+  font-size: var(--rl-control-font-size);
+}
+.workbench-game-menu .menu-item[data-active],
+.workbench-game-menu .managed-select-remove:hover {
+  background: var(--rl-hover);
+}
+.workbench-game-menu .managed-select-remove:hover {
+  color: var(--rl-danger);
+}
+.workbench-game-menu .search svg {
+  pointer-events: none;
 }
 .workbench-search-controls {
   display: flex;
@@ -1373,10 +1398,6 @@ body {
   font-weight: 400;
   margin-bottom: 6px;
 }
-.about-description {
-  margin-top: 8px;
-  font-size: 13px;
-}
 .about-page .field-control {
   align-items: flex-start;
 }
@@ -1570,10 +1591,6 @@ body {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 116px), 1fr));
   gap: 10px;
-}
-.character-editor-properties .input[readonly] {
-  background: var(--bg);
-  color: var(--muted);
 }
 .character-editor .textarea {
   min-height: 72px;
@@ -1788,6 +1805,7 @@ details[open] > summary .dropdown-arrow {
 .startup-page > .log-page {
   flex: 1;
 }
+.builtin-expiry-dialog,
 .close-behavior-dialog {
   max-width: min(420px, 90vw);
 }
@@ -2590,9 +2608,11 @@ details[open] > summary .dropdown-arrow {
 .ocr-min-length .field-control {
   width: 100%;
 }
-.ocr-text-settings .textarea,
-.ocr-test-results .textarea {
+.ocr-text-settings .textarea {
   height: auto;
+  min-height: 80px;
+}
+.ocr-test-results .readonly-text-multiline {
   min-height: 80px;
 }
 .ocr-test-status {
@@ -2725,3 +2745,24 @@ details[open] > summary .dropdown-arrow {
 .font-settings-part + .font-settings-part { margin-top: 20px; }
 .font-settings-part > header { margin-bottom: 12px; }
 [data-settings-section] { scroll-margin-top: 12px; }
+.online-update { display: grid; gap: 12px; min-width: 0; width: 100%; }
+.online-update p { margin: 0; overflow-wrap: anywhere; }
+.online-update .about-actions { margin: 0; display: flex; flex-wrap: wrap; gap: 8px; }
+.update-notes { white-space: pre-wrap; max-height: 12em; overflow: auto; }
+.update-transfer { display: grid; gap: 8px; }
+.update-transfer progress { width: 100%; height: 8px; accent-color: var(--accent); }
+.daily-quota-notice { display: flex; flex-direction: column; gap: 6px; min-width: 0; overflow-wrap: anywhere; }
+.daily-quota-notice .actions { flex-wrap: wrap; }
+.shell:has(.statusbar .daily-quota-notice) { grid-template-rows: 44px minmax(0, 1fr) auto; }
+.statusbar:has(.daily-quota-notice) { height: auto; min-height: 32px; flex-wrap: wrap; }
+.statusbar .daily-quota-notice { flex-direction: row; flex-wrap: wrap; align-items: center; }
+.cleanup-feedback {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  min-width: 0;
+  margin-bottom: 14px;
+}
+.cleanup-feedback > svg { flex: 0 0 auto; margin-top: 3px; }
+.cleanup-feedback > div { min-width: 0; overflow-wrap: anywhere; }
+.cleanup-feedback p { margin: 0 0 4px; }

@@ -86,7 +86,7 @@ stop_listening = per_game.subscribe(lambda values: context.log(&#39;游戏设置
 <p>使用此服务控制显示，由宿主管理原生窗口。浮窗正文显隐是独立状态。识别对白、姓名和界面文字时，要保留各自的来源和身份。界面文字不进入剧情历史。</p>
 <h2 id="section-8">在自己的目录测试和联调</h2>
 <p>完整流程见<a href="plugin-quickstart.zh-CN.html">快速开始</a>。<code>check</code> 静态检查；<code>test</code> 执行自有测试，<code>renpylens_sdk.testing</code> 提供契约模拟服务、真实 httpx 模拟传输、可控事件／取消和临时数据；<code>doctor</code> 检查宿主／SDK 兼容、资源与强依赖契约版本。<code>dev 目录</code> 直接把源码挂到当前软件，<code>--watch</code> 在检查后重载生成资源，不启动第二个实例。</p>
-<p>本机认证连接描述在 Windows 上保存在 <code>%LOCALAPPDATA%/RenpyLens/data</code>，其他平台保存在软件目录下的 <code>data</code>。使用其他配置目录时，可以传入 <code>--config-dir 路径</code> 或设置 <code>RENPYLENS_CONFIG_DIR</code>。<code>--replace</code> 只临时替换同 ID、可热重载的外部安装版本；开发配置和数据隔离在 plugin_development/id。退出或断线会停止挂载并恢复安装版本与原启用状态，永不删除源码。保存失败保留当前代次，清理失败阻止替换／移除并明确提示；静态检查失败保留运行版本，激活失败后可修复重试。</p>
+<p>本机认证连接描述在所有平台上均保存在软件目录下的 <code>data</code>。显式 <code>--config-dir</code> 优先于 <code>RENPYLENS_CONFIG_DIR</code>。源码开发可在 <code>.renpylens-dev.json</code> 中设置 <code>data_dir</code>，相对路径以仓库根目录为基准。使用其他配置目录时，可以传入 <code>--config-dir 路径</code> 或设置 <code>RENPYLENS_CONFIG_DIR</code>。<code>--replace</code> 只临时替换同 ID、可热重载的外部安装版本；开发配置和数据隔离在 plugin_development/id。退出或断线会停止挂载并恢复安装版本与原启用状态，永不删除源码。保存失败保留当前代次，清理失败阻止替换／移除并明确提示；静态检查失败保留运行版本，激活失败后可修复重试。</p>
 <p>模板包括 <code>application</code>、<code>text</code>、<code>translator</code>、<code>service</code>、<code>background</code>、<code>web</code> 和 <code>command</code> 别名。<code>create --template service --service library.media.source</code> 填入标准契约及带类型的方法骨架；create 同时生成类型和测试，修改自定义接口后用 types 重新生成。运行器自动加载随插件携带的 vendor/ 依赖。</p>
 <h2 id="section-9">独立开发入口</h2>
 <h3 id="section-10">在 RenpyLens 中加载和测试</h3>

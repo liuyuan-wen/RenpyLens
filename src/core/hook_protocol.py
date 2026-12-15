@@ -1,6 +1,12 @@
 """Shared bridge decoding; independent of transport and UI."""
 from core import logging as journal
 from core.events import Signal
+from core.packet_queue import DecodedPacket
+from collections import OrderedDict
+from concurrent.futures import CancelledError
+from threading import Event, Lock, RLock, Thread
+from renpylens_sdk.contracts import call_cancelled
+from renpylens_semantics.protocol import RouteInbox
 import ast
 import json
 from urllib.parse import unquote
@@ -34,24 +40,160 @@ def normalize_legacy_renpy_text(value) -> str:
     return "".join(parts)
 
 
-class HookProtocol:
+class LatestForecast:
+    """One running resource read and one replaceable page per bridge."""
     def __init__(self):
+        self.lock = Lock()
+        self.cancel = Event()
+        self.pending = None
+        self.running = False
+
+    def invalidate(self):
+        with self.lock:
+            self.cancel.set()
+            self.cancel = Event()
+            self.pending = None
+            return self.cancel
+
+    def submit(self, predict, deliver, token):
+        with self.lock:
+            if self.cancel is not token:
+                return
+            self.pending = (token, predict, deliver)
+            if not self.running:
+                self.running = True
+                Thread(target=self._run, name='resource-forecast', daemon=True).start()
+
+    def _run(self):
+        while True:
+            with self.lock:
+                if self.pending is None:
+                    self.running = False
+                    return
+                cancel, predict, deliver = self.pending
+                self.pending = None
+            token = call_cancelled.set(cancel)
+            try:
+                result = predict()
+                if not cancel.is_set():
+                    deliver(result)
+            except CancelledError:
+                pass
+            except Exception as error:
+                if not cancel.is_set():
+                    journal.emit('game', 'game.prefetch.unavailable', level='WARNING', error_code=type(error).__name__)
+            finally:
+                call_cancelled.reset(token)
+
+
+class HookProtocol:
+    _HISTORY_ROWS = 256
+    _HISTORY_BYTES = 1024 * 1024
+    _HISTORY_CURSORS = 8
+
+    def __init__(self):
+        self._visible_lock = RLock()
+        self._seen_live_pages = OrderedDict()
         self.expected_session = ""
+        self.rpgmaker_endpoint = None
+        self.rpgmaker_routes = RouteInbox()
         self.visible_page = None
         self._ready_runtime = None
+        self._archive_histories = OrderedDict()
         self._native_screen_current = None
         self.flash_prefetch_provider = None
+        self._flash_forecast = LatestForecast()
         self.text_received = Signal()
         self.text_event_received = Signal()
         self.fast_current_received = Signal()
         self.prefetch_received = Signal()
         self.message_received = Signal()
 
+    def invalidate_flash_forecast(self):
+        self._flash_forecast.invalidate()
+
     def set_expected_session(self, session_id: str = ""):
-        self.expected_session = str(session_id or "")
-        self.visible_page = None
-        self._ready_runtime = None
+        self._flash_forecast.invalidate()
+        with self._visible_lock:
+            self._seen_live_pages.clear()
+            self.expected_session = str(session_id or "")
+            self.rpgmaker_endpoint = None
+            self.rpgmaker_routes = RouteInbox()
+            self.visible_page = None
+            self._ready_runtime = None
+            self._archive_histories.clear()
         self._native_screen_current = None
+
+    def runtime_ready_for(self, message):
+        session = message.get('session_id')
+        # The session owner commits expected_session after accepting the
+        # connection. A later graph change does not reissue runtime_ready.
+        return self._ready_runtime == (session, message.get('graph_id')) or bool(
+            session and session == self.expected_session and message.get('engine') in (None, '', 'renpy'))
+
+    def restore_archive_history(self, message, packet_size):
+        """Expand a Ren'Py archive before either dispatch lane can merge it."""
+        cursor = message.pop('history_cursor', None)
+        delta = message.pop('history_delta', None)
+        if cursor is None and delta is None:
+            return None, packet_size
+        history = message.get('native_history')
+        entries = history.get('entries') if isinstance(history, dict) else None
+        session, graph = message.get('session_id'), message.get('graph_id')
+        legacy = (None, packet_size) if delta is None else (b'0', None)
+        if (message.get('type') != 'current' or type(cursor) is not int or cursor < 0
+                or cursor != message.get('event_seq') or not isinstance(session, str) or not session
+                or not isinstance(graph, str) or not isinstance(entries, list)
+                or len(entries) > self._HISTORY_ROWS or packet_size > self._HISTORY_BYTES):
+            return legacy
+        row_sizes = tuple(len(json.dumps(row, ensure_ascii=False).encode('utf-8')) for row in entries)
+        key = (session, graph, cursor)
+        with self._visible_lock:
+            if self.expected_session and self.expected_session != session:
+                return b'0', None
+            if key in self._archive_histories:
+                return b'1', None
+            if delta is not None:
+                if not isinstance(delta, dict):
+                    return b'0', None
+                base, drop = delta.get('base'), delta.get('drop')
+                if type(base) is not int or type(drop) is not int or base >= cursor:
+                    return b'0', None
+                previous = self._archive_histories.get((session, graph, base))
+                if previous is None or not 0 <= drop < len(previous[0]):
+                    return b'0', None
+                old_entries, old_sizes = previous
+                prefix = old_entries[drop:]
+                if len(prefix) + len(entries) > self._HISTORY_ROWS:
+                    return b'0', None
+                retained = old_sizes[drop:]
+                entries = prefix + entries
+                packet_size += sum(retained)
+                row_sizes = retained + row_sizes
+                if packet_size > self._HISTORY_BYTES:
+                    return b'0', None
+                message['native_history'] = dict(history, entries=entries)
+            self._archive_histories[key] = (entries, row_sizes)
+            if len(self._archive_histories) > self._HISTORY_CURSORS:
+                self._archive_histories.popitem(last=False)
+        return b'1', packet_size
+
+    def has_seen_live_page(self, session_id, page_key):
+        """Host-only receipt for (graph_id, state_version) in this session."""
+        if not isinstance(page_key, tuple) or len(page_key) != 2:
+            return False
+        graph, version = page_key
+        if not isinstance(session_id,str) or not isinstance(graph,str) or type(version) is not int:
+            return False
+        with self._visible_lock:
+            return (session_id, graph, version) in self._seen_live_pages
+
+    def _remember_live_page(self, key, live_protocol_ready):
+        # The socket reader already holds _visible_lock across validation and enqueue.
+        self._seen_live_pages[key] = live_protocol_ready
+        self._seen_live_pages.move_to_end(key)
+        if len(self._seen_live_pages) > 256:
+            self._seen_live_pages.popitem(last=False)
 
     @staticmethod
     def _native_screen_position(msg, text, speaker):
@@ -145,11 +287,15 @@ class HookProtocol:
                         "edge_id": str(item.get("edge_id") or ""),
                         "location": item.get("location"),
                         "choice_path": list(item.get("choice_path") or []),
+                        **{key:item[key] for key in ('route_context','menu_location','prompt_identity',
+                            'choice_source','choice_index','menu_id') if key in item},
                         **({'entry_type':'interface'} if screen_route else {}),
                     }
                 )
             event = {
                 "type": "current",
+                **({'route_revision':msg['route_revision']} if 'route_revision' in msg else {}),
+                **({'reveal_source_end':msg['reveal_source_end']} if 'reveal_source_end' in msg else {}),
                 "engine": str(msg.get("engine") or ""),
                 "session_id": str(msg.get("session_id") or ""),
                 "protocol_version": int(msg.get("protocol_version", 1) or 1),
@@ -196,6 +342,7 @@ class HookProtocol:
                 "resolved_body": str(msg.get("resolved_body") or ""),
                 "resolved_entry": str(msg.get("resolved_entry") or ""),
                 "resolved_speaker": str(msg.get("resolved_speaker") or ""),
+                **{key:msg[key] for key in ('route_context','menu_location','prompt_identity','choice_source') if key in msg},
             }
             if msg.get('_queued_currents'):
                 event['_queued_currents']=[self.emit_current_text(row,notify=False) for row in msg['_queued_currents']]
@@ -237,6 +384,8 @@ class HookProtocol:
             if self.uses_text_event(msg):
                 self.text_event_received.emit({
                     "type": "current",
+                    "screen_text": bool(msg.get("screen_text")),
+                    **({'reveal_source_end':msg['reveal_source_end']} if 'reveal_source_end' in msg else {}),
                     "session_id": str(msg.get("session_id") or ""),
                     "protocol_version": int(msg.get("protocol_version", 1) or 1),
                     "graph_id": str(msg.get("graph_id") or ""),
@@ -255,31 +404,59 @@ class HookProtocol:
                     "choices": [{"source": choice} for choice in choices],
                     "menu_active": menu_active,
                     "prefetch_menu_id": str(msg.get("prefetch_menu_id") or ""),
+                    **{key:msg[key] for key in ('route_context','menu_location','prompt_identity','choice_source') if key in msg},
                 })
             else:
                 self.text_received.emit(who, what, italic, choices, menu_active)
 
 
-    def receive_packet(self, data: bytes, *, native_bridge=False):
-        if not data:
-            return
-
-        journal.diagnostic('game', 'game.hookserver', '[HookServer] Data received (… bytes): …', count0=len(data))
-        try:
-            msg = json.loads(data.decode("utf-8"))
-        except Exception as e:
-            journal.emit("game", "hook.packet_invalid", level="WARNING", error_code=type(e).__name__)
-            return
-
-        if not isinstance(msg, dict):
-            journal.diagnostic('game', 'game.hookserver', '[HookServer] Ignoring non-dict payload')
-            return
-        kind = msg.get('type')
-        if not native_bridge and msg.pop('verified_screen_prefetch', None) is True:
-            if kind == 'prefetch':
-                return
+    @staticmethod
+    def accept_wire_message(msg):
+        if msg.pop('verified_screen_prefetch', None) is True:
+            if msg.get('type') == 'prefetch':
+                return False
             msg['prefetch'] = []
+        return True
 
+    def accept_rpgmaker_connection(self, message):
+        if message.get('engine') not in ('rpgmaker_mv', 'rpgmaker_mz'):
+            return True
+        session, graph = message.get('session_id'), message.get('graph_id')
+        port = message.get('control_port')
+        with self._visible_lock:
+            if not session or session != self.expected_session or not graph:
+                return False
+            endpoint = self.rpgmaker_endpoint
+            if endpoint:
+                return endpoint[:2] == (session, graph) and (port is None or endpoint[2] == port)
+            if message.get('type') in ('hook_ready', 'presentation_ready'):
+                if type(port) is not int or not 1 <= port <= 65535:
+                    return False
+                self.rpgmaker_endpoint = (session, graph, port)
+            return True
+
+    def prepare_flash_current(self, msg):
+        source = unquote(str(msg.pop('text_uri', ''))).replace('\r\n', '\n').replace('\r', '\n').strip()
+        msg['current_segment'] = {'source':source, 'display_text':source}
+        if source and self.flash_prefetch_provider:
+            msg.update(prefetch=[], prefetch_pending=True)
+
+    def receive_packet(self, data, *, native_bridge=False):
+        # Socket currents publish their structured event on the independent worker.
+        archive_only = isinstance(data, DecodedPacket)
+        if archive_only:
+            msg = data.message
+        else:
+            if not data:
+                return
+            try:
+                msg = json.loads(data.decode('utf-8'))
+            except (ValueError, UnicodeError) as error:
+                journal.emit('game', 'hook.packet_invalid', level='WARNING', error_code=type(error).__name__)
+                return
+            if not isinstance(msg, dict) or (not native_bridge and not self.accept_wire_message(msg)):
+                return
+        kind = msg.get('type')
         engine = str(msg.get("engine") or "")
         session_id = str(msg.get("session_id") or "")
         # Foreign hooks can omit engine (Ren'Py). Their ready/control messages
@@ -291,22 +468,26 @@ class HookProtocol:
             journal.diagnostic('game', 'game.hookserver', '[HookServer] Ignoring stale game session')
             return
 
+        if not archive_only:
+            _, size = self.restore_archive_history(msg, len(data))
+            if size is None:
+                return
+
         if native_bridge:
             if kind == 'prefetch' and msg.get('verified_screen_prefetch') is True and not self._accept_native_screen_lookahead(msg):
                 return
             self._observe_native_screen(msg)
 
+        flash_provider = None
+        if engine == 'flash_avm1' and kind in ('current', 'route_invalidated', 'hook_ready'):
+            token = self._flash_forecast.invalidate()
         if engine == "flash_avm1" and msg.get('type') == 'current':
             # AVM1 has no JSON encoder. Its URI-encoded whole-screen text is
             # decoded here, then follows the ordinary translation pipeline.
-            source = unquote(str(msg.pop("text_uri", ""))).replace("\r\n", "\n").replace("\r", "\n").strip()
-            msg["current_segment"] = {"source": source, "display_text": source}
-            if self.flash_prefetch_provider is not None:
-                try:
-                    msg["prefetch"] = self.flash_prefetch_provider(msg)
-                except Exception as exc:
-                    journal.diagnostic('game', 'game.hookserver', '[HookServer] Flash lookahead unavailable: …', exc=exc)
-                    self.flash_prefetch_provider = None
+            if not archive_only:
+                self.prepare_flash_current(msg)
+            if msg['current_segment']['source']:
+                flash_provider = self.flash_prefetch_provider
 
         if engine == 'flash_avm1' and msg.get('type') == 'presentation_snapshot':
             for unit in msg.get('units',[]):
@@ -323,8 +504,8 @@ class HookProtocol:
 
         kind=msg.get('type')
         scope=(session_id,msg.get('graph_id'))
-        current_first=(kind=='current' and msg.get('render_pack')==1 and self._ready_runtime==scope)
-        if current_first:
+        current_first=(kind=='current' and msg.get('render_pack')==1 and self.runtime_ready_for(msg))
+        if current_first and not archive_only:
             self.emit_current_text(msg)
 
         # Host-only queued observations belong to the structured text event.
@@ -339,7 +520,16 @@ class HookProtocol:
             journal.emit('game','hook.capture_failed',level='WARNING',
                 stage=msg.get('stage'),error_code=msg.get('error_code'),frames=msg.get('frames'))
 
-        if kind == 'current' and not current_first:
+        if kind == 'current' and not current_first and not archive_only:
             self.emit_current_text(msg)
+        if flash_provider is not None:
+            def deliver(rows):
+                if self.flash_prefetch_provider is flash_provider and self.expected_session in ('', session_id):
+                    packet = {key: msg[key] for key in ('engine', 'session_id', 'graph_id', 'state_version', 'node_id', 'event_seq', 'protocol_version') if key in msg}
+                    screen = bool(msg.get('screen_text'))
+                    self.message_received.emit(dict(packet, type='prefetch', screen_text=screen,
+                        verified_screen_prefetch=screen, prefetch=[dict(row, screen_text=screen,
+                        entry_type='interface' if screen else 'dialogue') for row in rows]))
+            self._flash_forecast.submit(lambda: flash_provider(msg), deliver, token)
 
 

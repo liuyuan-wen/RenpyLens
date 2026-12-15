@@ -1,51 +1,133 @@
 """Game-local character identities and editable translation context."""
 
+from collections import defaultdict
 from contextlib import closing, contextmanager, nullcontext
 from copy import deepcopy
-from functools import lru_cache
 import json
 import secrets
 
 from renpylens_sdk.aliases import checked_aliases, spellings, translated_spelling
-from renpylens_sdk.contracts import EditConflictError
+from renpylens_sdk.contracts import EditConflictError, ServiceError
+from renpylens_sdk.entities import entity_context
 from renpylens_sdk.names import ENTITY_TYPES, entity_type, mentions_name as _mentions_name, name_key, character_key, resolve_profile as _resolve
 
 _UNSET = object()
 
 
+class CharacterContextIndex:
+    """Match source and localized references against one committed character catalog."""
+
+    def __init__(self, profiles):
+        self.profiles = tuple({row['character_id']: row for row in profiles}.values())
+        self.identities = {}
+        self.aliases = defaultdict(list)
+        self.prefixes = defaultdict(list)
+        self.spellings = []
+        self.reference_spellings = []
+        for index, row in enumerate(self.profiles):
+            for key in (row['character_id'], *row.get('variable_ids', ())):
+                self.identities.setdefault(key, row)
+            aliases = tuple(dict.fromkeys(value for value in spellings(row) if value))
+            self.spellings.append(aliases)
+            references = tuple(dict.fromkeys((*aliases, row.get('translated_name', ''),
+                *(alias.get('translation', '') for alias in row.get('aliases', ()) if isinstance(alias, dict)),
+                *row.get('observed_name_translations', {}).values())))
+            self.reference_spellings.append(tuple(value for value in references if value))
+            for key in dict.fromkeys(map(name_key, aliases)):
+                self.aliases[key].append(row)
+            for prefix in {self._fold(value[:2]) for value in references if value}:
+                self.prefixes[prefix].append(index)
+
+    @staticmethod
+    def _fold(text):
+        # Match Python's Unicode IGNORECASE candidates. The final check uses
+        # the SDK's original word-boundary rules and regex semantics.
+        return ''.join('i' if char == '\u0131' else char.casefold()[0] for char in text)
+
+    def resolve(self, name, key='', category=None):
+        if key and not key.startswith('name:'):
+            profile = self.identities.get(key)
+            if profile is not None:
+                return profile
+        return _resolve(self.aliases.get(name_key(name), ()), name, category=category)
+
+    def has_alias(self, name):
+        return name_key(name) in self.aliases
+
+    def mentions(self, source, *, translated=False):
+        text = self._fold(source)
+        possible = set()
+        for offset, letter in enumerate(text):
+            possible.update(self.prefixes.get(letter, ()))
+            possible.update(self.prefixes.get(text[offset:offset + 2], ()))
+        for index in sorted(possible):
+            names = self.reference_spellings if translated else self.spellings
+            if any(_mentions_name(source, alias) for alias in names[index]):
+                yield self.profiles[index]
+
+    def references(self, texts, profiles):
+        """Follow names in the serialized reference fields until identities stop growing."""
+        found = {row['character_id']:row for row in profiles}
+        pending = [*texts, json.dumps(entity_context(profiles), ensure_ascii=False)]
+        for text in pending:
+            for row in self.mentions(text, translated=True):
+                chosen = self.resolve(row['display_name'], category=entity_type(row))
+                if chosen is not None and chosen['character_id'] not in found:
+                    found[chosen['character_id']] = chosen
+                    pending.append(json.dumps(entity_context([chosen]), ensure_ascii=False))
+        return list(found.values())
 
 
+_CHARACTER_CONTEXT_FIELDS = frozenset({
+    'character_id', 'display_name', 'translated_name', 'gender', 'notes',
+    'game_id', 'created_at', 'updated_at', 'speaker', 'entry_type',
+    'mentioned_characters', 'screen_text', 'protected_notes', 'machine_notes',
+    'promoted_from', 'entity_type', 'protected_entity_type', 'protected_gender',
+    'protected_translation', 'protected_spellings', 'manual_notes', 'auto_notes',
+    'aliases', 'revision', 'primary_translation',
+})
 
 
+def _mentioned_profile(profile):
+    copied = deepcopy(profile)
+    copied.pop('observed_name_translations', None)
+    copied.pop('variable_locked', None)
+    return copied
 
 
-def character_context(profiles, items):
-    """Resolve speakers and names mentioned in each source without changing identities."""
-    profiles = list({p["character_id"]: p for p in profiles}.values())
-    spellings_by_profile = [(profile, spellings(profile)) for profile in profiles]
-
-    @lru_cache(maxsize=None)
-    def resolve(name, key='', category=None):
-        return _resolve(profiles, name, key, category)
-
+def character_context(profiles, items, *, reference_texts=()):
+    """Resolve identities and names referenced anywhere in the request's user content."""
+    index = profiles if isinstance(profiles, CharacterContextIndex) else CharacterContextIndex(profiles)
+    resolve = index.resolve
     result = []
     for item in items:
         speaker = str(item.get("who") or item.get("speaker") or "").strip()
         key = character_key(item.get("character_id", ""), speaker)
         profile = resolve(speaker, key, 'person') if speaker else None
-        context = {**(profile or {}), "character_id": (profile or {}).get('character_id', key), "speaker": speaker,
+        base = {k: deepcopy(v) for k, v in (profile or {}).items() if k in _CHARACTER_CONTEXT_FIELDS}
+        context = {**base, "character_id": (profile or {}).get('character_id', key), "speaker": speaker,
                    "entry_type": item.get("entry_type", "dialogue")}
         if profile and name_key(speaker) != name_key(profile['display_name']):
             context['primary_translation']=profile.get('translated_name','')
             context['translated_name']=translated_spelling(profile,speaker)
         source = str(item.get("source") or item.get("what") or "")
         mentioned = []
+        seen_mentioned = []
         if source:
-            for profile, aliases in spellings_by_profile:
-                if any(_mentions_name(source, name) for name in aliases):
-                    chosen = resolve(profile['display_name'], category=entity_type(profile))
-                    if chosen is not None and chosen not in mentioned:
-                        mentioned.append(chosen)
+            for candidate in index.mentions(source):
+                chosen = resolve(candidate['display_name'], category=entity_type(candidate))
+                if chosen is not None and chosen not in seen_mentioned:
+                    seen_mentioned.append(chosen)
+                    mentioned.append(_mentioned_profile(chosen))
+        texts = [*reference_texts, *(str(item.get(field) or '') for field in (
+            'source', 'what', 'display_text', 'who', 'speaker', 'translation', 'resolved_translation',
+            'template', 'disambiguation', 'context_key', 'purpose')),
+            json.dumps(item.get('token_values') or {}, ensure_ascii=False)]
+        known = ([profile] if profile else []) + seen_mentioned
+        for related in index.references(texts, known):
+            if related not in known:
+                seen_mentioned.append(related)
+                mentioned.append(_mentioned_profile(related))
         if mentioned:
             context["mentioned_characters"] = mentioned
         result.append(context)
@@ -97,10 +179,11 @@ class CharacterRepository:
     """Uses the translation database, independently of translation cache lifetime."""
 
     def __init__(self, connect, target_language=lambda: None, *, names_policy=None, guard_factory=None,
-                 initialize=True, context_reads=None):
+                 initialize=True, context_reads=None, write_guard=None):
         from renpylens_sdk.automatic_names import NamesPolicy
         self.names_policy = names_policy or NamesPolicy()
         self._guard_factory = guard_factory or (lambda:lambda:nullcontext(True))
+        self._write_guard = write_guard if write_guard is not None else nullcontext()
         self._connect = connect
         self._target_language = target_language
         self._context_reads = {} if context_reads is None else context_reads
@@ -132,6 +215,7 @@ class CharacterRepository:
             conn.execute('BEGIN')
             snapshot = self._freeze(conn,game_id)
             snapshot['observed_spellings'] = self._observed_spellings(conn, game_id, snapshot)
+            snapshot['by_id'] = {row['character_id']: row for row in snapshot['rows']}
         slot[0] = snapshot
         return snapshot
 
@@ -195,6 +279,16 @@ class CharacterRepository:
                 # A display-name edit can change name_source. Keep the variable's
                 # provenance separate, and retain locks on legacy adopted identities.
                 conn.execute("UPDATE characters SET variable_locked=0 WHERE name_source='manual' AND promoted_from=''")
+            if 'updated_at' not in columns:
+                conn.execute('ALTER TABLE characters ADD COLUMN updated_at INTEGER NOT NULL DEFAULT 0')
+            # Stamp new profiles and content revisions in the same transaction as the write.
+            # Zero preserves unknown dates on profiles from earlier versions.
+            stamp = ("UPDATE characters SET updated_at=strftime('%s','now')*1000+substr(strftime('%f','now'),4) "
+                     "WHERE game_id=NEW.game_id AND character_id=NEW.character_id;")
+            conn.execute('CREATE TRIGGER IF NOT EXISTS character_updated_at_insert AFTER INSERT ON characters '
+                         'WHEN NEW.updated_at=0 BEGIN ' + stamp + ' END')
+            conn.execute('CREATE TRIGGER IF NOT EXISTS character_updated_at_revision AFTER UPDATE OF revision ON characters '
+                         'WHEN NEW.revision IS NOT OLD.revision BEGIN ' + stamp + ' END')
             conn.execute('CREATE TABLE IF NOT EXISTS character_epochs (game_id TEXT PRIMARY KEY, revision TEXT NOT NULL)')
             conn.execute('CREATE TABLE IF NOT EXISTS character_variables ('
                          'game_id TEXT NOT NULL, variable TEXT NOT NULL, profile_id TEXT NOT NULL, '
@@ -233,12 +327,12 @@ class CharacterRepository:
         return changed
 
     @staticmethod
-    def _rows(conn, game_id, *, include_variable_lock=False):
+    def _rows(conn, game_id, *, include_edit_metadata=False):
         fields = ('character_id', 'display_name', 'gender', 'notes', 'translated_name',
                   'auto_notes', 'name_translations', 'revision', 'name_source', 'promoted_from',
                   'entity_type', 'entity_type_source', 'gender_source', 'aliases')
-        if include_variable_lock:
-            fields += ('variable_locked',)
+        if include_edit_metadata:
+            fields += ('variable_locked', 'updated_at')
         rows = conn.execute('SELECT ' + ','.join(fields) + ' FROM characters WHERE game_id=? ORDER BY rowid',
                             (game_id,)).fetchall()
         result = [dict(zip(fields, row)) for row in rows]
@@ -247,9 +341,12 @@ class CharacterRepository:
             if row['entity_type'] != 'person':
                 row['gender'], row['gender_source'] = 'unknown', ''
             row['translated_name'] = str(row['translated_name'] or '').strip()
+            # set_spelling stores an exact empty manual value to clear a
+            # legacy translation. Whitespace-only legacy values are not clears.
             row['name_translations'] = {
                 language: {name:{**value, 'value':str(value.get('value') or '').strip()} for name, value in names.items()
-                           if str(value.get('value') or '').strip() or value.get('origin') == 'manual'}
+                           if str(value.get('value') or '').strip()
+                           or (value.get('origin') == 'manual' and value.get('value') == '')}
                 for language, names in json.loads(row['name_translations']).items()}
             if not (row['notes'] or '').strip():
                 row['notes'] = ''
@@ -268,7 +365,7 @@ class CharacterRepository:
     def _profiles(self, game_id, target_lang=None, *, internal=False):
         with closing(self._connect()) as conn:
             conn.execute('BEGIN')
-            rows = self._rows(conn, game_id, include_variable_lock=not internal)
+            rows = self._rows(conn, game_id, include_edit_metadata=not internal)
             bindings = self._bindings(conn, game_id)
         language = self._target_language() if target_lang is None else target_lang
         return self._profile_rows(rows, language, bindings, internal=internal)
@@ -313,6 +410,8 @@ class CharacterRepository:
                     item['protected_spellings'].append(name_key(row['display_name']))
             else:
                 item['variable_locked'] = bool(row['variable_locked'])
+                if row['updated_at']:
+                    item['updated_at'] = row['updated_at']
             result.append(item)
         return result
 
@@ -389,9 +488,9 @@ class CharacterRepository:
         display_name = display_name.strip() or None
         requested_id = character_id
         new_character_id = new_character_id.strip() or character_id
-        with closing(self._connect()) as conn, self._profile_write(conn, game_id):
+        with self._write_guard, closing(self._connect()) as conn, self._profile_write(conn, game_id):
             conn.execute('BEGIN IMMEDIATE')
-            rows = self._rows(conn, game_id, include_variable_lock=True)
+            rows = self._rows(conn, game_id, include_edit_metadata=True)
             bindings = self._bindings(conn, game_id)
             character_id = bindings.get(character_id, character_id)
             current = next((p for p in rows if p['character_id'] == character_id), None)
@@ -478,7 +577,7 @@ class CharacterRepository:
             self._edited(conn, game_id)
 
     def delete(self, game_id, character_id):
-        with closing(self._connect()) as conn, self._profile_write(conn, game_id):
+        with self._write_guard, closing(self._connect()) as conn, self._profile_write(conn, game_id):
             conn.execute('BEGIN IMMEDIATE')
             rows = self._rows(conn, game_id)
             profile = next((p for p in rows if p['character_id'] == character_id), None)
@@ -521,7 +620,7 @@ class CharacterRepository:
             raise ValueError("Character gender cannot be empty")
         if entity_type != 'person':
             gender = 'unknown'
-        with closing(self._connect()) as conn, self._profile_write(conn, game_id):
+        with self._write_guard, closing(self._connect()) as conn, self._profile_write(conn, game_id):
             conn.execute('BEGIN IMMEDIATE')
             if character_id in self._bindings(conn, game_id):
                 raise EditConflictError('This variable already belongs to a character')
@@ -539,25 +638,30 @@ class CharacterRepository:
                              (json.dumps(names, ensure_ascii=False), game_id, character_id))
             self._edited(conn, game_id)
 
-    def context(self, game_id, items):
+    def _render_context_index(self, snapshot, language):
+        catalogs = snapshot.setdefault('catalogs', {})
+        catalog = catalogs.get(language)
+        if catalog is None:
+            profiles = self._profile_rows(snapshot['rows'], language, snapshot['bindings'], internal=True,
+                                          observed_spellings=snapshot['observed_spellings'])
+            catalog = catalogs.setdefault(language, CharacterContextIndex(profiles))
+        return catalog
+
+    def context(self, game_id, items, *, reference_texts=()):
         language = self._target_language()
         snapshot = self._context_snapshot(game_id)
-        rows = snapshot['rows']
-        profiles = self._profile_rows(rows, language, snapshot['bindings'], internal=True,
-                                      observed_spellings=snapshot['observed_spellings'])
-        context = character_context(profiles, items)
+        context = character_context(self._render_context_index(snapshot, language), items,
+                                    reference_texts=reference_texts)
         # The observed display name can differ from the repository's latest name.
-        rows = {p['character_id']: p for p in rows}
         for item in context:
-            profile = rows.get(item['character_id'])
+            profile = snapshot['by_id'].get(item['character_id'])
             if profile:
                 item['translated_name'] = self._translation(profile, language, item['speaker'])
         return context
 
     def render_profiles(self, game_id):
         snapshot = self._context_snapshot(game_id)
-        return self._profile_rows(snapshot['rows'], self._target_language(), snapshot['bindings'], internal=True,
-                                  observed_spellings=snapshot['observed_spellings'])
+        return list(deepcopy(self._render_context_index(snapshot, self._target_language()).profiles))
 
     def snapshot(self, game_id):
         provider_generation = self.names_policy.capture()[0]
@@ -595,7 +699,13 @@ class CharacterRepository:
             return False
         bindings = frozen['bindings']
         proposed = None
-        if operation == 'import_static' and params['items']:
+        if operation == 'import_static' and params['items'] and all(
+                item.get('store_snapshot') for item in params['items']):
+            # Live objects carry no source adjacency evidence. Keep the source
+            # scanner's bindings and never recreate a bound variant as a person.
+            params = dict(items=[dict(character_id=item['character_id'], who=item['who'])
+                                 for item in params['items'] if item['character_id'] not in bindings])
+        elif operation == 'import_static' and params['items']:
             # A complete scan can supersede an earlier pairing after script changes.
             proposed = {item['character_id']: item['profile_id'] for item in params['items'] if item.get('profile_id')}
             kept = bindings.items() & proposed.items()
@@ -617,13 +727,18 @@ class CharacterRepository:
             conn.execute('PRAGMA busy_timeout=0')
             deadline=time.monotonic()+timeout/1000
             while True:
-                with guard() as valid, self.names_policy.guard(token) as current:
+                with guard() as valid, self._write_guard, self.names_policy.guard(token) as current:
                     if not valid or not current:return False
                     try:
                         conn.execute('BEGIN IMMEDIATE')
-                    except sqlite3.OperationalError as error:
-                        if (getattr(error,'sqlite_errorcode',0)&255 not in (sqlite3.SQLITE_BUSY,sqlite3.SQLITE_LOCKED)
-                                or time.monotonic()>=deadline):
+                    except (sqlite3.OperationalError, ServiceError) as error:
+                        busy = (
+                            isinstance(error, sqlite3.OperationalError) and (
+                                (getattr(error,'sqlite_errorcode',0)&255) in (sqlite3.SQLITE_BUSY,sqlite3.SQLITE_LOCKED)
+                                or str(error).lower() in ('database is locked','database table is locked','database schema is locked'))
+                            or isinstance(error, ServiceError) and error.code == 'STORAGE_UNAVAILABLE'
+                            and any(word in str(error).lower() for word in ('locked','busy','checkpoint')))
+                        if not busy or time.monotonic()>=deadline:
                             raise
                     else:
                         with self._profile_write(conn, game_id):

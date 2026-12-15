@@ -42,8 +42,8 @@ python -m renpylens_sdk inspect --all
 | `games.cover` | `{ game_id: string, width?: integer, height?: integer }` | `{ data_url: string }` |
 | `games.set_cover` | `{ game_id: string, path?: string }` | `{ found: boolean }` |
 | `games.directory` | `{ game_id: string }` | `string` |
-| `games.delete` | `{ game_id: string, delete_translations?: boolean, delete_manual?: boolean, delete_characters?: boolean, uninstall_hook?: boolean, remove_from_library?: boolean }` | `null` |
-| `games.delete_all` | `{ delete_translations?: boolean, delete_manual?: boolean, delete_characters?: boolean, uninstall_hook?: boolean, remove_from_library?: boolean }` | `null` |
+| `games.delete` | `{ game_id: string, delete_translations?: boolean, delete_manual?: boolean, delete_characters?: boolean, uninstall_hook?: boolean, remove_from_library?: boolean, cleanup_id?: string }` | `null` |
+| `games.delete_all` | `{ delete_translations?: boolean, delete_manual?: boolean, delete_characters?: boolean, uninstall_hook?: boolean, remove_from_library?: boolean, cleanup_id?: string }` | `null` |
 | `games.works` | `{  }` | `LibraryWork[]` |
 | `games.details` | `{ work_id: string, game_id: string, refresh_content?: boolean }` | `GameDetails` |
 | `games.details.update` | `{ work_id: string, fields: object }` | `{ updated: boolean }` |
@@ -52,11 +52,12 @@ python -m renpylens_sdk inspect --all
 | `games.versions.update` | `{ game_id: string, label: string }` | `{ updated: boolean }` |
 | `games.playtime` | `{ work_id: string, game_id: string, offset: integer, limit: integer }` | `Playtime` |
 | `games.works.media` | `{ work_id: string, game_id: string }` | `LibraryMedia` |
-| `games.works.delete` | `{ work_id: string, delete_translations: boolean, delete_manual: boolean, delete_characters?: boolean, uninstall_hook: boolean, remove_from_library: boolean }` | `{ deleted: boolean }` |
+| `games.works.delete` | `{ work_id: string, delete_translations: boolean, delete_manual: boolean, delete_characters?: boolean, uninstall_hook: boolean, remove_from_library: boolean, cleanup_id?: string }` | `{ deleted: boolean }` |
 | `games.media.delete` | `{ game_id: string, candidate_id: string }` | `{ removed: boolean }` |
 | `games.media.providers` | `{  }` | `{ id: string, name: string }[]` |
 | `games.statistics` | `{ work_id: string, game_id: string }` | `{ playtime: Playtime, reading: ReadingProgress }` |
 | `games.media.reorder` | `{ game_ids: string[] }` | `null` |
+| `games.cleanup_status` | `{ cleanup_id: string }` | `CleanupProgress / null` |
 
 ### settings — 应用设置服务
 
@@ -1039,6 +1040,14 @@ game_id/session_id 标识会话，display_id 随游戏翻页改变，sequence �
 订阅随插件代次结束。
 
 `{ game_id: string }`
+
+### library.cleanup_progress — 游戏清理进度
+
+按 cleanup_id 观察清理阶段与结果；同一操作内序号递增。
+
+订阅随插件代次结束。
+
+`CleanupProgress`
 
 ## 界面位置
 

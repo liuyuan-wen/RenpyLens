@@ -201,7 +201,9 @@ def source_dev_config(desktop):
 
 def launch_source(root, arguments):
     """Run the installed local Tauri CLI; no global pnpm shim is needed."""
+    started = time.perf_counter()
     error = source_python_error(root)
+    checked = time.perf_counter()
     if error:
         print(error, file=sys.stderr)
         return 1
@@ -228,8 +230,18 @@ def launch_source(root, arguments):
               'or configure existing paths in .renpylens-dev.json.', file=sys.stderr)
         return 1
 
+    env.pop('RENPYLENS_DEV_NATIVE_PACKAGES', None)
+    if sys.platform == 'win32' and (root / 'native_plugins').is_dir():
+        cache = source_target_directory(root, env).with_name('native-plugins')
+        prepared = subprocess.run([sys.executable, str(root / 'scripts/prepare_dev_native.py'), str(cache)],
+                                  cwd=root, env=env, stdout=subprocess.PIPE, text=True, encoding='utf-8')
+        if prepared.returncode:
+            return prepared.returncode
+        env['RENPYLENS_DEV_NATIVE_PACKAGES'] = json.dumps(json.loads(prepared.stdout))
+
     check_source_outputs(root, env)
 
+    probe_started = time.perf_counter()
     # Imports may resolve the profile. Only the desktop bootstraps real data.
     with tempfile.TemporaryDirectory(prefix='renpylens-source-probe-') as profile:
         probe = subprocess.run(
@@ -244,6 +256,12 @@ def launch_source(root, arguments):
             cwd=root / 'src', env={**env, 'PYTHONIOENCODING': 'utf-8', 'RENPYLENS_CONFIG_DIR': profile},
             capture_output=True, text=True, encoding='utf-8', errors='replace',
         )
+    probed = time.perf_counter()
+    # Inherit durations only. The Rust host owns the persistent startup journal.
+    env['RENPYLENS_LAUNCH_CLOCK_NS'] = str(round(started * 1_000_000_000))
+    env['RENPYLENS_LAUNCH_ABI_MS'] = str(round((checked - started) * 1000))
+    env['RENPYLENS_LAUNCH_SETUP_MS'] = str(round((probe_started - checked) * 1000))
+    env['RENPYLENS_LAUNCH_PROBE_MS'] = str(round((probed - probe_started) * 1000))
     if probe.returncode:
         print(f'Python core could not load using {sys.executable}:\n'
               f'{probe.stderr.strip() or "Process exited with code " + str(probe.returncode)}\n'

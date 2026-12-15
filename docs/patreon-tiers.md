@@ -4,10 +4,10 @@
 
 | 档位 | 月费 | 每分钟 Token（TPM） | 每分钟请求（RPM） | 每日 Token 额度 |
 | --- | --- | ---: | ---: | ---: |
-| 免费版（Free） | 免费 | 5,000 | 30 | 100,000 |
-| 标准版（Standard） | ¥9.90 / $3.00 | 10,000 | 30 | 无 |
-| 升级版（Plus） | ¥19.90 / $4.90 | 25,000 | 60 | 无 |
-| 专业版（Pro） | ¥29.90 / $9.90 | 60,000 | 120 | 无 |
+| 免费版（Free） | 免费 | 15,000 | 30 | 300,000 |
+| 标准版（Standard） | ¥9.90 / $3.00 | 40,000 | 30 | 无 |
+| 升级版（Plus） | ¥19.90 / $4.90 | 65,000 | 60 | 无 |
+| 专业版（Pro） | ¥29.90 / $9.90 | 100,000 | 120 | 无 |
 
 标准版及以上均包含四项功能。
 
@@ -16,16 +16,16 @@
 - **内嵌模式**可在支持的游戏里切换为内嵌译文。
 - **字体适配**让译文字体更贴近原作的字体风格。
 
-免费版可使用基础翻译。云翻译额度按 UTC 日累计，达到 100,000 Token 后暂停接收新请求，已开始的翻译可完成。应用内提供一次性 3 天 Plus 试用，每台设备可领取一次，试用期间使用 Plus 额度。
+免费版可使用基础翻译。云翻译额度按 UTC 日累计，达到 300,000 Token 后暂停接收新请求，已开始的翻译可完成。应用内提供一次性 3 天 Plus 试用，每台设备可领取一次，试用期间使用 Plus 额度。
 
 ## English
 
 | Tier | Monthly price | TPM | RPM | Daily token allowance |
 | --- | --- | ---: | ---: | ---: |
-| Free | Free | 5,000 | 30 | 100,000 |
-| Standard | $3.00 / ¥9.90 | 10,000 | 30 | None |
-| Plus | $4.90 / ¥19.90 | 25,000 | 60 | None |
-| Pro | $9.90 / ¥29.90 | 60,000 | 120 | None |
+| Free | Free | 15,000 | 30 | 300,000 |
+| Standard | $3.00 / ¥9.90 | 40,000 | 30 | None |
+| Plus | $4.90 / ¥19.90 | 65,000 | 60 | None |
+| Pro | $9.90 / ¥29.90 | 100,000 | 120 | None |
 
 Standard, Plus, and Pro include all four features.
 
@@ -34,4 +34,4 @@ Standard, Plus, and Pro include all four features.
 - **Embedded Mode** lets you switch to in-game translations on supported games.
 - **Font Adaptation** matches translated text more closely to the original font style.
 
-Free includes basic translation. Its cloud allowance resets at midnight UTC. Once recorded usage reaches 100,000 tokens, new requests are paused and translations already in progress can finish. The app offers a 3-day Plus trial with Plus rate limits, available once per device.
+Free includes basic translation. Its cloud allowance resets at midnight UTC. Once recorded usage reaches 300,000 tokens, new requests are paused and translations already in progress can finish. The app offers a 3-day Plus trial with Plus rate limits, available once per device.

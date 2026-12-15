@@ -54,14 +54,25 @@ class EmbeddedClient:
             state = deepcopy(self.last_state) if self.last_state and self.last_state['game_id'] == ordinary['game_id'] else dict(ordinary)
         state['available'] = False
         if 'preferred_mode' in ordinary:state['preferred_mode'] = ordinary['preferred_mode']
-        if error is not None and state['mode'] != 'overlay':state['error'] = str(error)
+        if error is not None and state['mode'] != 'overlay':
+            state['error'] = state.get('error') or str(error)
+            state['overlay_fallback'] = True
         return state
+
+    def lease_fallback(self):
+        """Expose fallback without waiting on the presentation worker."""
+        return {**self.fallback(), 'switching':False, 'error':'lease-unconfirmed', 'overlay_fallback':True}
 
     def notify(self, method, params=None):
         params = params or {}
         cleanup = feature_cleanup('presentation.embedded',method,params)
         if not cleanup and not self.available:return
-        try:self.service.call(method,params)
+        stopped = self.stopped
+        try:
+            if method == 'refresh':
+                self.service.call(method, params, cancel=CancellationSignal(stopped, call_cancelled.get()))
+            else:
+                self.service.call(method, params)
         except ServiceError as error:
             cancelled=call_cancelled.get()
             if error.code in ('SERVICE_UNAVAILABLE','PLUGIN_STOPPED','CANCELLED') and (
@@ -77,7 +88,9 @@ class EmbeddedClient:
         cancellation = CancellationSignal() if cleanup else CancellationSignal(stopped,call_cancelled.get())
         try:opened = self.service.call('operation.start',dict(action=action,**params),cancel=cancellation)
         except ServiceError as error:
-            if action == 'invalidate' and error.code in ('SERVICE_UNAVAILABLE','PLUGIN_STOPPED','CANCELLED'):return None
+            if (action == 'invalidate' and error.code in ('SERVICE_UNAVAILABLE','PLUGIN_STOPPED','CANCELLED')
+                    and not (params.get('restore',True) and self.fallback()['mode'] == 'embedded')):
+                return None
             raise
         finished = False
         try:

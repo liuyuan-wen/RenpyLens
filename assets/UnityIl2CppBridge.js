@@ -130,7 +130,7 @@ function startIl2CppBridge() {
     const objects = new Map(), textClasses = [];
     const zero = ptr(0);
     let api = null, loaded = false, hooked = false, error = "", inspecting = false;
-    let snapshotNeeded = true, nextSnapshot = 0, nextSweep = 0, stopped = false, canvases = 0;
+    let nextSnapshot = 0, nextSweep = 0, nextDirtySweep = 0, sweepDirty = true, stopped = false, canvases = 0;
     let raycastState = null;
     let presentation = null, presentationProbed = false, presentationReady = false;
     let visiblePresentationObjects = [];
@@ -376,14 +376,41 @@ function startIl2CppBridge() {
         const coords = api.unbox(value);
         return {x:coords.readFloat(),y:coords.add(4).readFloat()};
     }
-    function remember(object) {
-        if (object.isNull() || objects.has(String(object))) return;
-        objects.set(String(object), api.weak(object,0));
+    function remember(object, registry = objects) {
+        if (object.isNull()) return;
+        const key = String(object), previous = registry.get(key);
+        if (previous !== undefined) {
+            if (api.target(previous).equals(object)) return;
+            api.free(previous);
+        }
+        registry.set(key, api.weak(object,0));
+        sweepDirty = true;
     }
     function rememberText(object) {
         if (object.isNull()) return;
+        const previous = objects.get(String(object));
+        if (previous !== undefined && api.target(previous).equals(object)) return;
         const actual = api.objectClass(object);
         if (textClasses.some(type => api.assignable(type,actual))) remember(object);
+    }
+    function activate(args) {
+        if (inspecting || args[0].isNull()) return;
+        const object = args[0], actual = api.objectClass(object);
+        if ([utageEngine,utageChoice].some(type => !type.isNull() && api.assignable(type,actual)))
+            remember(object,utageObjects);
+        else rememberText(object);
+        sweepDirty = true;
+    }
+    function forget(args) {
+        const object = args[0], key = String(object);
+        for (const registry of [objects,utageObjects]) {
+            const handle = registry.get(key);
+            if (handle === undefined || !api.target(handle).equals(object)) continue;
+            api.free(handle);
+            registry.delete(key);
+            if (registry === objects) page.update(key,"","");
+            sweepDirty = true;
+        }
     }
     function hook(type, name, count, callback) {
         if (type.isNull()) return false;
@@ -408,14 +435,8 @@ function startIl2CppBridge() {
     }
     function snapshot() {
         for (const type of textClasses) for (const object of objectsOf(type)) remember(object);
-        for (const handle of utageObjects.values()) api.free(handle);
-        utageObjects.clear();
-        for (const type of [utageEngine, utageChoice]) {
-            for (const object of objectsOf(type)) {
-                if (!object.isNull()) utageObjects.set(String(object),api.weak(object,0));
-            }
-        }
-        snapshotNeeded = false;
+        for (const type of [utageEngine, utageChoice])
+            for (const object of objectsOf(type)) remember(object,utageObjects);
         nextSnapshot = Date.now() + 2000;
     }
     function componentField(object, owner, name) {
@@ -529,8 +550,12 @@ function startIl2CppBridge() {
     function readUtage() {
         if (utageEngine.isNull()) return {frame:null,writableWindow:false};
         if (utageReset) { story.reset(); previousForecast = null; utageReset = false; }
-        const live = [...utageObjects.values()].map(handle => api.target(handle)).filter(object =>
-            !object.isNull() && boolean(object,"get_isActiveAndEnabled"));
+        const live = [];
+        for (const [key,handle] of utageObjects) {
+            const object = api.target(handle);
+            if (object.isNull()) { api.free(handle); utageObjects.delete(key); }
+            else if (boolean(object,"get_isActiveAndEnabled")) live.push(object);
+        }
         const frames = [];
         let writableWindow = false;
         for (const engine of live) {
@@ -617,6 +642,8 @@ function startIl2CppBridge() {
             ? new NativeFunction(fontNamesBinding,"pointer",["pointer"],{exceptions:"propagate"}) : null;
         presentation = createUnityPresentation({
             api: {...api, release:api.free}, nullPtr:zero, method, call:invoke,
+            arrayObjects: array => Array.from({length:Number(api.arrayLength(array))},
+                (_,i) => array.add(api.arrayHeader()+i*Process.pointerSize).readPointer()),
             invoke: (object,name) => object.isNull() ? zero : call(object,name),
             invokeValue: (object,name) => invoke(method(api.objectClass(object),name,0),api.unbox(object)),
             firstArrayString: array => array.isNull() || !api.arrayLength(array) ? ""
@@ -644,14 +671,17 @@ function startIl2CppBridge() {
         return !object.isNull() && presentationTypes.some(type => api.assignable(type,api.objectClass(object)));
     }
     function sweep() {
-        if (stopped || inspecting || Date.now() < nextSweep) return;
-        inspecting = true; nextSweep = Date.now() + 100; canvases++;
+        const now = Date.now();
+        if (stopped || inspecting || (now < nextSweep && !presentation?.pending &&
+            (!sweepDirty || now < nextDirtySweep))) return;
+        inspecting = true; nextSweep = now + 250; nextDirtySweep = now + 32; canvases++;
         try {
             if (!presentationProbed) {
                 presentationProbed = true;
                 presentationTypes = setupPresentation();
             }
-            if (snapshotNeeded || Date.now() >= nextSnapshot) snapshot();
+            if (now >= nextSnapshot) snapshot();
+            sweepDirty = false;
             visiblePresentationObjects = [];
             storyWidgets = new Map();
             overlayRequired = false;
@@ -743,12 +773,17 @@ function startIl2CppBridge() {
             utageEngine = klass("Utage","Utage","AdvEngine");
             utageWindow = klass("Utage","Utage","AdvUguiMessageWindow");
             utageChoice = klass("Utage","Utage","AdvUguiSelection");
-            const dirty = () => { snapshotNeeded = true; nextSweep = 0; };
+            const dirty = () => { if (!inspecting) sweepDirty = true; };
             hook(klass("Utage","Utage","AdvPage"),"BeginPage",1,() => { utageEpoch++; dirty(); });
-            hook(klass("Utage","Utage","AdvMessageWindowManager"),"OnPageTextChange",1,() => { nextSweep = 0; });
-            hook(utageChoice,"Init",2,dirty);
-            hook(utageEngine,"LoadSaveData",1,() => { utageReset = true; dirty(); });
+            hook(klass("Utage","Utage","AdvMessageWindowManager"),"OnPageTextChange",1,dirty);
+            hook(utageChoice,"Init",2,activate);
+            hook(utageEngine,"LoadSaveData",1,args => { utageReset = true; activate(args); });
             hook(utageEngine,"EndScenario",0,dirty);
+            for (const type of [utageEngine,utageChoice]) {
+                hook(type,"OnEnable",0,activate);
+                hook(type,"OnDisable",0,dirty);
+                hook(type,"OnDestroy",0,forget);
+            }
             // Custom UI text renderers (for example a novel-text Graphic)
             // need the same live canvas contract as Text/TMP. Discover the
             // actual string property on Graphic subclasses, not game names.
@@ -772,12 +807,15 @@ function startIl2CppBridge() {
                     hook(type,setter,1,function(args) {
                         if (inspecting) return;
                         rememberText(args[0]);
+                        sweepDirty = true;
                         // Setters may clear and restore an unchanged label in
                         // one frame. Only a completed canvas snapshot defines
                         // visible text identity, not those private mutations.
                     });
                 hook(type,"OnPopulateMesh",1,function(args) { if (!inspecting) rememberText(args[0]); });
-                hook(type,"OnEnable",0,function(args) { if (!inspecting) rememberText(args[0]); });
+                hook(type,"OnEnable",0,activate);
+                hook(type,"OnDisable",0,dirty);
+                hook(type,"OnDestroy",0,forget);
             }
             const canvas = klass("UnityEngine.UIModule","UnityEngine","Canvas");
             const canvasHook = hook(canvas,"SendWillRenderCanvases",0,sweep);
@@ -794,7 +832,7 @@ function startIl2CppBridge() {
         },
         status() { return {loaded,hooked,error,objects:objects.size,visible:page.entries.size,
                             textTypes:textClasses.length,raycastReady:raycastState !== null,hooks:hooks.size,canvases}; },
-        snapshot() { snapshotNeeded = true; },
+        snapshot() { nextSnapshot = nextSweep = 0; },
         presentation(message) {
             if (!presentationReady) throw new Error("Unity IL2CPP presentation is unavailable");
             presentation.enqueue(message);

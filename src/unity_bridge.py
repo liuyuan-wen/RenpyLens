@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import mmap
+import json
 from pathlib import Path
 import re
 import struct
@@ -9,6 +10,7 @@ import sys
 
 from native_engines.frida_bridge import FridaBridge
 from settings_constraints import SETTING_CONSTRAINTS
+from fonts.unity_tmp import discover_tmp_bundles
 
 
 def _prefetch_limit(count):
@@ -45,7 +47,7 @@ def detect_unity(exe_path: str) -> tuple[Path, str] | None:
             asset = data / name
             if asset.is_file():
                 with asset.open("rb") as stream:
-                    match = re.search(rb"\b((?:20\d\d|[345])\.\d+\.\d+[abfp]\d+)\x00", stream.read(256))
+                    match = re.search(rb"\b((?:6000|20\d\d|[3456])\.\d+\.\d+[abfp]\d+)\x00", stream.read(256))
                 if match:
                     version = match[1].decode("ascii")
                     break
@@ -84,6 +86,16 @@ class UnityBridge(FridaBridge):
         super().__init__(session_id, source_path, receive)
         self._prefetch_count = _prefetch_limit(prefetch_count)
         self._presentation_page = None
+        self._unity_version = ''
+
+    def _detect_player(self, exe_path):
+        return detect_unity(exe_path)
+
+    def start(self, exe_path, *, arguments="", working_directory=None, attach=False, pid=None):
+        detected = self._detect_player(exe_path)
+        self._unity_version = detected[1] if detected else ''
+        return super().start(exe_path, arguments=arguments, working_directory=working_directory,
+                             attach=attach, pid=pid)
 
     @property
     def prefetch_count(self):
@@ -98,6 +110,8 @@ class UnityBridge(FridaBridge):
     def _source(self):
         dependencies = [self.source_path.with_name(name).read_text('utf-8') for name in self.script_dependencies]
         config = f'globalThis.RENPYLENS_UNITY_PREFETCH_LIMIT = {self._prefetch_count};'
+        config += '\nglobalThis.RENPYLENS_UNITY_TMP_BUNDLES = ' + json.dumps(
+            discover_tmp_bundles(self._unity_version), ensure_ascii=True) + ';'
         return '\n'.join((config, *dependencies, super()._source()))
 
     def _before_detach(self):

@@ -13,18 +13,19 @@ def activate(context, host):
     data = clients(context,settings.values['target_lang'])
     cache,library,details,media = (data[name] for name in ('cache','library','details','media'))
     context.defer(cache.close)
+    def invalidate_versions():
+        if context.runtime.selected.get('store.library') == 'renpylens.data.library':
+            host.components['data']['library'].invalidate_version_cache()
     workflow = LibraryService(cache=cache,library=library,details=details,media=media,
         session=SessionClient(context),translation=LiveClient(context),workbench=WorkbenchClient(context,cache),
-        overlay=OverlayClient(context),publish=host.publish or (lambda *_:None),state_lock=threading.RLock(),engines=EngineClient(context))
+        overlay=OverlayClient(context),publish=host.publish or (lambda *_:None),state_lock=threading.RLock(),
+        engines=EngineClient(context),invalidate_versions=invalidate_versions,
+        emit_progress=lambda value:context.emit('library.cleanup_progress', value))
     context.defer(workflow.close)
-    def selected(_):
-        game = workflow.session.state.target
-        if game:
-            from dataclasses import asdict
-            cache.set_game(game.exe_path,game_id=game.cache_id,register=False,preload=False)
-    context.subscribe('session.selected',selected)
+    context.subscribe('session.selected',lambda p:cache.bind_session(p['game_id']))
     settings.changed.connect(lambda fields:cache.set_target_language(settings.values['target_lang']) if 'target_lang' in fields else None)
     context.provide('library',{
+        'games.cleanup_status':lambda p:workflow.cleanup_status(p['cleanup_id']),
         'games.list':lambda p:cache.list_saved_games(with_targets=True),'games.library':lambda p:library.list(),
         'games.works':lambda p:details.list(),'games.details':lambda p:details.details(p['work_id'],p.get('game_id',''),refresh_content=p.get('refresh_content',True)),
         'games.statistics':lambda p:details.statistics(p['work_id'],p['game_id']),
@@ -36,7 +37,7 @@ def activate(context, host):
         'games.works.media':lambda p:details.media_list(p['work_id'],p['game_id']),
         'games.works.delete':lambda p:workflow.delete_library_work(p['work_id'],delete_translations=p['delete_translations'],
             delete_manual=p['delete_manual'],delete_characters=p.get('delete_characters',True),
-            uninstall=p['uninstall_hook'],remove_from_library=p['remove_from_library']),
+            uninstall=p['uninstall_hook'],remove_from_library=p['remove_from_library'],cleanup_id=p.get('cleanup_id','')),
         'games.add':lambda p:workflow.add_library_games(p['paths']),
         'games.scan_start':lambda p:workflow.start_library_scan(p['paths']),
         'games.scan_status':lambda p:workflow.library_scan_status(p['scan_id']),
@@ -58,7 +59,8 @@ def activate(context, host):
         'games.directory':lambda p:library.directory(p['game_id']),
         'games.delete':lambda p:workflow.delete_game(p['game_id'],delete_translations=p['delete_translations'],
             delete_manual=p['delete_manual'],delete_characters=p.get('delete_characters',True),
-            uninstall=p['uninstall_hook'],remove_from_library=p['remove_from_library']),
+            uninstall=p['uninstall_hook'],remove_from_library=p['remove_from_library'],cleanup_id=p.get('cleanup_id','')),
         'games.delete_all':lambda p:workflow.delete_all_games(delete_translations=p['delete_translations'],delete_manual=p['delete_manual'],
-            delete_characters=p.get('delete_characters',True),uninstall=p['uninstall_hook'],remove_from_library=p['remove_from_library'])})
+            delete_characters=p.get('delete_characters',True),uninstall=p['uninstall_hook'],remove_from_library=p['remove_from_library'],
+            cleanup_id=p.get('cleanup_id',''))})
     host.components['library_actions'] = workflow

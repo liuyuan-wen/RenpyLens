@@ -2,8 +2,8 @@ use serde_json::{json, Value};
 use std::{
     collections::{HashMap, VecDeque},
     sync::{
-        atomic::{AtomicU64, Ordering},
-        Arc, Mutex,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+        Arc, Mutex, OnceLock,
     },
     time::Duration,
 };
@@ -63,18 +63,131 @@ pub struct Host {
     client: Mutex<Option<Arc<Client>>>,
     failure: Mutex<Option<String>>,
     ready: Notify,
+    initial_state: Mutex<InitialState>,
+    initialized: Notify,
+    closing: Arc<AtomicBool>,
+    app: OnceLock<tauri::AppHandle>,
+    locale_sync: AsyncMutex<()>,
     requests: Mutex<HashMap<String, watch::Sender<bool>>>,
     early_cancellations: Mutex<VecDeque<String>>,
     child: Mutex<Option<tokio::process::Child>>,
     ocr_capture_visible: Mutex<Option<bool>>,
 }
+#[derive(Default)]
+enum InitialState {
+    #[default]
+    Pending,
+    Ready(Value),
+    Changed,
+}
+
 pub struct Client {
     writer: AsyncMutex<OwnedWriteHalf>,
     pending: AsyncMutex<HashMap<u64, oneshot::Sender<Result<Value, String>>>>,
     next: AtomicU64,
+    closing: Arc<AtomicBool>,
+}
+
+fn closes_core(method: &str) -> bool {
+    matches!(method, "shutdown" | "instance.prepare")
 }
 
 impl Host {
+    pub fn is_closing(&self) -> bool {
+        self.closing.load(Ordering::Acquire)
+    }
+
+    pub fn core_pid(&self) -> Option<u32> {
+        self.child.lock().unwrap().as_ref().and_then(|child|child.id())
+    }
+
+    pub async fn shutdown_and_wait(&self) -> Result<(),String> {
+        let deadline=tokio::time::Instant::now()+Duration::from_secs(25);
+        let reply=tokio::time::timeout_at(deadline,self.call("shutdown",json!({}))).await.map_err(|_|"Core shutdown timed out")??;
+        if reply["closed"]!=true {self.set_closing(false);return Err("Core rejected shutdown".into());}
+        let client=self.client.lock().unwrap().clone().ok_or("Core unavailable")?;
+        tokio::time::timeout_at(deadline,client.writer.lock()).await.map_err(|_|"Core writer busy")?
+            .shutdown().await.map_err(|e|e.to_string())?;
+        loop {
+            let exited={
+                let mut child=self.child.lock().unwrap();
+                match child.as_mut(){Some(child)=>child.try_wait().map_err(|e|e.to_string())?.is_some(),None=>true}
+            };
+            if exited{return Ok(());}
+            if tokio::time::Instant::now()>=deadline {return Err("Core process did not exit".into());}
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    }
+
+    fn set_closing(&self, active: bool) -> bool {
+        if self.closing.swap(active, Ordering::AcqRel) == active {
+            return false;
+        }
+        if active {
+            self.initialized.notify_waiters();
+        }
+        if let Some(app) = self.app.get() {
+            let event = json!({"method":"closing","params":{"active":active}});
+            for label in ["main", "workbench"] {
+                let _ = app.emit_to(label, "core-event", &event);
+            }
+        }
+        true
+    }
+
+    fn observe_event(&self, method: &str, params: &Value) {
+        match method {
+            "closing" => { self.set_closing(params["active"].as_bool().unwrap_or(true)); }
+            "ready" => {
+                *self.initial_state.lock().unwrap() = InitialState::Ready(params.clone());
+                self.initialized.notify_waiters();
+            }
+            "settings" | "game" | "games" | "game_status" | "game_connection"
+            | "texts" | "task" | "status" | "overlay" | "plugins.lifecycle" => {
+                let mut state = self.initial_state.lock().unwrap();
+                if matches!(*state, InitialState::Ready(_)) {
+                    *state = InitialState::Changed;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    async fn initial_snapshot(&self) -> Result<Option<Value>, String> {
+        let notified = self.initialized.notified();
+        if self.is_closing() {
+            return Err("Core is closing".into());
+        }
+        if matches!(*self.initial_state.lock().unwrap(), InitialState::Pending) {
+            tokio::time::timeout(Duration::from_secs(30), notified)
+                .await.map_err(|_| "Core startup timed out")?;
+        }
+        if self.is_closing() {
+            return Err("Core is closing".into());
+        }
+        if let Some(error) = self.failure.lock().unwrap().clone() {
+            return Err(error);
+        }
+        match &*self.initial_state.lock().unwrap() {
+            InitialState::Ready(state) => Ok(Some(state.clone())),
+            _ => Ok(None),
+        }
+    }
+
+    async fn request(&self, client: Arc<Client>, method: &str, params: Value, cancel: Option<watch::Receiver<bool>>) -> Result<Value, String> {
+        if method == "state.get" {
+            if let Some(snapshot) = self.initial_snapshot().await? {
+                return Ok(snapshot);
+            }
+        }
+        let close = closes_core(method) && self.set_closing(true);
+        let result = client.call(method, params, cancel).await;
+        if close && result.is_err() && self.failure.lock().unwrap().is_none() {
+            self.set_closing(false);
+        }
+        result
+    }
+
     pub async fn sync_capture(&self, status: Value) {
         let client = self.client.lock().unwrap().clone();
         if let Some(client) = client {
@@ -108,7 +221,11 @@ impl Host {
             .ok_or_else(|| "Core unavailable".to_owned())
     }
     pub async fn call(&self, method: &str, params: Value) -> Result<Value, String> {
-        self.client().await?.call(method, params, None).await
+        self.request(self.client().await?, method, params, None).await
+    }
+    pub async fn sync_plugin_events(&self, revision: u64, names: Vec<&str>) -> Result<(), String> {
+        self.call("__desktop.plugin_events", json!({"revision": revision, "names": names})).await?;
+        Ok(())
     }
     pub async fn call_cancellable(&self, method: &str, params: Value, request_id: String) -> Result<Value, String> {
         let (tx, mut cancel) = watch::channel(false);
@@ -127,7 +244,7 @@ impl Host {
                 result = self.client() => result?,
                 _ = cancel.changed() => return Err("Request cancelled".to_owned()),
             };
-            client.call(method, params, Some(cancel)).await
+            self.request(client, method, params, Some(cancel)).await
         }.await;
         self.requests.lock().unwrap().remove(&request_id);
         result
@@ -145,6 +262,8 @@ impl Host {
         *self.failure.lock().unwrap() = Some(error);
         self.client.lock().unwrap().take();
         self.ready.notify_waiters();
+        *self.initial_state.lock().unwrap() = InitialState::Changed;
+        self.initialized.notify_waiters();
     }
     pub fn terminate(&self) {
         if let Some(mut child) = self.child.lock().unwrap().take() {
@@ -160,6 +279,13 @@ impl Client {
             return Err("Message exceeds batch limit".into());
         }
         let mut writer = self.writer.lock().await;
+        if value["kind"] == "request" && self.closing.load(Ordering::Acquire)
+            && (matches!(value["method"].as_str(), Some("state.get" | "plugins.list"
+                | "locale.get" | "plugins.runtime" | "translation.providers"))
+                || value["method"] == "plugins.web_call" && value["params"]["method"] == "context.get")
+        {
+            return Err("Core is closing".into());
+        }
         writer
             .write_u32(data.len() as u32)
             .await
@@ -189,6 +315,7 @@ impl Client {
         // Writes are never replayed: timeout does not prove they did not commit.
         let seconds = match method {
             "diagnostics.snapshot" => 1,
+            "__desktop.plugin_events" | "__desktop.locale" => 5,
             "state.get" | "tasks.get" | "tasks.failures" | "games.statistics" |
             "games.works" | "games.list" | "texts.query" | "characters.list" => 30,
             "games.media.image" | "games.cover" => 75,
@@ -232,6 +359,85 @@ async fn receive(reader: &mut OwnedReadHalf) -> Result<Value, String> {
     serde_json::from_slice(&data).map_err(|e| e.to_string())
 }
 
+#[cfg(test)]
+mod state_rpc_tests {
+    use super::*;
+
+    #[test]
+    fn core_eof_worker() {
+        use std::io::{Read,Write};
+        let Ok(address)=std::env::var("RENPYLENS_TEST_CORE_EOF") else{return;};
+        let mut stream=std::net::TcpStream::connect(address).unwrap();
+        let mut length=[0;4];stream.read_exact(&mut length).unwrap();
+        let mut data=vec![0;u32::from_be_bytes(length) as usize];stream.read_exact(&mut data).unwrap();
+        let request:Value=serde_json::from_slice(&data).unwrap();assert_eq!(request["method"],"shutdown");
+        let reply=serde_json::to_vec(&json!({"kind":"response","id":request["id"],"result":{"closed":true}})).unwrap();
+        stream.write_all(&(reply.len() as u32).to_be_bytes()).unwrap();stream.write_all(&reply).unwrap();
+        let mut byte=[0];assert_eq!(stream.read(&mut byte).unwrap(),0);
+    }
+
+    #[tokio::test]
+    async fn shutdown_closes_write_half_and_waits_for_real_core_child() {
+        let listener=TcpListener::bind(("127.0.0.1",0)).await.unwrap();
+        let mut command=tokio::process::Command::new(std::env::current_exe().unwrap());
+        command.args(["--exact","runtime::state_rpc_tests::core_eof_worker"])
+            .env("RENPYLENS_TEST_CORE_EOF",listener.local_addr().unwrap().to_string());
+        #[cfg(windows)] command.creation_flags(0x08000000);
+        let child=command.spawn().unwrap();
+        let (socket,_)=listener.accept().await.unwrap();let(mut reader,writer)=socket.into_split();
+        let host=Host::default();
+        let client=Arc::new(Client{writer:AsyncMutex::new(writer),pending:AsyncMutex::new(HashMap::new()),next:AtomicU64::new(1),closing:host.closing.clone()});
+        *host.client.lock().unwrap()=Some(client.clone());*host.child.lock().unwrap()=Some(child);
+        let replies=tokio::spawn(async move {
+            let reply=receive(&mut reader).await.unwrap();
+            let pending=client.pending.lock().await.remove(&reply["id"].as_u64().unwrap()).unwrap();
+            pending.send(Ok(reply["result"].clone())).unwrap();
+        });
+        host.shutdown_and_wait().await.unwrap();replies.await.unwrap();
+        assert!(host.child.lock().unwrap().as_mut().unwrap().try_wait().unwrap().unwrap().success());
+    }
+
+    #[tokio::test]
+    async fn ready_supplies_state_and_closing_cancels_queued_reads_before_they_reach_core() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let (socket, peer) = tokio::join!(tokio::net::TcpStream::connect(address), listener.accept());
+        let mut peer = peer.unwrap().0;
+        let (_, writer) = socket.unwrap().into_split();
+        let host = Arc::new(Host::default());
+        let client = Arc::new(Client {
+            writer: AsyncMutex::new(writer),
+            pending: AsyncMutex::new(HashMap::new()),
+            next: AtomicU64::new(1),
+            closing: host.closing.clone(),
+        });
+        *host.client.lock().unwrap() = Some(client.clone());
+
+        let snapshot = json!({"settings":{"target_lang":"English"}});
+        host.observe_event("ready", &snapshot);
+        assert_eq!(host.call("state.get", json!({})).await.unwrap(), snapshot);
+
+        // Queue a read that will reach the writer only after the close intent.
+        host.observe_event("game", &Value::Null);
+        let writer = client.writer.lock().await;
+        let queued = tokio::spawn({
+            let host = host.clone();
+            async move { host.call("state.get", json!({})).await }
+        });
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while client.pending.lock().await.is_empty() {
+                tokio::task::yield_now().await;
+            }
+        }).await.unwrap();
+        host.observe_event("closing", &Value::Null);
+        drop(writer);
+        assert_eq!(queued.await.unwrap().unwrap_err(), "Core is closing");
+        assert_eq!(host.call("state.get", json!({})).await.unwrap_err(), "Core is closing");
+        assert_eq!(host.call("plugins.list", json!({})).await.unwrap_err(), "Core is closing");
+        assert!(tokio::time::timeout(Duration::from_millis(50), peer.read_u32()).await.is_err());
+    }
+}
+
 pub fn runtime_command() -> Result<std::process::Command, String> {
     #[cfg(debug_assertions)]
     let command = {
@@ -269,36 +475,76 @@ pub fn runtime_command() -> Result<std::process::Command, String> {
     Ok(command)
 }
 
-pub fn prepare_profile() -> Result<Option<std::path::PathBuf>, String> {
+pub fn prepare_profile(updates: &crate::updates::Updates) -> Result<Option<std::path::PathBuf>, String> {
     let mut command = runtime_command()?;
     // The packaged GUI runtime has no Python stdout on Windows.
     let reply = std::env::temp_dir().join(format!("renpylens-profile-{:032x}", rand::random::<u128>()));
     std::fs::OpenOptions::new().write(true).create_new(true).open(&reply)
         .map_err(|error| error.to_string())?;
     command.arg("--prepare-profile-interactive").arg(&reply).stdin(std::process::Stdio::null());
+    let cancel = reply.with_extension("cancel");
+    command.env("RENPYLENS_PROFILE_CANCEL_FILE", &cancel)
+        .stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         command.creation_flags(0x08000000);
     }
-    let output = command.output();
+    let result = (|| {
+    let started = std::time::Instant::now();
+    let mut child = command.spawn().map_err(|error| error.to_string())?;
+    let mut cancellation = None;
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) => {},
+            Err(error) => {
+                let _ = child.kill(); let _ = child.wait();
+                return Err(error.to_string());
+            }
+        }
+        if cancellation.is_none() && updates.profile_cancelled(started.elapsed()) {
+            cancellation = Some(std::time::Instant::now());
+            if std::fs::write(&cancel, b"cancel").is_err() {
+                let _ = child.kill();
+                break;
+            }
+        }
+        if cancellation.is_some_and(|when| when.elapsed() >= std::time::Duration::from_secs(4)) {
+            let _ = child.kill();
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let output = child.wait_with_output();
     let profile = std::fs::read_to_string(&reply);
-    let _ = std::fs::remove_file(&reply);
+    if cancellation.is_some() { return Ok(None); }
     let output = output.map_err(|error| error.to_string())?;
     if output.status.code() == Some(2) {
         return Ok(None);
     }
     if !output.status.success() {
-        return Err(format!("Profile migration failed: {}", String::from_utf8_lossy(&output.stderr)));
+        let diagnostic = std::fs::read_to_string(reply.with_extension("error")).unwrap_or_default();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let detail = if diagnostic.trim().is_empty() { stderr.trim() } else { diagnostic.trim() };
+        return Err(format!("Profile migration failed ({:?}): {}", output.status.code(),
+            if detail.is_empty() { "The profile runtime exited without a diagnostic. Check Windows Application events for RenpyLensRuntime.exe." } else { detail }));
     }
     let value = profile.map_err(|error| error.to_string())?;
     if value.is_empty() {
         return Err("The profile runtime did not return a data directory".into());
     }
     Ok(Some(std::path::PathBuf::from(value)))
+    })();
+    let _ = std::fs::remove_file(&reply);
+    let _ = std::fs::remove_file(reply.with_extension("error"));
+    let _ = std::fs::remove_file(&cancel);
+    result
 }
 
 pub async fn start(app: &tauri::AppHandle) -> Result<(), String> {
+    let _ = app.state::<Host>().app.set(app.clone());
+    let starting = std::time::Instant::now();
     let listener = TcpListener::bind(("127.0.0.1", 0))
         .await
         .map_err(|e| e.to_string())?;
@@ -328,6 +574,7 @@ pub async fn start(app: &tauri::AppHandle) -> Result<(), String> {
     #[cfg(windows)]
     command.creation_flags(0x08000000);
     let mut child = command.spawn().map_err(|e| e.to_string())?;
+    let spawned = std::time::Instant::now();
     if let Some(mut stderr) = child.stderr.take() {
         let handle = app.clone();
         tauri::async_runtime::spawn(async move {
@@ -384,10 +631,12 @@ pub async fn start(app: &tauri::AppHandle) -> Result<(), String> {
         app.state::<Host>().terminate();
         return Err("Core authentication or protocol mismatch".into());
     }
+    let authenticated = std::time::Instant::now();
     let client = Arc::new(Client {
         writer: AsyncMutex::new(writer),
         pending: AsyncMutex::new(HashMap::new()),
         next: AtomicU64::new(1),
+        closing: app.state::<Host>().closing.clone(),
     });
     *app.state::<Host>().client.lock().unwrap() = Some(client.clone());
     app.state::<Host>().ready.notify_waiters();
@@ -414,6 +663,14 @@ pub async fn start(app: &tauri::AppHandle) -> Result<(), String> {
                 }
             }
             Some("event") => {
+                let method = message["method"].as_str().unwrap_or("");
+                let host = app.state::<Host>();
+                host.observe_event(method, &message["params"]);
+                if method == "closing" { continue; }
+                if message["method"] == "plugins.event" {
+                    crate::windows::forward_plugin_event(app, &message);
+                    continue;
+                }
                 if message["method"] == "logs.ingest" {
                     if let Some(batch) = message["params"].as_array() {
                         for entry in batch {
@@ -429,14 +686,17 @@ pub async fn start(app: &tauri::AppHandle) -> Result<(), String> {
                     continue;
                 }
                 if message["method"] == "ready" {
+                    crate::updates::core_ready(app,&message["params"]);
                     app.state::<crate::logging::LogStore>()
                         .configure(&message["params"]["settings"]);
-                    app.state::<crate::logging::LogStore>().event(
-                        "INFO",
-                        "system",
-                        "core.ready",
-                        "Python core ready",
-                    );
+                    app.state::<crate::logging::LogStore>().record(json!({
+                        "level":"INFO", "module":"system", "event":"core.ready", "source":"host",
+                        "message":"Python core ready",
+                        "details":{"spawn_ms":(spawned-starting).as_millis(),
+                            "connect_ms":(authenticated-spawned).as_millis(),
+                            "initialize_ms":authenticated.elapsed().as_millis(),
+                            "duration_ms":starting.elapsed().as_millis()}
+                    }));
                     let status = app.state::<crate::logging::LogStore>().status();
                     client.send(json!({"kind":"event","method":"diagnostics.capture","params":status})).await?;
                 } else if message["method"] == "settings" {
@@ -457,7 +717,7 @@ pub async fn start(app: &tauri::AppHandle) -> Result<(), String> {
                 }
                 crate::tray::core_event(
                     app,
-                    message["method"].as_str().unwrap_or(""),
+                    method,
                     &message["params"],
                 );
                 let event = json!({"method":message["method"],"params":message["params"]});
@@ -466,11 +726,16 @@ pub async fn start(app: &tauri::AppHandle) -> Result<(), String> {
                         let _ = app.emit_to(label, "core-event", &event);
                     }
                 }
-                let handle = app.clone();
-                let event_message = message.clone();
-                tauri::async_runtime::spawn(async move {
-                    windows_events(&handle, &event_message).await;
-                });
+                if crate::updates::private_event(method) {continue;}
+                if host.is_closing() { continue; }
+                crate::windows::forward_event(app, &message);
+                let context_changed = crate::windows::observe_application_event(app, method, &message["params"]);
+                if context_changed || matches!(method, "plugins.lifecycle" | "settings") {
+                    let handle = app.clone();
+                    tauri::async_runtime::spawn(async move {
+                        windows_events(&handle, &message, context_changed).await;
+                    });
+                }
             }
             Some("request") => {
                 let handle = app.clone();
@@ -515,15 +780,25 @@ pub async fn start(app: &tauri::AppHandle) -> Result<(), String> {
     Ok(())
 }
 
-async fn windows_events(app: &tauri::AppHandle, message: &Value) {
-    crate::windows::forward_event(app, message);
+async fn windows_events(app: &tauri::AppHandle, message: &Value, context_changed: bool) {
+    if app.state::<Host>().is_closing() { return; }
     if message["method"] == "plugins.lifecycle" && message["params"]["state"] != "ready" {
         crate::windows::close_plugin_windows(app, message["params"]["plugin_id"].as_str());
     }
     if message["method"] == "settings" {
         if message["params"]["fields"].get("ui_language").is_some() {
-            if let Ok(locale) = app.state::<Host>().call("locale.get", json!({})).await {
-                crate::tray::core_event(app, "locale", &locale);
+            let host = app.state::<Host>();
+            let _sync = host.locale_sync.lock().await;
+            if !host.is_closing() {
+                if let Ok(locale) = host.call("__desktop.locale", json!({})).await {
+                    if !host.is_closing() {
+                        crate::tray::core_event(app, "locale", &locale);
+                        let event = json!({"method":"locale","params":locale});
+                        for label in ["main", "workbench"] {
+                            let _ = app.emit_to(label, "core-event", &event);
+                        }
+                    }
+                }
             }
         }
         if let Some(ids) = message["params"]["changed_plugins"].as_array() {
@@ -532,11 +807,8 @@ async fn windows_events(app: &tauri::AppHandle, message: &Value) {
             }
         }
     }
-    if message["method"] == "ready"
-        || message["method"] == "settings"
-        || message["method"] == "game"
-    {
-        crate::windows::sync_plugins(app).await;
+    if context_changed {
+        crate::windows::sync_plugin_context(app).await;
     }
 }
 

@@ -44,6 +44,18 @@ def reading_catalog(renpy):
     return None if steps is None else sorted((row for row in steps if row is not None), key=lambda row:row['id'])
 
 
+def current_identifier(renpy):
+    if getattr(getattr(renpy, 'warp', None), 'warping', False):
+        return None
+    getter = getattr(renpy, 'get_translation_identifier', None)
+    if getter is None:
+        getter = getattr(getattr(renpy, 'translation', None), 'get_translation_identifier', None)
+    if getter:
+        return getter()
+    context = getattr(getattr(renpy, 'game', None), 'context', None)
+    return getattr(context(), 'translate_identifier', None) if context else None
+
+
 class ReadingReporter(object):
     def __init__(self):
         self.revision = ''
@@ -66,13 +78,8 @@ class ReadingReporter(object):
         return rows
 
     def current(self, renpy):
-        getter = getattr(renpy, 'get_translation_identifier', None)
-        if getter is None:
-            getter = getattr(getattr(renpy, 'translation', None), 'get_translation_identifier', None)
-        identifier = getter() if getter else None
+        identifier = current_identifier(renpy)
         if identifier not in self.blocks or identifier in self.sent:
-            return None
-        if getattr(getattr(renpy, 'warp', None), 'warping', False):
             return None
         self.sent.add(identifier)
         return identifier

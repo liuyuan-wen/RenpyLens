@@ -1,6 +1,7 @@
 import React from "react";
 import { attachFrame } from "@renpylens/web-sdk/frame";
 import { ErrorState, Loading } from "@renpylens/ui";
+import { invoke } from "@tauri-apps/api/core";
 import { call, native, subscribe } from "../api";
 
 export function PluginFrame({ pluginId, pageId, registerSave, close, context }: {
@@ -29,22 +30,56 @@ export function PluginFrame({ pluginId, pageId, registerSave, close, context }: 
     };
   }, [pluginId, pageId, JSON.stringify(context)]);
   React.useEffect(() => {
-    if (!grant || !frame.current) return;
+    const element = frame.current;
+    if (!grant || !element) return;
     const watched = new Set<string>();
-    return attachFrame(frame.current, {
-      invoke: async (method, params) => {
-        const result = await call("plugins.web_call", {
+    let stopped = false;
+    let listening: Promise<unknown>;
+    let eventUpdates: Promise<unknown> = Promise.resolve();
+    const updateInterest = (action: "subscribe" | "unsubscribe" | "clear", name = "") => {
+      const update = eventUpdates.then(async () => {
+        if (stopped) throw new Error("Plugin page instance expired");
+        await listening;
+        if (stopped) throw new Error("Plugin page instance expired");
+        const previous = watched.has(name);
+        if (action === "clear") {
+          if (!watched.size) return;
+          watched.clear();
+        } else if (action === "subscribe") watched.add(name);
+        else watched.delete(name);
+        try {
+          return await invoke("window_action", {
+            action: "plugin_page_event", value: { instance: grant.instance, action, name },
+          });
+        } catch (error) {
+          if (action !== "clear") {
+            if (previous) watched.add(name);
+            else watched.delete(name);
+          }
+          throw error;
+        }
+      });
+      eventUpdates = update.catch(() => {});
+      return update;
+    };
+    const clearInterest = () => { void updateInterest("clear").catch(() => {}); };
+    element.addEventListener("load", clearInterest);
+    const detach = attachFrame(element, {
+      invoke: (method, params) => {
+        if (method === "events.subscribe" || method === "events.unsubscribe") {
+          if (typeof params.name !== "string") return Promise.reject(new Error("Event name missing"));
+          return updateInterest(method === "events.subscribe" ? "subscribe" : "unsubscribe", params.name);
+        }
+        return call("plugins.web_call", {
           plugin_id: pluginId, panel_id: pageId, instance: grant.instance, method, params,
         });
-        if (method === 'events.subscribe') watched.add(String(params.name));
-        return result;
       },
       registerSave: (handler) => actions.current.registerSave(handler),
       close: () => actions.current.close(),
       subscribe: (listener) => {
         let disposed = false;
         let off: (() => void) | undefined;
-        void subscribe((...[method, payload]) => {
+        listening = subscribe((...[method, payload]) => {
           if (method === 'plugin.task') {
             const task=payload.task;
             if(task.plugin_id===pluginId&&(!task.panel_id||task.panel_id===pageId))listener('plugin-event',{method:'task',params:task});
@@ -63,6 +98,11 @@ export function PluginFrame({ pluginId, pageId, registerSave, close, context }: 
         return () => { disposed = true; off?.(); };
       },
     });
+    return () => {
+      stopped = true;
+      element.removeEventListener("load", clearInterest);
+      detach();
+    };
   }, [grant, pluginId, pageId]);
   if (error) return <ErrorState message={error} />;
   if (!grant) return <Loading />;

@@ -1,11 +1,15 @@
 use crate::runtime::Host;
 use serde_json::{json, Value};
-use std::{collections::{HashMap, HashSet}, path::PathBuf, sync::Mutex, time::Duration};
+use std::{collections::{HashMap, HashSet}, path::PathBuf, sync::Mutex, time::{Duration, Instant}};
 use tauri::{
     http::{header, Response},
     Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
 };
-use tauri_plugin_global_shortcut::GlobalShortcutExt;
+
+pub fn webview_directory(app: &tauri::AppHandle) -> std::path::PathBuf {
+    app.state::<crate::ConfigDirectory>().0.join("webview")
+}
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut};
 
 #[derive(Clone)]
 struct PluginWindow {
@@ -16,6 +20,7 @@ struct PluginWindow {
     guard_close: bool,
     instance: String,
     events: HashSet<String>,
+    context: Option<Value>,
 }
 fn plugin_label(plugin_id: &str, panel_id: &str) -> String {
     // Manifest IDs may contain dots, which Tauri window labels reject. Encode
@@ -70,15 +75,107 @@ pub struct Windows {
     expected: Mutex<Option<String>>,
     plugins: Mutex<HashMap<String, PluginWindow>>,
     embedded: Mutex<HashMap<String, (String, PluginWindow)>>,
+    embedded_windows: Mutex<HashSet<String>>,
+    plugin_event_updates: tokio::sync::Mutex<()>,
+    plugin_event_sync: tokio::sync::Mutex<(u64, Option<HashSet<String>>)>,
     replacement: Mutex<Option<Vec<String>>>,
     location: Mutex<Value>,
     shortcuts: Mutex<HashMap<u32, String>>,
     shortcut_issues: Mutex<HashMap<String, Value>>,
-    shortcut_config: tokio::sync::Mutex<Option<Value>>,
+    shortcut_config: Mutex<ShortcutConfig>,
+    native_shortcuts: tokio::sync::Mutex<NativeShortcuts>,
     shortcut_capture: Mutex<Option<String>>,
     pressed_shortcuts: Mutex<HashSet<u32>>,
+    active_game: Mutex<Option<String>>,
+    plugin_context_sync: tokio::sync::Mutex<()>,
     transition: tokio::sync::Mutex<()>,
     saves: Mutex<HashMap<String, (String, tokio::sync::oneshot::Sender<bool>)>>,
+}
+
+async fn sync_plugin_events(app: &tauri::AppHandle) -> Result<(), String> {
+    let state = app.state::<Windows>();
+    let mut sent = state.plugin_event_sync.lock().await;
+    let topics: HashSet<String> = {
+        let plugins = state.plugins.lock().unwrap();
+        let embedded = state.embedded.lock().unwrap();
+        plugins.values().chain(embedded.values().map(|(_, binding)| binding))
+            .flat_map(|binding| binding.events.iter().cloned()).collect()
+    };
+    if sent.1.as_ref() == Some(&topics) || (sent.0 == 0 && topics.is_empty()) {
+        return Ok(());
+    }
+    sent.0 += 1;
+    sent.1 = None;
+    let mut names: Vec<_> = topics.iter().map(String::as_str).collect();
+    names.sort_unstable();
+    app.state::<Host>().sync_plugin_events(sent.0, names).await?;
+    sent.1 = Some(topics);
+    Ok(())
+}
+
+fn release_plugin_pages(app: &tauri::AppHandle, instances: Vec<String>) {
+    if instances.is_empty() { return; }
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let _ = sync_plugin_events(&app).await;
+        for instance in instances {
+            let _ = app.state::<Host>().call("plugins.page_close", json!({"instance": instance})).await;
+        }
+    });
+}
+
+fn track_embedded_window(app: &tauri::AppHandle, window: &WebviewWindow) {
+    let label = window.label().to_owned();
+    if !app.state::<Windows>().embedded_windows.lock().unwrap().insert(label.clone()) {
+        return;
+    }
+    let app = app.clone();
+    window.on_window_event(move |event| {
+        if matches!(event, tauri::WindowEvent::Destroyed) {
+            let state = app.state::<Windows>();
+            state.embedded_windows.lock().unwrap().remove(&label);
+            let mut instances = Vec::new();
+            state.embedded.lock().unwrap().retain(|instance, (owner, _)| {
+                if owner != &label { return true; }
+                instances.push(instance.clone());
+                false
+            });
+            release_plugin_pages(&app, instances);
+        }
+    });
+}
+
+async fn embedded_event_interest(
+    app: &tauri::AppHandle, label: &str, value: &Value,
+) -> Result<Value, String> {
+    let instance = value["instance"].as_str().ok_or("Page instance missing")?;
+    let action = value["action"].as_str().ok_or("Event action missing")?;
+    let name = value["name"].as_str().unwrap_or("");
+    let state = app.state::<Windows>();
+    let _update = state.plugin_event_updates.lock().await;
+    let mut result = Value::Null;
+    if action == "subscribe" {
+        let binding = state.embedded.lock().unwrap().get(instance)
+            .filter(|(owner, _)| owner == label).map(|(_, binding)| binding.clone())
+            .ok_or("Plugin page instance expired")?;
+        result = app.state::<Host>().call("plugins.web_call", json!({
+            "plugin_id": binding.plugin_id, "panel_id": binding.panel_id, "instance": instance,
+            "method": "events.subscribe", "params": {"name": name}
+        })).await?;
+    }
+    {
+        let mut pages = state.embedded.lock().unwrap();
+        let (_, binding) = pages.get_mut(instance).filter(|(owner, _)| owner == label)
+            .ok_or("Plugin page instance expired")?;
+        match action {
+            "subscribe" => { binding.events.insert(name.into()); }
+            "unsubscribe" => { binding.events.remove(name); }
+            "clear" => binding.events.clear(),
+            _ => return Err("Unknown event action".into()),
+        }
+    }
+    sync_plugin_events(app).await?;
+    Ok(result)
 }
 
 pub async fn prepare_plugin(app: &tauri::AppHandle, plugin_id: &str) -> Result<Value, String> {
@@ -169,6 +266,13 @@ pub async fn action(
     value: Value,
 ) -> Result<Value, String> {
     match action {
+        "update_save" => {
+            if window.label() != "main" { return Err("Main desktop window required".into()); }
+            return prepare_plugin(app, "").await;
+        }
+        "update_boot_ready" => {
+            return crate::updates::boot_ready(app,window.label());
+        }
         "plugin_save_result" => return save_result(app, window, &value),
         "plugin_page" => {
             let plugin_id = value["plugin_id"].as_str().ok_or("Plugin ID missing")?;
@@ -184,31 +288,43 @@ pub async fn action(
             };
             let entry = grant["entry"].as_str().ok_or("Plugin entry missing")?;
             let binding = PluginWindow { plugin_id:plugin_id.into(), panel_id:panel_id.into(),
-                root, capabilities:vec![], guard_close:false, instance:instance.into(),events:HashSet::new() };
+                root, capabilities:vec![], guard_close:false, instance:instance.into(),events:HashSet::new(),
+                context: None };
             app.state::<Windows>().embedded.lock().unwrap().insert(instance.into(),(window.label().into(),binding));
+            track_embedded_window(app, window);
             let base = if cfg!(windows) { "http://rl-plugin.localhost" } else { "rl-plugin://localhost" };
             return Ok(json!({"instance":instance,"url":format!("{base}/{instance}/{plugin_id}/{panel_id}/{entry}")}));
         }
         "plugin_page_close" => {
             let instance = value.as_str().ok_or("Page instance missing")?;
-            let owned = app.state::<Windows>().embedded.lock().unwrap().get(instance)
-                .is_some_and(|(owner,_)| owner == window.label());
+            let owned = {
+                let state = app.state::<Windows>();
+                let mut pages = state.embedded.lock().unwrap();
+                if pages.get(instance).is_some_and(|(owner,_)| owner == window.label()) {
+                    pages.remove(instance);
+                    true
+                } else {
+                    false
+                }
+            };
             if owned {
-                app.state::<Windows>().embedded.lock().unwrap().remove(instance);
+                let _ = sync_plugin_events(app).await;
                 app.state::<Host>().call("plugins.page_close",json!({"instance":instance})).await?;
             }
         }
+        "plugin_page_event" => return embedded_event_interest(app, window.label(), &value).await,
         "shortcut_status" => return Ok(json!(app.state::<Windows>().shortcut_issues.lock().unwrap().clone())),
+        "shortcut_retry" => sync_shortcuts(app, true).await,
         "shortcut_capture" => {
             if value == true {
                 let state = app.state::<Windows>();
-                let mut previous = state.shortcut_config.lock().await;
+                let mut native = state.native_shortcuts.lock().await;
                 if !window.is_focused().map_err(|e| e.to_string())? { return Ok(Value::Null); }
                 app.global_shortcut().unregister_all().map_err(|e| e.to_string())?;
                 state.shortcuts.lock().unwrap().clear();
                 state.pressed_shortcuts.lock().unwrap().clear();
                 *state.shortcut_capture.lock().unwrap() = Some(window.label().into());
-                *previous = None;
+                *native = NativeShortcuts::default();
             } else {
                 release_shortcut_capture(app, window.label()).await;
             }
@@ -363,7 +479,7 @@ pub async fn action(
                 "workbench",
                 WebviewUrl::App("index.html?window=workbench".into()),
             )
-            .data_directory(app.state::<crate::ConfigDirectory>().0.join("webview"))
+            .data_directory(webview_directory(app))
             .title("RenpyLens 路 Workbench")
             .inner_size(
                 settings["values"]["workbench_width"]
@@ -378,9 +494,12 @@ pub async fn action(
             .min_inner_size(860.0, 580.0)
             .decorations(false)
             .build();
-            if let Err(error) = created {
-                state.expected.lock().unwrap().take();
-                return Err(error.to_string());
+            match created {
+                Ok(window) => watch_shortcut_focus(&window),
+                Err(error) => {
+                    state.expected.lock().unwrap().take();
+                    return Err(error.to_string());
+                }
             }
             if tokio::time::timeout(Duration::from_secs(15), ready)
                 .await
@@ -529,7 +648,7 @@ pub async fn open_plugin(
         return Ok(());
     }
     let mut request=json!({"plugin_id":plugin_id,"page_id":panel_id});
-    if let Some(scope)=context { request["context"]=scope; }
+    if let Some(scope)=&context { request["context"]=scope.clone(); }
     let grant = app.state::<Host>().call("plugins.page_open",request).await?;
     let binding = PluginWindow {
         guard_close: false,
@@ -538,6 +657,7 @@ pub async fn open_plugin(
         root,
         instance: grant["instance"].as_str().ok_or("Page instance missing")?.into(),
         events: HashSet::new(),
+        context,
         capabilities: panel["capabilities"]
             .as_array()
             .map(|rows| {
@@ -554,15 +674,29 @@ pub async fn open_plugin(
         .insert(label.clone(), binding.clone());
     let url = format!("rl-plugin://localhost/{}/{}/{}", plugin_id, panel_id, entry);
     let title = panel["name"].as_str().unwrap_or("RenpyLens Plugin");
+    let navigation_instance = binding.instance.clone();
     let created = WebviewWindowBuilder::new(
         app,
         &label,
         WebviewUrl::CustomProtocol(url.parse().map_err(|_| "Invalid plugin URL")?),
     )
-    .data_directory(app.state::<crate::ConfigDirectory>().0.join("webview"))
+    .data_directory(webview_directory(app))
     .title(title)
     .inner_size(760.0, 580.0)
     .min_inner_size(480.0, 360.0)
+    .on_page_load(move |window, payload| {
+        if payload.event() != tauri::webview::PageLoadEvent::Started { return; }
+        let app = window.app_handle().clone();
+        let state = app.state::<Windows>();
+        let mut bindings = state.plugins.lock().unwrap();
+        if let Some(current) = bindings.get_mut(window.label()) {
+            if current.instance == navigation_instance && !current.events.is_empty() {
+                current.events.clear();
+                drop(bindings);
+                tauri::async_runtime::spawn(async move { let _ = sync_plugin_events(&app).await; });
+            }
+        }
+    })
     .build();
     let window = match created {
         Ok(window) => window,
@@ -572,16 +706,22 @@ pub async fn open_plugin(
             return Err(error.to_string());
         }
     };
+    watch_shortcut_focus(&window);
     let handle = app.clone();
     let closing_label = label.clone();
+    let closing_instance = binding.instance;
     window.on_window_event(move |event| {
         if let tauri::WindowEvent::Destroyed = event {
-            let binding = handle.state::<Windows>().plugins.lock().unwrap().remove(&closing_label);
+            let state = handle.state::<Windows>();
+            let mut bindings = state.plugins.lock().unwrap();
+            let binding = if bindings.get(&closing_label).is_some_and(|binding| binding.instance == closing_instance) {
+                bindings.remove(&closing_label)
+            } else {
+                None
+            };
+            drop(bindings);
             if let Some(binding) = binding {
-                let app = handle.clone();
-                tauri::async_runtime::spawn(async move {
-                    let _ = app.state::<Host>().call("plugins.page_close",json!({"instance":binding.instance})).await;
-                });
+                release_plugin_pages(&handle, vec![binding.instance]);
             }
         }
         if let tauri::WindowEvent::CloseRequested { api, .. } = event {
@@ -644,141 +784,266 @@ pub async fn plugin_call(
         "changes.preview" => "changes.preview",
         "changes.commit" => "changes.write",
         "services.call" | "services.open" | "services.cancel" => "services.call",
-        "events.subscribe" => "events.subscribe",
+        "events.subscribe" | "events.unsubscribe" => "events.subscribe",
         _ => return Err("Unknown plugin operation".into()),
     };
     if !binding.capabilities.iter().any(|value| value == capability) {
         app.state::<crate::logging::LogStore>().record(json!({"level":"DEBUG","module":"plugins","source":"host","event":"plugin.capability_denied","details":{"plugin_id":binding.plugin_id,"panel_id":binding.panel_id,"capability":capability,"method":method}}));
         return Err("Plugin did not declare this capability".into());
     }
-    let result = app.state::<Host>().call("plugins.web_call",json!({"plugin_id":binding.plugin_id,"panel_id":binding.panel_id,"instance":binding.instance,"method":method,"params":params})).await?;
-    if method == "events.subscribe" {
+    if matches!(method.as_str(), "events.subscribe" | "events.unsubscribe") {
         let state = app.state::<Windows>();
-        let mut windows = state.plugins.lock().unwrap();
-        let current = windows.get_mut(window.label()).ok_or("Plugin page instance expired")?;
-        if current.instance != binding.instance { return Err("Plugin page instance expired".into()); }
-        current.events.insert(params["name"].as_str().ok_or("Event name missing")?.into());
+        let _update = state.plugin_event_updates.lock().await;
+        let name = params["name"].as_str().ok_or("Event name missing")?;
+        let result = if method == "events.unsubscribe" { Value::Null } else {
+            app.state::<Host>().call("plugins.web_call",json!({"plugin_id":binding.plugin_id,"panel_id":binding.panel_id,"instance":binding.instance,"method":method,"params":params})).await?
+        };
+        {
+            let mut windows = state.plugins.lock().unwrap();
+            let current = windows.get_mut(window.label()).ok_or("Plugin page instance expired")?;
+            if current.instance != binding.instance { return Err("Plugin page instance expired".into()); }
+            if method == "events.subscribe" { current.events.insert(name.into()); }
+            else { current.events.remove(name); }
+        }
+        sync_plugin_events(app).await?;
+        return Ok(result);
     }
-    Ok(result)
+    app.state::<Host>().call("plugins.web_call",json!({"plugin_id":binding.plugin_id,"panel_id":binding.panel_id,"instance":binding.instance,"method":method,"params":params})).await
 }
 
 pub fn close_plugin_windows(app: &tauri::AppHandle, plugin_id: Option<&str>) {
-    app.state::<Windows>().embedded.lock().unwrap()
-        .retain(|_, (_, binding)| plugin_id.is_some_and(|id| id != binding.plugin_id));
-    let labels: Vec<_> = app
-        .state::<Windows>()
-        .plugins
-        .lock()
-        .unwrap()
-        .iter()
-        .filter(|(_, binding)| plugin_id.is_none() || Some(binding.plugin_id.as_str()) == plugin_id)
-        .map(|(label, _)| label.clone())
-        .collect();
+    let state = app.state::<Windows>();
+    let mut instances = Vec::new();
+    state.embedded.lock().unwrap().retain(|instance, (_, binding)| {
+        if plugin_id.is_some_and(|id| id != binding.plugin_id) { return true; }
+        instances.push(instance.clone());
+        false
+    });
+    let mut labels = Vec::new();
+    state.plugins.lock().unwrap().retain(|label, binding| {
+        if plugin_id.is_some_and(|id| id != binding.plugin_id) { return true; }
+        labels.push(label.clone());
+        instances.push(binding.instance.clone());
+        false
+    });
     for label in labels {
         if let Some(window) = app.get_webview_window(&label) {
             let _ = window.destroy();
         }
-        app.state::<Windows>()
-            .plugins
-            .lock()
-            .unwrap()
-            .remove(&label);
+    }
+    release_plugin_pages(app, instances);
+}
+
+#[derive(Default)]
+struct ShortcutConfig {
+    actions: Vec<String>,
+    bindings: Value,
+    revision: u64,
+}
+
+impl ShortcutConfig {
+    fn from_ready(state: &Value) -> Self {
+        let actions = state["shortcut_actions"].as_array().into_iter().flatten()
+            .filter(|row| row["scope"] == "native" && state["capabilities"]["wayland"] != true)
+            .filter_map(|row| row["id"].as_str().map(str::to_owned))
+            .collect();
+        Self { actions, bindings: state["settings"]["shortcuts"].clone(), revision: 0 }
+    }
+
+    fn desired(&self) -> HashMap<String, String> {
+        self.actions.iter().filter_map(|action| {
+            self.bindings[action].as_str().filter(|binding| !binding.is_empty())
+                .map(|binding| (action.clone(), binding.to_owned()))
+        }).collect()
     }
 }
 
-pub async fn sync_plugins(app: &tauri::AppHandle) {
-    // Settings broadcasts can overlap. Serialize the read and registration so
-    // an older snapshot cannot replace newer shortcuts or register them twice.
-    let windows = app.state::<Windows>();
-    let mut previous = windows.shortcut_config.lock().await;
-    let Ok(state) = app.state::<Host>().call("state.get", json!({})).await else {
-        return;
-    };
-    let config = json!([
-        state["settings"]["shortcuts"],
-        state["shortcut_actions"],
-        state["capabilities"]["wayland"],
-        windows.shortcut_capture.lock().unwrap().is_some()
-    ]);
-    if previous.as_ref() != Some(&config) {
-        *previous = Some(config);
-        let mut issues = HashMap::new();
-        let actions = state["shortcut_actions"].as_array().cloned().unwrap_or_default();
-        let cleared = app.global_shortcut().unregister_all();
-        if let Err(error) = &cleared {
-            app.state::<crate::logging::LogStore>().event(
-                "WARNING",
-                "desktop",
-                "shortcut.failed",
-                &error.to_string(),
-            );
-            for definition in actions.iter().filter(|item| item["scope"] == "native") {
-                let Some(action) = definition["id"].as_str() else { continue; };
-                if let Some(binding) = state["settings"]["shortcuts"][action].as_str().filter(|value| !value.is_empty()) {
-                    issues.insert(action.to_owned(), json!({"binding":binding,"kind":"unavailable"}));
-                }
+#[derive(Default)]
+struct NativeShortcuts {
+    registered: HashMap<String, (String, Shortcut)>,
+    failed: HashMap<String, (Value, Instant)>,
+}
+
+impl NativeShortcuts {
+    fn reconcile(
+        &mut self,
+        desired: &HashMap<String, String>,
+        retry: bool,
+        now: Instant,
+        mut register: impl FnMut(&str, &str) -> Result<Shortcut, String>,
+        mut unregister: impl FnMut(&str, Shortcut) -> bool,
+    ) {
+        self.failed.retain(|action, (issue, _)| {
+            desired.get(action).is_some_and(|binding| issue["binding"] == binding.as_str())
+        });
+        // A focus event retries missing bindings. Settings changes first release
+        // only chords whose desired binding has changed.
+        if !retry {
+            self.registered.retain(|action, (binding, key)| {
+                desired.get(action) == Some(binding) || !unregister(action, *key)
+            });
+        }
+        for (action, binding) in desired {
+            if self.registered.contains_key(action) {
+                continue;
             }
-        } else {
-            windows.shortcuts.lock().unwrap().clear();
-            windows.pressed_shortcuts.lock().unwrap().clear();
-            for definition in actions.iter().filter(|item| item["scope"] == "native") {
-                if windows.shortcut_capture.lock().unwrap().is_some() { break; }
-                let Some(action) = definition["id"].as_str() else { continue; };
-                let shortcut = state["settings"]["shortcuts"][action]
-                    .as_str()
-                    .unwrap_or("")
-                    .to_owned();
-                let binding = shortcut.clone();
-                #[cfg(target_os = "macos")]
-                let shortcut = shortcut
-                    .split('+')
-                    .map(|part| match part {
-                        "Ctrl" => "Super",
-                        "Meta" => "Ctrl",
-                        other => other,
-                    })
-                    .collect::<Vec<_>>()
-                    .join("+");
-                if shortcut.is_empty() || state["capabilities"]["wayland"] == true {
-                    continue;
+            match self.failed.get(action) {
+                Some((_, last)) if !retry || now.duration_since(*last) < Duration::from_secs(2) => continue,
+                None if retry => continue,
+                _ => {}
+            }
+            match register(action, binding) {
+                Ok(key) => {
+                    self.registered.insert(action.clone(), (binding.clone(), key));
+                    self.failed.remove(action);
                 }
-                let shortcut = native_chord(&shortcut);
-                let result = shortcut
-                    .parse::<tauri_plugin_global_shortcut::Shortcut>()
-                    .map_err(|e| e.to_string())
-                    .and_then(|key| {
-                        app.global_shortcut()
-                            .register(key)
-                            .map_err(|e| e.to_string())?;
-                        app.state::<Windows>()
-                            .shortcuts
-                            .lock()
-                            .unwrap()
-                            .insert(key.id(), action.into());
-                        Ok(())
-                    });
-                if let Err(error) = result {
-                    app.state::<crate::logging::LogStore>().record(json!({
-                        "level":"WARNING", "module":"desktop", "source":"host",
-                        "event":"shortcut.failed", "message":error,
-                        "details":{"action":action,"binding":binding}
-                    }));
-                    issues.insert(action.to_owned(), shortcut_issue(&binding, &error));
+                Err(error) => {
+                    self.failed.insert(action.clone(), (shortcut_issue(binding, &error), now));
                 }
             }
         }
-        *windows.shortcut_issues.lock().unwrap() = issues.clone();
+    }
+}
+
+fn watch_shortcut_focus(window: &WebviewWindow) {
+    let app = window.app_handle().clone();
+    window.on_window_event(move |event| {
+        if matches!(event, tauri::WindowEvent::Focused(true)) {
+            let app = app.clone();
+            tauri::async_runtime::spawn(async move { sync_shortcuts(&app, true).await; });
+        }
+    });
+}
+
+async fn sync_shortcuts(app: &tauri::AppHandle, retry: bool) {
+    let windows = app.state::<Windows>();
+    let mut native = windows.native_shortcuts.lock().await;
+    if app.state::<Host>().is_closing() || windows.shortcut_capture.lock().unwrap().is_some() {
+        return;
+    }
+    let desired = windows.shortcut_config.lock().unwrap().desired();
+    native.reconcile(&desired, retry, Instant::now(), |action, binding| {
+        #[cfg(target_os = "macos")]
+        let portable = binding.split('+').map(|part| match part {
+            "Ctrl" => "Super",
+            "Meta" => "Ctrl",
+            other => other,
+        }).collect::<Vec<_>>().join("+");
+        #[cfg(not(target_os = "macos"))]
+        let portable = binding;
+        let result = native_chord(&portable).parse::<Shortcut>().map_err(|error| error.to_string())
+            .and_then(|key| {
+                app.global_shortcut().register(key).map_err(|error| error.to_string())?;
+                windows.shortcuts.lock().unwrap().insert(key.id(), action.into());
+                Ok(key)
+            });
+        if let Err(error) = &result {
+            app.state::<crate::logging::LogStore>().record(json!({
+                "level":"WARNING", "module":"desktop", "source":"host",
+                "event":"shortcut.failed", "message":error,
+                "details":{"action":action,"binding":binding}
+            }));
+        }
+        result
+    }, |action, key| {
+        if let Err(error) = app.global_shortcut().unregister(key) {
+            app.state::<crate::logging::LogStore>().record(json!({
+                "level":"WARNING", "module":"desktop", "source":"host",
+                "event":"shortcut.failed", "message":error.to_string(), "details":{"action":action}
+            }));
+            return false;
+        }
+        windows.shortcuts.lock().unwrap().remove(&key.id());
+        windows.pressed_shortcuts.lock().unwrap().remove(&key.id());
+        true
+    });
+    let issues: HashMap<_, _> = native.failed.iter().map(|(action, (issue, _))|
+        (action.clone(), issue.clone())).collect();
+    let mut previous = windows.shortcut_issues.lock().unwrap();
+    if *previous != issues {
+        *previous = issues.clone();
+        drop(previous);
         for label in ["main", "workbench"] {
             let _ = app.emit_to(label, "core-event", json!({"method":"shortcut_status","params":issues}));
         }
     }
-    drop(previous);
-    let bindings=app.state::<Windows>().plugins.lock().unwrap().clone();
-    for (label,binding) in bindings {
+}
+
+pub fn observe_application_event(app: &tauri::AppHandle, method: &str, params: &Value) -> bool {
+    if app.state::<Host>().is_closing() {
+        return false;
+    }
+    let windows = app.state::<Windows>();
+    let mut context_changed = false;
+    let shortcuts_changed = match method {
+        "ready" => {
+            *windows.shortcut_config.lock().unwrap() = ShortcutConfig::from_ready(params);
+            *windows.active_game.lock().unwrap() = params["game"]["cache_id"].as_str().map(str::to_owned);
+            if let Some(window) = app.get_webview_window("main") {
+                watch_shortcut_focus(&window);
+            }
+            let bindings = windows.plugins.lock().unwrap().clone();
+            for (label, binding) in bindings {
+                let mut scope = params["scope"].clone();
+                if let (Some(scope), Some(captured)) = (scope.as_object_mut(), binding.context.as_ref().and_then(Value::as_object)) {
+                    scope.extend(captured.clone());
+                }
+                let _ = app.emit_to(&label, "plugin-context", json!({
+                    "plugin_id": binding.plugin_id, "theme": params["settings"]["ui_theme"],
+                    "locale": params["locale"], "scope": scope
+                }));
+            }
+            true
+        }
+        "settings" => {
+            let fields = &params["fields"];
+            context_changed = ["ui_theme", "ui_language", "target_lang"].iter()
+                .any(|field| fields.get(*field).is_some());
+            let mut shortcuts = windows.shortcut_config.lock().unwrap();
+            if let Some(bindings) = fields.get("shortcuts") {
+                let revision = params["revision"].as_u64().unwrap_or(0);
+                if revision >= shortcuts.revision {
+                    shortcuts.revision = revision;
+                    shortcuts.bindings = bindings.clone();
+                    true
+                } else { false }
+            } else { false }
+        }
+        "game" => {
+            let mut previous = windows.active_game.lock().unwrap();
+            let game = params["cache_id"].as_str();
+            context_changed = previous.as_deref() != game;
+            if context_changed {
+                *previous = game.map(str::to_owned);
+            }
+            false
+        }
+        _ => false,
+    };
+    if shortcuts_changed {
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move { sync_shortcuts(&app, false).await; });
+    }
+    context_changed
+}
+
+pub async fn sync_plugin_context(app: &tauri::AppHandle) {
+    let windows = app.state::<Windows>();
+    let _sync = windows.plugin_context_sync.lock().await;
+    let bindings = windows.plugins.lock().unwrap().clone();
+    for (label, binding) in bindings {
+        let host = app.state::<Host>();
+        if host.is_closing() { return; }
         if let Some(window) = app.get_webview_window(&label) {
-            if let Ok(context)=app.state::<Host>().call("plugins.web_call",json!({"plugin_id":binding.plugin_id,
-                "panel_id":binding.panel_id,"instance":binding.instance,"method":"context.get","params":{}})).await {
-                let _=window.emit("plugin-context",context);
+            if let Ok(context) = host.call("plugins.web_call", json!({
+                "plugin_id":binding.plugin_id, "panel_id":binding.panel_id, "instance":binding.instance,
+                "method":"context.get", "params":{}
+            })).await {
+                if !host.is_closing() && windows.plugins.lock().unwrap().get(&label)
+                    .is_some_and(|current| current.instance == binding.instance)
+                {
+                    let _ = window.emit("plugin-context", context);
+                }
             }
         }
     }
@@ -807,7 +1072,9 @@ fn native_chord(value: &str) -> String {
 
 #[cfg(test)]
 mod shortcut_tests {
-    use super::{native_chord, shortcut_issue};
+    use super::{native_chord, shortcut_issue, NativeShortcuts, ShortcutConfig};
+    use serde_json::json;
+    use std::time::{Duration, Instant};
     use tauri_plugin_global_shortcut::Shortcut;
 
     #[test]
@@ -829,18 +1096,52 @@ mod shortcut_tests {
         assert_eq!(issue, serde_json::json!({"binding":"Ctrl+Alt+O","kind":"conflict"}));
         assert_eq!(shortcut_issue("F8", "permission denied")["kind"], "unavailable");
     }
+
+    #[test]
+    fn focus_retries_only_the_failed_chord_after_its_cooldown() {
+        let config = ShortcutConfig::from_ready(&json!({
+            "settings":{"shortcuts":{"toggle_overlay":"Ctrl+Q","ocr":"Ctrl+Alt+R","local":"F8"}},
+            "shortcut_actions":[{"id":"toggle_overlay","scope":"native"},{"id":"ocr","scope":"native"},
+                                {"id":"local","scope":"application"}],
+            "capabilities":{"wayland":false}
+        }));
+        let desired = config.desired();
+        let mut bindings = NativeShortcuts::default();
+        let now = Instant::now();
+        let mut registered = Vec::new();
+        let no_unregister = |_: &str, _: Shortcut| panic!("an unchanged chord was unregistered");
+        bindings.reconcile(&desired, false, now, |action, chord| {
+            registered.push(action.to_owned());
+            if action == "toggle_overlay" { Err("HotKey already registered: Ctrl+Q".into()) }
+            else { Ok(chord.parse().unwrap()) }
+        }, no_unregister);
+        registered.sort();
+        assert_eq!(registered, ["ocr", "toggle_overlay"]);
+        let ocr = bindings.registered["ocr"].1.id();
+        assert_eq!(bindings.failed["toggle_overlay"].0, json!({"binding":"Ctrl+Q","kind":"conflict"}));
+
+        bindings.reconcile(&desired, true, now + Duration::from_secs(1),
+            |_, _| panic!("retried before cooldown"), no_unregister);
+        registered.clear();
+        bindings.reconcile(&desired, true, now + Duration::from_secs(2), |action, chord| {
+            registered.push(action.to_owned());
+            Ok(chord.parse().unwrap())
+        }, no_unregister);
+        assert_eq!(registered, ["toggle_overlay"]);
+        assert!(bindings.failed.is_empty());
+        assert_eq!(bindings.registered["ocr"].1.id(), ocr);
+    }
 }
 
 pub async fn release_shortcut_capture(app: &tauri::AppHandle, label: &str) {
     let state = app.state::<Windows>();
-    let mut previous = state.shortcut_config.lock().await;
+    let native = state.native_shortcuts.lock().await;
     let released = {
         let mut owner = state.shortcut_capture.lock().unwrap();
         if owner.as_deref() == Some(label) { owner.take(); true } else { false }
     };
-    if released { *previous = None; }
-    drop(previous);
-    if released { sync_plugins(app).await; }
+    drop(native);
+    if released { sync_shortcuts(app, false).await; }
 }
 
 pub fn shortcut_pressed(app: &tauri::AppHandle, id: u32, pressed: bool) -> bool {
@@ -906,7 +1207,7 @@ mod plugin_resource_tests {
             plugin_id: manifest["id"].as_str().unwrap().into(),
             panel_id: manifest["ui"]["windows"][0]["id"].as_str().unwrap().into(),
             root, capabilities: vec![], guard_close: false,
-            instance: format!("test-{folder}"), events: HashSet::new(),
+            instance: format!("test-{folder}"), events: HashSet::new(), context: None,
         }
     }
 
@@ -941,8 +1242,8 @@ mod plugin_resource_tests {
     #[test]
     fn resource_access_is_bound_to_the_registered_plugin_and_panel() {
         let windows = Windows::default();
-        let renpy = tool("renpy-tools");
-        let rpgmaker = tool("rpgmaker-tools");
+        let renpy = tool("renpylens-tools.renpy");
+        let rpgmaker = tool("renpylens-tools.rpgmaker");
         let label = format!("{}-deadbeef", plugin_label(&renpy.plugin_id, &renpy.panel_id));
         windows.plugins.lock().unwrap().insert(label.clone(), renpy.clone());
         windows.plugins.lock().unwrap().insert(plugin_label(&rpgmaker.plugin_id, &rpgmaker.panel_id), rpgmaker.clone());
@@ -956,7 +1257,7 @@ mod plugin_resource_tests {
     #[test]
     fn resource_paths_cannot_escape_the_plugin_directory() {
         let windows = Windows::default();
-        let binding = tool("renpy-tools");
+        let binding = tool("renpylens-tools.renpy");
         let label = format!("{}-deadbeef", plugin_label(&binding.plugin_id, &binding.panel_id));
         windows.plugins.lock().unwrap().insert(label.clone(), binding.clone());
         for entry in ["../rpgmaker-tools/ui/index.html", "%2e%2e/rpgmaker-tools/ui/index.html"] {
@@ -967,7 +1268,7 @@ mod plugin_resource_tests {
     #[test]
     fn embedded_resources_keep_owner_and_instance_checks() {
         let windows = Windows::default();
-        let binding = tool("renpy-tools");
+        let binding = tool("renpylens-tools.renpy");
         windows.embedded.lock().unwrap().insert(binding.instance.clone(), ("main".into(), binding.clone()));
         let path = format!("/{}{}", binding.instance, url(&binding, "ui/index.html"));
         assert_eq!(resource(&windows, "main", &path).status(), 200);
@@ -994,15 +1295,33 @@ fn plugin_resource_response(file: &std::path::Path) -> Response<Vec<u8>> {
         .header("Content-Security-Policy","default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' ipc: http://ipc.localhost; img-src 'self' data:; object-src 'none'; frame-src 'none'; base-uri 'none'").body(body).unwrap()
 }
 
+pub fn forward_plugin_event(app: &tauri::AppHandle, message: &Value) {
+    let params = &message["params"];
+    let Some(name) = params["name"].as_str() else { return; };
+    let state = app.state::<Windows>();
+    let windows: Vec<_> = state.plugins.lock().unwrap().iter()
+        .filter(|(_, binding)| binding.events.contains(name)).map(|(label, _)| label.clone()).collect();
+    let embedded: HashSet<_> = state.embedded.lock().unwrap().values()
+        .filter(|(_, binding)| binding.events.contains(name)).map(|(label, _)| label.clone()).collect();
+    for label in windows {
+        let _ = app.emit_to(&label, "plugin-service-event", params);
+    }
+    if !embedded.is_empty() {
+        #[derive(serde::Serialize, Clone, Copy)]
+        struct CoreEvent<'a> { method: &'static str, params: &'a Value }
+        let event = CoreEvent { method: "plugins.event", params };
+        for label in embedded {
+            let _ = app.emit_to(&label, "core-event", event);
+        }
+    }
+}
+
 pub fn forward_event(app: &tauri::AppHandle, message: &Value) {
     let bindings = app.state::<Windows>().plugins.lock().unwrap().clone();
     for (label, binding) in bindings {
         let method = message["method"].as_str().unwrap_or("");
         if method == "plugins.progress" && message["params"]["instance"] == binding.instance {
             let _ = app.emit_to(&label,"plugin-service-progress",message["params"].clone());
-        }
-        if method == "plugins.event" && message["params"]["name"].as_str().is_some_and(|name| binding.events.contains(name)) {
-            let _ = app.emit_to(&label,"plugin-service-event",message["params"].clone());
         }
         if method == "settings" {
             let _ = app.emit_to(
@@ -1050,6 +1369,7 @@ pub fn locate(app: &tauri::AppHandle, entry: Value) -> Result<Value, String> {
 }
 
 pub fn request_replacement(app: &tauri::AppHandle, arguments: Vec<String>) {
+    if app.state::<crate::updates::Updates>().blocked() {return;}
     *app.state::<Windows>().replacement.lock().unwrap() = Some(arguments);
     if app.get_webview_window("main").is_some() {
         let _ = show_main(app);

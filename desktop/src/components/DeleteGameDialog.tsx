@@ -1,12 +1,11 @@
 import { useState } from "react";
 import type {
-  CommandParams,
   GameCleanupOptions,
 } from "../../../packages/protocol";
+import { Loader2 } from "lucide-react";
+import type { CleanupOptions as DeleteOptions, CleanupFeedback } from "../features/game-cleanup";
 import { useApplication, useSettings, useText } from "../state";
 import { Button, Dialog, ErrorState, Field, Switch } from "../ui";
-
-type DeleteOptions = Required<Omit<CommandParams["games.delete"], "game_id">>;
 
 export default function DeleteGameDialog({
   name,
@@ -16,6 +15,8 @@ export default function DeleteGameDialog({
   onClose,
   onConfirm,
   playerRecords = false,
+  feedback,
+  onStop,
 }: {
   name?: string;
   count?: number;
@@ -24,6 +25,8 @@ export default function DeleteGameDialog({
   onClose: () => void;
   onConfirm: (options: DeleteOptions) => void;
   playerRecords?: boolean;
+  feedback?: CleanupFeedback;
+  onStop?: () => void;
 }) {
   const t = useText();
   const { data } = useApplication();
@@ -67,6 +70,7 @@ export default function DeleteGameDialog({
     <Dialog
       open
       className="delete-game-dialog"
+      dismissible={!busy}
       onOpenChange={(open) => {
         if (!open && !busy) onClose();
       }}
@@ -84,6 +88,11 @@ export default function DeleteGameDialog({
           <Button disabled={busy} onClick={onClose}>
             {t("common.cancel")}
           </Button>
+          {busy && onStop && feedback && feedback.batch.total > 1 && (
+            <Button disabled={feedback.stopRequested} onClick={onStop}>
+              {t("cleanup.stop_after_current")}
+            </Button>
+          )}
           <Button
             variant="danger"
             disabled={busy}
@@ -97,11 +106,37 @@ export default function DeleteGameDialog({
               })
             }
           >
-            {t("workbench.delete_confirm")}
+            {t(busy ? "cleanup.running" : "workbench.delete_confirm")}
           </Button>
         </>
       }
     >
+      {(busy || feedback?.stopped || feedback?.unknown || feedback?.progress?.state === "failed") && (
+        <div className="cleanup-feedback" role="status" aria-live="polite" aria-busy={busy}>
+          {busy && <Loader2 size={16} className="spin" aria-hidden="true" />}
+          <div>
+            <p>{feedback?.uncertain ? t("cleanup.unconfirmed")
+              : feedback?.unknown ? t("cleanup.unknown")
+              : feedback?.stopped ? t("cleanup.stopped", { current: feedback.batch.completed, total: feedback.batch.total })
+              : feedback?.progress?.state === "failed"
+                ? t("cleanup.failed", { stage: t(`cleanup.${feedback.progress.phase}`) })
+                : t(`cleanup.${feedback?.progress?.phase || "preparing"}`)}</p>
+            {feedback && feedback.batch.total > 1 && !feedback.stopped && (
+              <p className="muted">{t("cleanup.works", {
+                current: Math.min(feedback.batch.completed + 1, feedback.batch.total), total: feedback.batch.total,
+              })}</p>
+            )}
+            {feedback?.progress && feedback.progress.total > 1 && (
+              <p className="muted">{t("cleanup.versions", {
+                current: feedback.progress.current, total: feedback.progress.total,
+              })}</p>
+            )}
+            {feedback && feedback.elapsed >= 2 && (
+              <p className="muted">{t("cleanup.elapsed", { seconds: feedback.elapsed })}</p>
+            )}
+          </div>
+        </div>
+      )}
       <div className="delete-game-options">
         <div className="delete-game-translations">
           {translationSwitch(

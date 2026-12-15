@@ -3,11 +3,12 @@
 from concurrent.futures import ThreadPoolExecutor
 import json
 import os
+import shutil
 
 from application_paths import resource_path
 from i18n import set_language, tr
-from profile_migration import migration_source, needs_migration, prepare_profile
-from renpylens_sdk.paths import profile_directory
+from profile_migration import migration_source, needs_migration, prepare_profile, preflight_profile, ProfileError, _cancelled, _preinstalled_packages
+from renpylens_sdk.paths import profile_directory, _profile_location
 
 
 def _appearance(source, destination):
@@ -26,17 +27,23 @@ def _appearance(source, destination):
 
 
 def prepare_interactively():
-    if os.environ.get('RENPYLENS_CONFIG_DIR'):
-        return prepare_profile()
     destination = profile_directory()
-    source = migration_source(destination)
+    source = destination
+    error = None
     try:
+        preflight_profile(destination)
+        if (_profile_location()[1] != 'default' or destination.exists() and any(destination.iterdir())
+                and not _preinstalled_packages(destination)):
+            return prepare_profile()
+        source = migration_source(destination)
         if not needs_migration(source, destination):
             return prepare_profile()
-    except OSError:
-        pass  # The recovery window displays preparation errors.
+    except InterruptedError:
+        return None
+    except (OSError, RuntimeError, ValueError) as failure:
+        error = failure
 
-    from PyQt5.QtCore import QObject, Qt, QUrl, pyqtSignal
+    from PyQt5.QtCore import QObject, Qt, QUrl, QTimer, pyqtSignal
     from PyQt5.QtGui import QDesktopServices, QFontDatabase, QIcon
     from PyQt5.QtWidgets import (QApplication, QDialog, QDialogButtonBox, QLabel,
                                  QProgressBar, QVBoxLayout)
@@ -127,10 +134,11 @@ def prepare_interactively():
     class Result(QObject):
         phase = pyqtSignal(str)
         success = pyqtSignal(object)
-        failure = pyqtSignal(str)
+        failure = pyqtSignal(object)
 
     signals = Result()
     prepared = None
+    writable = True
 
     def set_phase(phase):
         label.setText(str(tr('profile.' + phase)))
@@ -141,13 +149,21 @@ def prepare_interactively():
         dialog.accept()
 
     def failed(reason):
+        nonlocal writable
+        if isinstance(reason, shutil.Error):
+            failures = reason.args[0]
+            reason = '\n'.join(str(item[2]) for item in failures[:3])
+        if isinstance(reason, Exception):
+            writable = not isinstance(reason, ProfileError)
+            reason = str(tr(reason.key, path=str(reason.directory))) if isinstance(reason, ProfileError) else str(reason)
         dialog.busy = False
         label.setText(str(tr('profile.failed')))
-        detail.setText(reason)
+        detail.setText(str(reason)[:4000])
         detail.show()
         progress.hide()
         confirmation.hide()
         buttons.show()
+        fresh.setEnabled(writable)
         dialog.adjustSize()
 
     def run(fresh_profile=False):
@@ -162,7 +178,7 @@ def prepare_interactively():
             try:
                 path = prepare_profile(signals.phase.emit, fresh=fresh_profile)
             except Exception as error:
-                signals.failure.emit(str(error))
+                signals.failure.emit(error)
             else:
                 signals.success.emit(path)
 
@@ -189,7 +205,18 @@ def prepare_interactively():
     confirmation.accepted.connect(lambda: run(True))
     confirmation.rejected.connect(lambda: failed(detail.text()))
     close.clicked.connect(dialog.reject)
+    timer = QTimer(dialog)
+    def cancel_requested():
+        try:
+            _cancelled()
+        except InterruptedError:
+            dialog.done(QDialog.Rejected)
+    timer.timeout.connect(cancel_requested)
+    timer.start(100)
     with ThreadPoolExecutor(max_workers=1) as pool:
-        run()
+        if error:
+            failed(error)
+        else:
+            run()
         dialog.exec()
     return prepared

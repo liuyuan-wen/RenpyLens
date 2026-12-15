@@ -169,6 +169,26 @@ function DropdownArrow() {
 }
 export { NumberInput } from "./NumberInput";
 
+export function ReadOnlyText({ value, multiline = false, className, ...props }:
+  React.ComponentPropsWithoutRef<"div"> & { value: string; multiline?: boolean }) {
+  const field = React.useContext(FieldContext);
+  return (
+    <div
+      {...props}
+      id={props.id ?? field?.id}
+      role="textbox"
+      aria-readonly="true"
+      aria-multiline={multiline || undefined}
+      aria-labelledby={props["aria-labelledby"] ??
+        (props["aria-label"] ? undefined : field && `${field.id}-label`)}
+      aria-describedby={props["aria-describedby"] ?? field?.descriptionId}
+      className={cn("readonly-text", multiline && "readonly-text-multiline", className)}
+    >
+      {value}
+    </div>
+  );
+}
+
 export const Input = React.forwardRef<
   HTMLInputElement,
   React.InputHTMLAttributes<HTMLInputElement> & { unit?: string }
@@ -1052,6 +1072,7 @@ export function Dialog({
   footer,
   initialFocus,
   className,
+  dismissible = true,
 }: {
   open: boolean;
   onOpenChange: (value: boolean) => void;
@@ -1061,14 +1082,20 @@ export function Dialog({
   footer?: React.ReactNode;
   initialFocus?: React.RefObject<HTMLElement | null>;
   className?: string;
+  dismissible?: boolean;
 }) {
   const t = useUiText();
   return (
-    <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
+    <DialogPrimitive.Root open={open} onOpenChange={(value) => {
+      if (value || dismissible) onOpenChange(value);
+    }}>
       <DialogPrimitive.Portal>
         <DialogPrimitive.Overlay className="dialog-overlay" />
         <DialogPrimitive.Content
           className={["dialog-content", className].filter(Boolean).join(" ")}
+          onEscapeKeyDown={(event) => { if (!dismissible) event.preventDefault(); }}
+          onPointerDownOutside={(event) => { if (!dismissible) event.preventDefault(); }}
+          onInteractOutside={(event) => { if (!dismissible) event.preventDefault(); }}
           onOpenAutoFocus={(event) => {
             if (initialFocus?.current) {
               event.preventDefault();
@@ -1083,6 +1110,7 @@ export function Dialog({
                 variant="ghost"
                 size="icon"
                 aria-label={t("common.close")}
+                disabled={!dismissible}
               >
                 <X size={16} />
               </Button>

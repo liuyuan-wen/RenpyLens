@@ -79,7 +79,7 @@ class HostServices:
     def register_entries(self, rows):
         rows = list(rows)
         output = []
-        for item, character in zip(rows, character_context(self.characters, rows)):
+        for item, character in zip(rows, character_context(self.characters, rows, reference_texts=(self.game_title,))):
             value = dict(item)
             value.setdefault("character", character)
             source = str(value.get("source", ""))
@@ -171,7 +171,7 @@ class PluginTranslator(BatchTranslator):
     def __init__(self, engine, config, *, options=None):
         self.config = config
         self.engine = engine
-        self._keep_names = config.get('keep_original_names', True)
+        self._keep_names = config.get('keep_original_names', False)
         from config import AUTO_SOURCE_LANGUAGE, DEFAULT_CONFIG
         self.source_lang = config.get("source_lang", AUTO_SOURCE_LANGUAGE)
         self.target_lang = config.get("target_lang", DEFAULT_CONFIG["target_lang"])

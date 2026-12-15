@@ -25,7 +25,8 @@
     "translation.display",
     "fonts.changed",
     "translation.presentation.changed",
-    "services.providers_changed"
+    "services.providers_changed",
+    "translation.daily_quota.changed"
   ],
   "events": {
     "overlay.content": {
@@ -72,7 +73,8 @@
     "fonts",
     "fonts.adaptation",
     "presentation.embedded",
-    "ocr"
+    "ocr",
+    "translation"
   ],
   "category": "display",
   "management_group": "basic",

@@ -202,11 +202,13 @@ def character_key(character_id: str, speaker: str) -> str:
 
 def resolve_profile(profiles, name, identity='', category=None):
     from .aliases import matches as alias_matches
-    if identity and not identity.startswith('name:'):
-        return next((p for p in profiles if p['character_id'] == identity
-                     or identity in p.get('variable_ids', ())), None)
-    matches = [p for p in profiles if alias_matches(p,name)
-               and (category is None or entity_type(p) in (category, 'unknown'))]
+    exact_identity = identity and not identity.startswith('name:')
+    matches = []
+    for profile in profiles:
+        if exact_identity and (profile['character_id'] == identity or identity in profile.get('variable_ids', ())):
+            return profile
+        if alias_matches(profile, name) and (category is None or entity_type(profile) in (category, 'unknown')):
+            matches.append(profile)
     if category is not None:
         exact = [p for p in matches if entity_type(p) == category]
         if exact:

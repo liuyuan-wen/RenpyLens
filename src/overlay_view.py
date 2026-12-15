@@ -1,11 +1,15 @@
 """Modern overlay presentation; business requests remain in the worker bridge."""
 from copy import deepcopy
+from math import ceil
+from time import perf_counter
 from PyQt5.QtCore import Qt, QEvent, QTimer, QPoint, pyqtSignal
+from desktop_runtime.latest_display import caption_body_key, caption_font_scope, caption_is_waiting, stale_caption
 from PyQt5.QtGui import QFont, QCursor
 from PyQt5.QtWidgets import (QApplication, QFrame, QHBoxLayout, QVBoxLayout, QLabel,
-    QToolButton, QMenu, QToolTip, QCheckBox,
+    QToolButton, QMenu, QToolTip, QCheckBox, QStyle,
     QFormLayout, QGridLayout, QLayout, QWidget, QWidgetAction, QSizePolicy, QPushButton, QTextEdit, QDialog, QScrollArea)
 from overlay_window import OverlayWindow, target_key
+from overlay_format import original_display, speaker_prefix, reveal_caption, reveal_original
 from overlay_style import palette, stylesheet, icon, rgba, ToolbarPanel, PopupPanel, prepare_popup, style_popup, tool_button, toolbar_layout, ToolbarAutoHide, ToolbarVisibilityMenu, PopupToggleCheckBox
 from overlay_controls import PopupComboBox, PopupColorPicker, PopupFontComboBox, PopupSlider, popup_heading
 from config import DEFAULT_CONFIG
@@ -14,17 +18,6 @@ from overlay_actions import TOOLBAR_ACTIONS
 from i18n import tr
 from shortcuts import resolve_shortcuts
 import sys
-
-
-def original_display(context, names):
-    source = str(context.get('what') or '')
-    choices = context.get('choices') or []
-    caption = bool(source and choices and source.strip() == str(choices[0]).strip())
-    speaker = str(context.get('who') or '')
-    lines = [f'【{speaker}】{source}' if names and speaker and not caption else source] if source else []
-    start = 1 if caption else 0
-    lines.extend(f'[{i + 1 - start}] {text}' for i, text in enumerate(choices) if i >= start)
-    return '\n'.join(lines)
 
 
 class PopupCommandRow(QFrame):
@@ -77,24 +70,33 @@ class OverlayToolbar(ToolbarPanel):
 
 
 class TranslationOverlay(OverlayWindow):
+    caption_suspended = pyqtSignal()
     interaction_changed = pyqtSignal(dict)
     config_patch_requested = pyqtSignal(dict)
     ocr_requested = pyqtSignal(dict)
     window_pick_requested = pyqtSignal(bool)
     presentation_requested = pyqtSignal(str)
     game_translation_requested = pyqtSignal(bool)
+    translation_services_requested = pyqtSignal()
     HEADER_HEIGHT = 40
 
     def __init__(self, config):
+        self._caption_probe = None
+        self.last_display_ms = 0.0
+        self.last_display_refresh = False
         self._chrome_ready = False
         self.ocr_state = {}
         self.passthrough = bool(config.get('overlay_passthrough', False))
         self._menu_open = False
         self._text_panel_visible = True
-        self._text_panel_override = None
+        self._deferred_caption = None
+        self.resume_caption = self.render_deferred_caption
+        self._deferred_caption_style = False
+        self._text_panel_override = True
         self._rate_limited = False
         self._toolbar_collapsed = False
         self._presentation = {'mode':'overlay', 'available':False, 'switching':False}
+        self._game_connected = None
         self._game_translation = {'available':False, 'paused':False}
         self._game_translation_pending = False
         self._capabilities = {'fonts.adaptation':False,'presentation.embedded':False,'ocr':True}
@@ -109,6 +111,8 @@ class TranslationOverlay(OverlayWindow):
         self._edit_exit_dialog = None
         self._display_context = {}
         self._display_runs = []
+        self._display_page = None
+        self._caption_base_fonts = False
         self._last_display_payload = None
         self._window_pick_state = None
         self._window_pick_message = False
@@ -194,10 +198,9 @@ class TranslationOverlay(OverlayWindow):
             keep_visible=lambda: bool(self.config.get('overlay_toolbar_pinned') or self._menu_open
                 or self._editing_target or self._drag_pos is not None or self._is_resizing),
             reveal=self._expand_toolbar, hide=self._collapse_toolbar,
-            revealed=lambda: self.toolbar.isVisible() and not self._toolbar_collapsed)
+            revealed=lambda: self.toolbar.isVisible() and not self._toolbar_collapsed,
+            tracking_interval=self._toolbar_tracking_interval)
         self._hide_timer = self._toolbar_visibility.hide_timer
-        # Body, toolbar and popups are separate native windows. Poll while the
-        # overlay is visible so a missed enter/leave cannot strand the toolbar.
         self._toolbar_hover_timer = self._toolbar_visibility.hover_timer
         self._toolbar_hover_timer.timeout.connect(self._update_read_border)
         self._config_timer = QTimer(self)
@@ -235,6 +238,13 @@ class TranslationOverlay(OverlayWindow):
         self.review = QPushButton(tr('overlay.review_drafts'), self.recovery_container)
         self.review.setCursor(Qt.PointingHandCursor)
         self.review.clicked.connect(self.review_drafts)
+        self.slot_translation = QLabel(self.read_container)
+        self.slot_translation.setWordWrap(True)
+        self.slot_translation.setTextFormat(Qt.PlainText)
+        self.slot_translation.setContentsMargins(16, 8, 16, 16)
+        self._register_drag_surface(self.slot_translation)
+        self.slot_translation.hide()
+        self._read_layout.insertWidget(1, self.slot_translation)
         recovery_layout.addWidget(self.notice)
         recovery = QHBoxLayout()
         recovery.setSpacing(8)
@@ -242,11 +252,30 @@ class TranslationOverlay(OverlayWindow):
         recovery.addWidget(self.retry)
         recovery.addWidget(self.review)
         recovery_layout.addLayout(recovery)
+        self._daily_quota = {}
+        self.quota_panel = ToolbarPanel(self.recovery_container)
+        self.quota_panel.setObjectName('dailyQuotaPanel')
+        quota_layout = QVBoxLayout(self.quota_panel)
+        quota_layout.setContentsMargins(12,8,12,8)
+        quota_layout.setSpacing(8)
+        self.quota_notice = QLabel(self.quota_panel)
+        self.quota_notice.setWordWrap(True)
+        self.quota_notice.setTextFormat(Qt.PlainText)
+        self._register_drag_surface(self.quota_notice)
+        self.quota_services = QPushButton(tr('desktop.nav.services'),self.quota_panel)
+        self.quota_services.setObjectName('editCancelButton')
+        self.quota_services.setCursor(Qt.PointingHandCursor)
+        self.quota_services.clicked.connect(self.translation_services_requested.emit)
+        self.quota_services.setFixedHeight(32)
+        quota_layout.addWidget(self.quota_notice)
+        quota_layout.addWidget(self.quota_services,alignment=Qt.AlignRight)
+        recovery_layout.addWidget(self.quota_panel)
+        self.quota_panel.hide();self.quota_notice.hide();self.quota_services.hide()
         self.layout().addWidget(self.recovery_container)
         self.retry.setFixedHeight(32)
         self.review.setFixedHeight(32)
         self.notice.hide(); self.retry.hide(); self.review.hide()
-        for widget in (self.notice, self.retry, self.review):
+        for widget in (self.notice, self.retry, self.review,self.quota_notice,self.quota_services):
             widget.installEventFilter(self)
         self._chrome_ready = True
         self.apply_theme()
@@ -264,23 +293,45 @@ class TranslationOverlay(OverlayWindow):
         self.colors = palette(theme)
         self._resolved_theme = theme
         self.setStyleSheet(stylesheet(self.colors))
+        self.quota_panel.set_toolbar_style(self.colors,float(self.config.get('overlay_background_opacity',.8)),
+                                          bool(self.config.get('overlay_border',True)))
         self._sync_panel_styles()
         self._sync_toolbar_appearance()
         self.text_scrollbar.setStyleSheet('')
         self.text_scrollbar.setFixedWidth(10)
+        if not self.caption_sleeping:
+            self._apply_caption_theme(theme)
+        else:
+            self._deferred_caption_style = True
+        self.setWindowOpacity(float(self.config.get('overlay_opacity', 1)))
+        for button in self.tools.values():
+            button.setIcon(icon(button.property('glyph'), self.colors['foreground'], self.colors['muted']))
+        self._sync_tools()
+
+    def set_daily_quota(self,state, *, resize=True):
+        self._daily_quota=dict(state)
+        text=[tr('rate.daily_tokens')]
+        if state.get('reset_local'):text.append(tr('rate.daily_tokens_reset',time=state['reset_local']))
+        text.append(tr('rate.daily_tokens_cache'))
+        self.quota_notice.setText('\n'.join(text))
+        self.quota_services.setText(tr('desktop.nav.services'))
+        self.quota_notice.setVisible(bool(state.get('blocked')))
+        self.quota_services.setVisible(bool(state.get('blocked')))
+        self.quota_panel.setVisible(bool(state.get('blocked')))
+        if resize:self._adjust_height()
+
+    def _apply_caption_theme(self, theme):
         self.label.set_font_bold(self.config.get('font_bold', False))
         color = self.config.get('font_color', 'auto')
         self.label.set_text_color(self.colors['foreground'] if color == 'auto' else color)
+        self.slot_translation.setFont(self.label.font())
+        self.slot_translation.setStyleSheet('color: '+(self.colors['foreground'] if color=='auto' else color)+';')
         self.label.set_label_color(self.colors['muted'])
         contrast_color = '#000000' if theme == 'dark' else '#ffffff'
         shadow_color = self.config.get('overlay_shadow_color', 'auto')
         self.label.set_effects(int(self.config.get('overlay_outline', 1)),
                               contrast_color, int(self.config.get('overlay_shadow', DEFAULT_CONFIG['overlay_shadow'])),
                               contrast_color if shadow_color == 'auto' else shadow_color)
-        self.setWindowOpacity(float(self.config.get('overlay_opacity', 1)))
-        for button in self.tools.values():
-            button.setIcon(icon(button.property('glyph'), self.colors['foreground'], self.colors['muted']))
-        self._sync_tools()
 
     def _sync_tools(self):
         if not self._chrome_ready:
@@ -293,13 +344,16 @@ class TranslationOverlay(OverlayWindow):
         visibility = self.tools['hide_text']
         visibility.setChecked(not self._text_panel_visible)
         glyph = 'CaptionsOff' if self._text_panel_visible else 'Captions'
-        visibility.setProperty('glyph', glyph)
-        visibility.setIcon(icon(glyph, self.colors['foreground'], self.colors['muted']))
+        if visibility.property('glyph') != glyph:
+            visibility.setProperty('glyph', glyph)
+            visibility.setIcon(icon(glyph, self.colors['foreground'], self.colors['muted']))
         label = tr('overlay.hide_text' if self._text_panel_visible else 'overlay.show_text')
-        visibility.setToolTip(label)
-        visibility.setAccessibleName(label)
+        if visibility.toolTip() != label:
+            visibility.setToolTip(label)
+        if visibility.accessibleName() != label:
+            visibility.setAccessibleName(label)
         self.tools['embedded'].setChecked(self._presentation['mode'] == 'embedded')
-        self.tools['embedded'].setEnabled(bool(self._presentation['available'])
+        self.tools['embedded'].setEnabled(self._game_connected is not False and bool(self._presentation['available'])
             and not self._presentation['switching'] and not self.ocr_state.get('owns_pane'))
         self.tools['passthrough'].setEnabled(not bool(self._editing_target))
         toggle = self.tools['translation_toggle']
@@ -311,21 +365,30 @@ class TranslationOverlay(OverlayWindow):
             toggle.setProperty('glyph', glyph)
             toggle.setIcon(icon(glyph, self.colors['foreground'], self.colors['muted']))
         label = tr('overlay.translation_start' if paused else 'overlay.translation_pause')
-        toggle.setToolTip(label)
-        toggle.setAccessibleName(label)
-        can_retranslate = ('retranslate' in self.ocr_state.get('actions',['retranslate']) if self.ocr_state.get('active')
-                           else not paused and self._display_context.get('can_retranslate', bool(self._edit_context.get('dialogue'))))
-        self.tools['retranslate'].setEnabled(can_retranslate and not self._status and not self._partial)
-        self.tools['edit_dialogue'].setChecked(bool(self._editing_target))
-        self.tools['edit_dialogue'].setEnabled(self._manual_save is None and bool(
-            self._editing_target or ((self._edit_context.get('dialogue') or self._edit_context.get('choices')) and not self._status and not self._partial))
-            and self._window_pick_state is None)
+        if toggle.toolTip() != label:
+            toggle.setToolTip(label)
+        if toggle.accessibleName() != label:
+            toggle.setAccessibleName(label)
+        self._sync_caption_actions()
         picker = self.tools['select_game_window']
         picker.setChecked(self._window_pick_state in ('picking', 'cancelling'))
         picker.setEnabled(not self._editing_target and self._window_pick_state not in ('cancelling', 'attaching'))
         picker.setToolTip(tr('main.cancel_window_pick') if self._window_pick_state == 'picking'
                           else tr('main.select_game_window_tip'))
         self._layout_toolbar()
+
+    def _sync_caption_actions(self):
+        if not self._chrome_ready:
+            return
+        can_retranslate = ('retranslate' in self.ocr_state.get('actions',['retranslate']) if self.ocr_state.get('active')
+                           else not self._game_translation['paused'] and self._display_context.get(
+                               'can_retranslate', bool(self._edit_context.get('dialogue'))))
+        self.tools['retranslate'].setEnabled(can_retranslate and not self._status and not self._partial)
+        self.tools['edit_dialogue'].setChecked(bool(self._editing_target))
+        self.tools['edit_dialogue'].setEnabled(self._manual_save is None and bool(
+            self._editing_target or ((self._edit_context.get('dialogue') or self._edit_context.get('choices'))
+                                     and not self._status and not self._partial))
+            and self._window_pick_state is None)
 
     def toggle_game_translation(self):
         self._game_translation_pending = True
@@ -338,7 +401,7 @@ class TranslationOverlay(OverlayWindow):
         self._game_translation_pending = False
         self._sync_tools()
 
-    def _layout_toolbar(self):
+    def _layout_toolbar(self, width=None):
         hidden = self.config.get('overlay_hidden_tools', [])
         visible = (['drag'] if self._toolbar_collapsed and not self._text_panel_visible else
                    [key for key in self.tools if key not in hidden or (key == 'drag' and not self._text_panel_visible)])
@@ -350,10 +413,10 @@ class TranslationOverlay(OverlayWindow):
         # window is narrower. Reflow only at row boundaries/selection changes.
         margins = self.toolbar.layout().contentsMargins()
         outer = self.layout().contentsMargins()
-        reading_width = self.width() if self._text_panel_visible else self.config.get('overlay_width', 800)
+        reading_width = (width or self.width()) if self._text_panel_visible else self.config.get('overlay_width', 800)
         available = reading_width - outer.left() - outer.right() - margins.left() - margins.right()
         columns = max(1, min(len(visible), (available + 2) // 34))
-        layout_key = (tuple(visible), columns)
+        layout_key = (tuple(visible), columns, self._text_panel_visible)
         if layout_key == self._toolbar_layout_key:
             return
         self._toolbar_layout_key = layout_key
@@ -373,12 +436,23 @@ class TranslationOverlay(OverlayWindow):
             self.toolbar.setFixedHeight(height)
             self.toolbar_anchor.setFixedHeight(height)
             self.HEADER_HEIGHT = height + self.layout().spacing()
-            self._height_adjust_timer.start(0)
+            if not self._is_resizing:
+                self._height_adjust_timer.start(0)
         if not self._text_panel_visible:
             self.resize(self.toolbar.width() + outer.left() + outer.right(),
                         self.toolbar.height() + outer.top() + outer.bottom())
 
-    def set_text_panel_visible(self, visible, *, automatic=False):
+    @property
+    def caption_sleeping(self):
+        return not self._text_panel_visible and self._presentation['mode'] == 'embedded'
+
+    def _suspend_caption(self):
+        self.label.pending_body_paint = None
+        if not self._window_pick_message:
+            self._deferred_caption = self._last_display_payload
+        self.caption_suspended.emit()
+
+    def set_text_panel_visible(self, visible, *, automatic=False, resume=True):
         visible = bool(visible)
         if not automatic:
             self._text_panel_override = visible
@@ -393,28 +467,44 @@ class TranslationOverlay(OverlayWindow):
         self._toolbar_layout_key = None
         self.read_container.setVisible(visible)
         self.recovery_container.setVisible(visible)
+        if self.caption_sleeping:
+            self._suspend_caption()
+        elif resume and (self._deferred_caption_style or self._deferred_caption is not None):
+            payload = self._deferred_caption or self._last_display_payload or {'text':''}
+            self._deferred_caption = payload
+            self.resume_caption(payload)
         self._sync_input_passthrough()
         self._sync_tools()
         self._adjust_height()
         self._expand_toolbar()
         self._update_toolbar_hover()
 
-    def set_presentation_state(self, state):
-        previous = self._presentation
-        self._presentation = deepcopy(state)
-        changed_mode = state.get('game_id') != previous.get('game_id') or state['mode'] != previous['mode']
-        if changed_mode:
-            self._text_panel_override = None
-        if not self._rate_limited and (changed_mode or (self._text_panel_override is None and
-                bool(state.get('overlay_fallback')) != bool(previous.get('overlay_fallback')))):
-            self._restore_text_panel_visibility()
+    def set_game_connected(self, connected):
+        if self._game_connected == connected:
+            return
+        self._game_connected = connected
         self._sync_tools()
 
+    def set_presentation_state(self, state):
+        already_hidden = not self._text_panel_visible and not self.caption_sleeping
+        self._presentation = deepcopy(state)
+        if state.get('available'):
+            self._game_connected = True
+        if self._show_slot_translation(self._last_display_payload or {}) and self._text_panel_visible:
+            self._height_adjust_timer.start(0)
+        if already_hidden and self.caption_sleeping:
+            self._suspend_caption()
+        self._sync_tools()
+
+    def _show_slot_translation(self, payload):
+        if not self.slot_translation.text() and self.slot_translation.isHidden():
+            return False
+        self.slot_translation.setText('')
+        self.slot_translation.setVisible(False)
+        return True
+
     def _restore_text_panel_visibility(self):
-        visible = self._text_panel_override
-        if visible is None:
-            visible = self._presentation['mode'] != 'embedded' or self._presentation.get('overlay_fallback', False)
-        self.set_text_panel_visible(visible, automatic=True)
+        self.set_text_panel_visible(self._text_panel_override, automatic=True)
 
     def toggle_presentation(self):
         self.tools['embedded'].setChecked(self._presentation['mode'] == 'embedded')
@@ -432,9 +522,12 @@ class TranslationOverlay(OverlayWindow):
         self._layout_toolbar()
 
     def _expand_toolbar(self):
+        hidden = self.toolbar.isHidden()
         self._set_toolbar_collapsed(False)
         self.toolbar.show()
         self.toolbar.raise_()
+        if hidden:
+            self._queue_stacking_update()
 
     def _collapse_toolbar(self):
         if self._text_panel_visible:
@@ -451,10 +544,19 @@ class TranslationOverlay(OverlayWindow):
             hidden.add(key)
         self.set_option('overlay_hidden_tools', [name for name, _, _ in TOOLBAR_ACTIONS if name in hidden])
 
-    def retranslate_ui(self, *_):
-        super().retranslate_ui()
+    def retranslate_ui(self, *_, sync_caption=True):
+        if not self.caption_sleeping:
+            super().retranslate_ui(caption=False)
         if self._chrome_ready:
-            self.label.set_comparison_labels(tr('overlay.original_label'), tr('overlay.translation_label'))
+            if self.caption_sleeping:
+                self._deferred_caption_style = True
+            else:
+                self.label.set_comparison_labels(tr('overlay.original_label'), tr('overlay.translation_label'),
+                                                 recompose=False)
+                if sync_caption:
+                    runs = [{'text': tr('overlay.waiting')}] if self._showing_waiting_text else None
+                    if self._sync_caption(runs):
+                        self._adjust_height()
             self.edit_text.setAccessibleName(tr('workbench.translation'))
             for key, button in self.tools.items():
                 label = tr('overlay.' + key)
@@ -469,6 +571,7 @@ class TranslationOverlay(OverlayWindow):
                 button.setAccessibleName(label)
             self.retry.setText(tr('overlay.retry_save'))
             self.review.setText(tr('overlay.review_drafts'))
+            self.set_daily_quota(self._daily_quota,resize=False)
 
     def shortcut_title(self, action, label):
         chord = resolve_shortcuts(self.config).get(action, '')
@@ -513,14 +616,16 @@ class TranslationOverlay(OverlayWindow):
 
     def select_font(self, family):
         if family is None and not self._capabilities['fonts.adaptation']: return
-        adaptation = {**self.config['font_adaptation'], 'enabled': family is None}
-        if family is None:
-            self.set_option('font_adaptation', adaptation)
-        else:
-            self.config['font_adaptation'] = adaptation
-            self.set_option('font_family', family)
+        settings = self.config['font_adaptation']
+        if family:
+            from fonts import overlay_choice
+            self.config['overlay_recent_fonts'] = recent_fonts(family, overlay_choice(self.config) or self.config['font_family'],
+                self.config.get('overlay_recent_fonts', []))
+        self.set_option('font_adaptation', {**settings, 'overrides':{**settings['overrides'],
+            '@overlay':{'display':{'family':family or '', 'style':''}}}})
 
     def update_config(self, config):
+        was_pinned = self.config.get('overlay_toolbar_pinned')
         geometry = {key: value for key, value in self.config.items()
                     if key in ('overlay_x', 'overlay_y', 'overlay_width', 'overlay_long_height',
                                'overlay_read_height')}
@@ -529,78 +634,210 @@ class TranslationOverlay(OverlayWindow):
         self._config_snapshot = deepcopy(self.config)
         if interacting:
             self.config.update(geometry)
-        super().update_config(self.config)
-        if self.label.fonts is not None:
-            self.label.configure_fonts(self.label.fonts, self.config)
+        if self.caption_sleeping:
+            self._deferred_caption_style = True
+            if self.label.fonts is not None:
+                self.label.configure_fonts(self.label.fonts, self.config, recompose=False)
+        else:
+            from fonts import overlay_choice
+            super().update_config(self.config, font_family=overlay_choice(self.config), adjust_height=False)
+            if self.label.fonts is not None:
+                self.label.configure_fonts(self.label.fonts, self.config, recompose=False)
         if self._chrome_ready:
             self._apply_passthrough(self.config.get('overlay_passthrough', False) and self._editing_target is None)
             self.apply_theme()
-            self.retranslate_ui()
+            self.retranslate_ui(sync_caption=False)
             if self._popup_panel is not None:
                 fonts = self._popup_panel.findChild(PopupFontComboBox, 'font_family')
                 if fonts is not None:
                     self._sync_font_choice(fonts)
-            self._sync_original()
-            self._sync_translation()
+            if not self.caption_sleeping:
+                runs = self._translation_runs() if self._display_runs else None
+                self._sync_caption(runs)
             if not interacting:
                 self._adjust_height()
-            if self.isVisible() and self.config.get('overlay_toolbar_pinned'):
-                self.toolbar.show()
+            self._update_toolbar_hover()
+            # An external settings reset can also move the toolbar anchor.
+            # Recheck hover after Qt has delivered the pending layout events.
+            if was_pinned and not self.config.get('overlay_toolbar_pinned') and self._hide_timer.isActive():
+                self._toolbar_hover_timer.start(50)
             if self.config.get('overlay_locked') and (self._drag_pos is not None or self._is_resizing):
                 self._clear_pointer_interaction()
 
+    def _observe_caption(self, payload):
+        page = payload.get('visible_page')
+        diagnostic = payload.get('diagnostic') or payload.get('_overlay_observation') or {}
+        prior = self._caption_probe
+        same_page = bool(page and prior and page[:3] == prior['page'])
+        if diagnostic or not same_page or payload.get('is_status') or not payload.get('text'):
+            progress = (payload.get('context') or {}).get('page_progress')
+            kind = diagnostic.get('content_kind') or (
+                'status' if progress in ('waiting', 'failed') else 'dialogue')
+            if payload.get('is_status') or not payload.get('text') or self._showing_waiting_text:
+                kind = 'status'
+            same_page = same_page and prior['page_key'] == diagnostic.get('page_key')
+            self._caption_probe = dict(page=page[:3] if page else None,
+                page_key=diagnostic.get('page_key'), trace_id=diagnostic.get('trace_id'),
+                kind=kind, started=prior['started'] if same_page else perf_counter(),
+                slot=tuple(diagnostic.get('body_slot') or ()))
+        probe = self._caption_probe
+        painted = self.label.last_first_paint
+        if (not self.caption_sleeping and probe['kind'] == 'dialogue' and probe['page_key'] and not self._editing_target and
+                not self._window_pick_message and (not painted or painted['page_key'] != probe['page_key'])):
+            self.label.pending_body_paint = (probe['page_key'], probe['trace_id'], probe['started'], probe['slot'])
+        else:
+            self.label.pending_body_paint = None
+
+    def render_statistics(self):
+        probe = self._caption_probe or {}
+        kind = probe.get('kind', 'status')
+        bounds = self.label.body_range(probe.get('slot')) if kind == 'dialogue' else None
+        return dict(compose_count=self.label.compose_count, hidden_compose_count=self.label.hidden_compose_count,
+                    full_rebuild_count=self.label.full_rebuild_count, tail_append_count=self.label.tail_append_count,
+                    measure_count=self.label.measure_count, glyph_scan_count=self.label.glyph_scan_count,
+                    last_display_ms=self.last_display_ms, last_display_refresh=self.last_display_refresh,
+                    first_paint_count=self.label.first_paint_count,
+                    last_first_paint=self.label.last_first_paint, content_kind=kind,
+                    body_visible=bool(bounds and bounds[1] > bounds[0] and self.label.isVisible() and
+                                      not self._editing_target and not self._window_pick_message))
+
     def display(self, payload):
-        page=payload.get('visible_page')
-        previous=getattr(self,'_visible_page',None)
-        last=self._last_display_payload
+        payload = reveal_caption(payload)
+        page = payload.get('visible_page')
+        previous = getattr(self, '_visible_page', None)
+        last = self._last_display_payload
+        if stale_caption(page, previous):
+            return False
         if page:
-            if previous and page[:2]==previous[:2] and page[2:]<previous[2:]:
-                return
-            self._visible_page=page
+            self._visible_page = page
+        context = payload.get('context') or {}
+        prior_context = (last or {}).get('context') or {}
+        same_body = (last is not None and not self._window_pick_message
+                     and caption_body_key(payload) == caption_body_key(last)
+                     and bool(payload.get('_caption_base_fonts')) == bool(last.get('_caption_base_fonts'))
+                     and all(payload.get(key) == last.get(key) for key in
+                             ('screen_text', 'is_partial', 'rate_limited')))
+        fallback_changed = not same_body and self._show_slot_translation(payload)
         self._last_display_payload = deepcopy(payload)
         if self._window_pick_state in ('picking', 'cancelling'):
-            return
-        if (page and previous and page[:3]==previous[:3] and last and not self._window_pick_message
-                and all(payload.get(key)==last.get(key) for key in ('text','runs','screen_text','is_status','is_partial','rate_limited'))
-                and all((payload.get('context') or {}).get(key)==(last.get('context') or {}).get(key)
-                        for key in ('who','what','choices','italic','original_runs','typography','game_id','can_retranslate'))):
-            self._display_context=payload.get('context') or {}
-            self._update_display_actions(payload)
+            return False
+        if same_body:
+            self._display_context = context
+            if self.caption_sleeping:
+                self._deferred_caption = self._last_display_payload
+            if (context.get('can_retranslate') != prior_context.get('can_retranslate') or
+                    any(payload.get(key) != last.get(key) for key in ('dialogue', 'choices'))):
+                self._update_display_actions(payload)
+            self._observe_caption(payload)
             return
         self._window_pick_message = False
-        self._display_payload(payload)
+        self._display_payload(self._last_display_payload, fallback_changed=fallback_changed)
 
-    def _display_payload(self, payload):
+    def _display_payload(self, payload, *, fallback_changed=False):
+        self.label.pending_body_paint = None
+        was_partial = self._partial
+        self._deferred_caption = None
         was_limited = self._rate_limited
         self._rate_limited = bool(payload.get('rate_limited'))
         reveal = self._rate_limited and not was_limited
         if reveal:
-            self.set_text_panel_visible(True, automatic=True)
+            self.set_text_panel_visible(True, automatic=True, resume=False)
         elif was_limited and not self._rate_limited:
             self._restore_text_panel_visibility()
         self._status = bool(payload.get('is_status'))
         self._partial = bool(payload.get('is_partial'))
-        caption_update = not self._status and (self._partial or bool(payload['text']))
-        self.label.set_caption_layout(caption_update)
         self._display_context = payload.get('context') or {}
-        self._original = original_display(self._display_context, self.config.get('show_character_name', False))
-        self._sync_original()
-        self.set_screen_text_mode(payload.get('screen_text', False))
-        self._display_runs = deepcopy(payload.get('runs', []))
-        if self._display_runs and not self._editing_target:
-            self._showing_waiting_text = False
-            self._sync_translation()
+        self._display_runs = payload.get('runs', [])
+        self._display_page = caption_font_scope(payload, self._display_page)
+        if self.caption_sleeping:
+            self._deferred_caption = payload
+            self._original = self._original_for_page()
+            self._showing_waiting_text = not bool(payload.get('text'))
         else:
-            self.set_text(payload['text'], adjust_height=False)
-        self._adjust_height(caption_update=caption_update)
+            if self._deferred_caption_style:
+                self._restore_caption_style()
+            self._render_caption_body(payload, adjust_height=fallback_changed or was_partial != self._partial)
         self._update_display_actions(payload)
+        self._observe_caption(payload)
         if reveal:
-            super().reset_to_default_position()
             self.show()
 
+    def render_deferred_caption(self, payload):
+        if self._deferred_caption is not payload or self.caption_sleeping:
+            return
+        self._deferred_caption = None
+        if self._deferred_caption_style:
+            self._restore_caption_style()
+        self._render_caption_body(payload, adjust_height=True)
+        self._observe_caption(payload)
+
+    def _restore_caption_style(self):
+        from fonts import overlay_choice
+        self._showing_waiting_text = False  # The retained page supplies the current waiting label.
+        super().retranslate_ui(caption=False)
+        self.label.set_reading_font(overlay_choice(self.config) or self.config['font_family'],
+                                    self.config['font_size'], self.config.get('font_bold', False))
+        self._apply_caption_theme(self._resolved_theme)
+        self.label.set_comparison_labels(tr('overlay.original_label'), tr('overlay.translation_label'),
+                                         recompose=False)
+        self._deferred_caption_style = False
+
+    def _original_for_page(self):
+        return self._project_original(self._display_context)[0]
+
+    @staticmethod
+    def _run_prefix(run, names):
+        if run.get('speaker'):
+            return speaker_prefix(run['speaker']) if names else ''
+        return run.get('prefix', '')
+
+    def _render_caption_body(self, payload, *, adjust_height=False, refresh_fonts=False):
+        self._caption_base_fonts = bool(payload.get('_caption_base_fonts'))
+        caption_update = not self._status and (self._partial or bool(payload['text']))
+        layout_changed = self.label.set_caption_layout(caption_update)
+        self._original = ''
+        self.set_screen_text_mode(payload.get('screen_text', False))
+        if self._editing_target:
+            self._pending_text = self._normalize_caption(payload['text'])
+            self._original = self._original_for_page()
+            return False
+        self._pending_text = None
+        if self._display_runs:
+            self._showing_waiting_text = False
+            runs = self._translation_runs()
+        else:
+            text = self._normalize_caption(payload['text'])
+            self._showing_waiting_text = not text.strip()
+            runs = [{'text': tr('overlay.waiting') if self._showing_waiting_text else text}]
+        page = payload.get('visible_page')
+        page_is_versioned = bool(page and page[2] != -1)
+        same_page = self.label._caption_page == self._display_page
+        composed = self._sync_caption(runs, allow_append=caption_update and page_is_versioned and not refresh_fonts,
+                                      refresh_fonts=refresh_fonts)
+        if composed or layout_changed or adjust_height:
+            self._height_adjust_timer.stop()
+            self._adjust_height(caption_update=caption_update,pending=self._partial and same_page)
+        return composed
+
+    def refresh_caption_fonts(self, payload):
+        payload = reveal_caption(payload)
+        if (self.caption_sleeping or self._editing_target or self._window_pick_message
+                or self._last_display_payload is None):
+            return False
+        current = self._last_display_payload
+        if (payload.get('visible_page') != current.get('visible_page') or
+                caption_body_key(payload) != caption_body_key(current)):
+            return False
+        current['_caption_base_fonts'] = bool(payload.get('_caption_base_fonts'))
+        return self._render_caption_body(current, refresh_fonts=True)
+
     def _update_display_actions(self, payload):
+        dialogue, choices = payload.get('dialogue'), payload.get('choices', [])
         if not (self._partial and self._editing_target):
-            self.set_edit_context(payload.get('dialogue'), payload.get('choices', []))
+            if dialogue != self._edit_context['dialogue'] or choices != self._edit_context['choices']:
+                self.set_edit_context(dialogue, choices)
+            else:
+                self._sync_caption_actions()
         self.auto_copy_display(payload['text'], not self._status and not self._partial)
 
     def select_game_window(self):
@@ -644,6 +881,7 @@ class TranslationOverlay(OverlayWindow):
 
     def reset_content(self):
         self._visible_page=None
+        self._presentation.pop('fallback',None)
         if self._editing_target:
             self._autosave_current_edit_if_needed()
             self._pending_text = ''
@@ -651,55 +889,57 @@ class TranslationOverlay(OverlayWindow):
         self.display({'text': ''})
 
     def _project_original(self, context):
-        runs = deepcopy(context.get('original_runs', []))
-        for run in runs:
-            if run.get('speaker'):
-                run['prefix'] = f"【{run['speaker']}】" if self.config.get('show_character_name') else ''
+        context = reveal_original(context)
+        names = self.config.get('show_character_name', False)
+        runs = [{**run, 'prefix': self._run_prefix(run, names)} for run in context.get('original_runs', [])]
         original = ('\n'.join(run.get('prefix', '') + run['text'] for run in runs) if runs else
-                    original_display(context, self.config.get('show_character_name', False)))
+                    original_display(context, names))
         return original, runs
 
     def prepare_caption_fonts(self, payload):
+        payload = reveal_caption(payload)
         fonts = self.label.fonts
-        if self._editing_target or payload.get('is_status') or fonts is None or not fonts.settings.get('enabled'):
-            return
         context = payload.get('context') or {}
-        runs = self._translation_runs(payload.get('runs', []))
-        if not runs:
+        if self._editing_target or fonts is None or not fonts.settings.get('enabled'):
+            return
+        waiting = payload.get('is_status') or caption_is_waiting(context)
+        runs = [] if waiting else self._translation_runs(payload.get('runs', []))
+        if not runs and not waiting:
             text = self._normalize_caption(payload['text'])
-            if not text.strip():
-                return
-            runs = [{'text':text}]
+            if text.strip():
+                runs = [{'text':text}]
         original, source_runs = self._project_original(context)
         if not self.config.get('overlay_show_original'):
             original = ''
         elif not context:
             original = self._original
-        self.label.prepare_caption_fonts(runs, original, source_runs, context.get('typography', {}),
-                                         context.get('game_id', ''))
+        if not runs and not original:
+            return
+        game_id = context.get('game_id', '')
+        page = caption_font_scope(payload, self._display_page)
+        runs, source_runs, typography = self.label.retain_caption_typography(
+            page, runs, original, source_runs, context.get('typography', {}), game_id)
+        self.label.prepare_caption_fonts(runs, original, source_runs, typography, game_id,
+                                         page=page, source_italic=bool(context.get('italic')))
 
-    def _sync_original(self):
-        previous_runs = self.label.source_runs
-        original, self.label.source_runs = self._project_original(self._display_context)
+    def _sync_caption(self, runs=None, *, allow_append=False, refresh_fonts=False):
+        original, source_runs = self._project_original(self._display_context)
         if self._display_context:
             self._original = original
         original = self._original if self.config.get('overlay_show_original') and not self._status else ''
-        unchanged = original == self.label.original_text
-        self.label.original_text = original
-        if original and unchanged and previous_runs != self.label.source_runs and self.label._edit_range is None:
-            self.label._compose()
-
-    def _sync_translation(self):
-        if self._editing_target or not self._display_runs:
-            return
-        self.label.set_runs(self._translation_runs())
+        return self.label.set_caption(runs, original=original, source_runs=source_runs,
+            source_typography=self._display_context.get('typography', {}),
+            game_id=self._display_context.get('game_id', ''), page=self._display_page,
+            allow_append=allow_append, refresh_fonts=refresh_fonts, caption_base=self._caption_base_fonts,
+            source_italic=bool(self._display_context.get('italic')))
 
     def _translation_runs(self, runs=None):
-        runs = deepcopy(self._display_runs if runs is None else runs)
-        for run in runs:
-            if run.get('speaker'):
-                run['prefix'] = f"【{run['speaker']}】" if self.config.get('show_character_name') else ''
-        return runs
+        names = self.config.get('show_character_name', False)
+        if runs is None and caption_is_waiting(self._display_context):
+            return [dict(run, prefix=run.get('prefix', ''), speaker='', typography={}, style_spans=[], italic=False)
+                    for run in self._display_runs]
+        return [{**run, 'prefix': self._run_prefix(run, names)}
+                for run in (self._display_runs if runs is None else runs)]
 
     def set_edit_context(self, dialogue, choices):
         if self._failed or self._edit_exit_dialog is not None or self._manual_save is not None:
@@ -710,19 +950,26 @@ class TranslationOverlay(OverlayWindow):
             super().set_edit_context(dialogue, choices)
         self._sync_tools()
 
-    def _apply_read_window_size(self, width, height):
+    def _read_chrome_height(self, width):
         chrome_height = 0
         if self._chrome_ready:
+            if width != self.width():
+                self._layout_toolbar(width)
             self.recovery_container.setVisible(self._text_panel_visible and any(
-                not widget.isHidden() for widget in (self.notice, self.retry, self.review)))
+                not widget.isHidden() for widget in (self.notice, self.retry, self.review,self.quota_notice,self.quota_services)))
             chrome_height = self.HEADER_HEIGHT
+            if not self.slot_translation.isHidden():
+                available = width - self.layout().contentsMargins().left() - self.layout().contentsMargins().right()
+                chrome_height += self.slot_translation.heightForWidth(available) + self.layout().spacing()
             if not self.notice.isHidden():
                 available = width - self.layout().contentsMargins().left() - self.layout().contentsMargins().right()
                 chrome_height += max(self.notice.sizeHint().height(), self.notice.heightForWidth(available)) + self.layout().spacing()
             if not self.retry.isHidden() or not self.review.isHidden():
                 chrome_height += 32 + self.layout().spacing()
-        super()._apply_read_window_size(width, height + chrome_height)
-        self._position_toolbar()
+            if not self.quota_notice.isHidden():
+                available=width-self.layout().contentsMargins().left()-self.layout().contentsMargins().right()
+                chrome_height+=max(self.quota_panel.sizeHint().height(),self.quota_panel.heightForWidth(available))+self.layout().spacing()
+        return super()._read_chrome_height(width) + chrome_height
 
     def _sync_toolbar_appearance(self):
         background_opacity = float(self.config.get('overlay_background_opacity', .8))
@@ -739,7 +986,6 @@ class TranslationOverlay(OverlayWindow):
         opacity = float(self.config.get('overlay_background_opacity', .8))
         # Nonzero alpha keeps Windows layered-window blank pixels hit-testable,
         # even at the minimum overall window opacity (0.1).
-        from math import ceil
         hit_opacity = ceil(255 / round(255 * float(self.config.get('overlay_opacity', 1)))) / 255
         fill = rgba(self.colors['surface'], max(opacity, hit_opacity))
         border = self.colors['border'] if self.config.get('overlay_border', True) else 'transparent'
@@ -762,22 +1008,20 @@ class TranslationOverlay(OverlayWindow):
         if self._chrome_ready:
             self.read_container.set_border(self._read_border_color())
 
-    def _adjust_height(self, *, caption_update=False):
+    def _adjust_height(self, *, caption_update=False, pending=False, origin=None):
         if self._chrome_ready and not self._text_panel_visible:
-            self._caption_shrink_timer.stop()
             self._layout_toolbar()
             self._position_toolbar()
             for handle in self._read_resize_handles.values():
                 handle.hide()
             return
-        super()._adjust_height(caption_update=caption_update, pending=caption_update and self._partial)
-        if self._chrome_ready:
-            self._sync_panel_styles()
+        super()._adjust_height(caption_update=caption_update, pending=pending, origin=origin)
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        self._sync_tools()
-        self._position_toolbar()
+        if self._chrome_ready and event.size().width() != event.oldSize().width():
+            self._layout_toolbar()
+            self._position_toolbar()
 
     def moveEvent(self, event):
         super().moveEvent(event)
@@ -792,9 +1036,18 @@ class TranslationOverlay(OverlayWindow):
         point = QCursor.pos()
         if self.toolbar.rect().contains(self.toolbar.mapFromGlobal(point)):
             return True
+        if not self._read_panel_contains(point):
+            return False
         if self.passthrough and float(self.config.get('overlay_background_opacity', .8)) == 0:
             return self.label.contains_glyph(self.label.viewport().mapFromGlobal(point))
-        return self._read_panel_contains(point)
+        return True
+
+    def _toolbar_tracking_interval(self, hovered):
+        if (hovered or self._menu_open or
+                (not self.passthrough and self.frameGeometry().adjusted(-96, -96, 96, 96).contains(QCursor.pos()))):
+            return 50
+        # The separate toolbar can miss pointer events when focus or mouse grabs change.
+        return 250 if self.passthrough and self._text_panel_visible else None
 
     def _update_toolbar_hover(self):
         self._toolbar_visibility.update()
@@ -833,7 +1086,6 @@ class TranslationOverlay(OverlayWindow):
         if self._chrome_ready:
             self._sync_input_passthrough()
             self._position_toolbar()
-            self._toolbar_hover_timer.start()
             self._update_toolbar_hover()
 
     def set_passthrough(self, enabled):
@@ -858,7 +1110,7 @@ class TranslationOverlay(OverlayWindow):
                 QToolTip.hideText()
             else:
                 self._reveal_toolbar()
-        self._update_read_border()
+        self._update_toolbar_hover()
         self._sync_tools()
         self.interaction_changed.emit(self.interaction_state())
 
@@ -870,7 +1122,9 @@ class TranslationOverlay(OverlayWindow):
 
     def _position_toolbar(self):
         if self._chrome_ready:
-            self.toolbar.move(self.toolbar_anchor.mapToGlobal(QPoint(0, 0)))
+            point = self.toolbar_anchor.mapToGlobal(QPoint(0, 0))
+            if self.toolbar.pos() != point:
+                self.toolbar.move(point)
 
     def interaction_state(self):
         return {'visible': self.isVisible(), 'passthrough': self.passthrough}
@@ -883,7 +1137,7 @@ class TranslationOverlay(OverlayWindow):
 
     def eventFilter(self, watched, event):
         if self._chrome_ready:
-            if watched in (self.notice, self.retry, self.review) and event.type() in (
+            if watched in (self.notice, self.retry, self.review,self.quota_notice,self.quota_services) and event.type() in (
                     QEvent.Show, QEvent.Hide, QEvent.ShowToParent, QEvent.HideToParent):
                 self._height_adjust_timer.start(0)
             if (watched in (self.toolbar, self.tools['drag'])
@@ -953,9 +1207,8 @@ class TranslationOverlay(OverlayWindow):
         if self._chrome_ready and self.passthrough:
             self._apply_passthrough(False)
         if self._display_runs:
-            self.label.end_edit()
-            self.label.original_text = self._original if self.config.get('overlay_show_original') and not self._status else ''
-            self.label.set_runs(self._translation_runs())
+            self.label.end_edit(recompose=False)
+            self._sync_caption(self._translation_runs())
         super()._apply_edit_target(target, move_cursor_end)
         if self._chrome_ready:
             saved = self._drafts.get(target_key(target))
@@ -967,14 +1220,22 @@ class TranslationOverlay(OverlayWindow):
 
     def _exit_edit_mode(self):
         super()._exit_edit_mode()
-        self._sync_original()
-        self._sync_translation()
-        self._adjust_height()
         self._apply_passthrough(self.config.get('overlay_passthrough', False))
         self._sync_tools()
         callback, self._after_edit_exit = self._after_edit_exit, None
         if callback:
             QTimer.singleShot(0, callback)
+
+    def _restore_read_caption(self):
+        self.label.end_edit(recompose=False)
+        if self._display_runs:
+            runs = self._translation_runs()
+        elif self._pending_text is not None:
+            runs = [{'text': self._pending_text}]
+        else:
+            runs = None
+        self._pending_text = None
+        self._sync_caption(runs)
 
     def _submit_edit(self, manual=False):
         payload = self._build_edit_payload()
@@ -1104,6 +1365,7 @@ class TranslationOverlay(OverlayWindow):
             menu._toolbar_popup_y = point.y()
             pos = self.mapFromGlobal(point)
         self._menu_open = True
+        self._update_toolbar_hover()
         QToolTip.hideText()
         try:
             super()._exec_context_menu(menu, pos)
@@ -1111,13 +1373,25 @@ class TranslationOverlay(OverlayWindow):
             self._menu_open = self._popup_panel is not None
             if not self._menu_open:
                 self._update_toolbar_hover()
+                self._queue_stacking_update()
             menu.deleteLater()
 
     def clipboard_text(self, kind):
         if self._status:
             return ''
-        return {'translation': self.label.text(), 'original': self._original_text_for_clipboard(),
-                'all': self._all_text_for_clipboard(self.label.text())}[kind]
+        translation = self.label.text()
+        if self._deferred_caption is not None:
+            names = self.config.get('show_character_name', False)
+            translation = ('\n'.join(self._run_prefix(run, names) + run['text'] for run in self._display_runs)
+                           if self._display_runs else self._normalize_caption(self._deferred_caption['text']))
+        return {'translation': translation, 'original': self._original_text_for_clipboard(),
+                'all': self._all_text_for_clipboard(translation)}[kind]
+
+    def _original_text_for_clipboard(self):
+        original = super()._original_text_for_clipboard()
+        if not original and self._deferred_caption is not None and not self._status:
+            return self._original
+        return original
 
     def invoke_shortcut(self, action):
         if action != 'overlay_retranslate':
@@ -1310,6 +1584,8 @@ class TranslationOverlay(OverlayWindow):
         for key, _, _ in TOOLBAR_ACTIONS:
             box = PopupToggleCheckBox(tr('overlay.' + key), toolbar_content)
             box.setObjectName('popupToolbarToggle')
+            box.setIcon(self.tools[key].icon())
+            box.setIconSize(self.tools[key].iconSize())
             box.setAccessibleName(tr('overlay.' + key))
             box.setCursor(Qt.PointingHandCursor)
             box.setFixedHeight(32)
@@ -1338,12 +1614,17 @@ class TranslationOverlay(OverlayWindow):
         self.more_menu(pos)
 
     def _sync_font_choice(self, fonts):
-        fonts.sync(self.config['font_family'], self.config.get('overlay_recent_fonts', []))
-        if self._capabilities['fonts.adaptation'] and self.config['font_adaptation']['enabled']:
+        from fonts import overlay_choice
+        choice = overlay_choice(self.config)
+        fonts.sync(choice or self.config['font_family'], self.config.get('overlay_recent_fonts', []))
+        if self._capabilities['fonts.adaptation'] and choice is None:
             fonts.setCurrentIndex(0)
 
     def set_capability_state(self, state):
-        self._capabilities.update({key:bool(state[key]) for key in self._capabilities if key in state})
+        capabilities = {key: bool(state.get(key, key == 'ocr')) for key in self._capabilities}
+        if capabilities == self._capabilities:
+            return
+        self._capabilities = capabilities
         if self._popup_panel is not None:
             fonts=self._popup_panel.findChild(PopupFontComboBox,'font_family')
             if fonts is not None:
@@ -1456,6 +1737,7 @@ class TranslationOverlay(OverlayWindow):
             previous.close()
         self._popup_panel = panel
         self._menu_open = True
+        self._update_toolbar_hover()
         self._watch_popup(panel, self.tools[button] if button is not None else None)
         panel.destroyed.connect(lambda *_args, current=panel: self._settings_closed(current))
         panel.show()
@@ -1467,3 +1749,4 @@ class TranslationOverlay(OverlayWindow):
         self._popup_panel = None
         self._menu_open = False
         self._update_toolbar_hover()
+        self._queue_stacking_update()

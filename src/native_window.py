@@ -154,24 +154,75 @@ def configure_overlay_behavior(widget):
 class GameOverlayStacking:
     """Repair stacking relative to the foreground game without topping other tools."""
 
+    FOREGROUND_EVENT = 0x0003
+    LOCATION_EVENT = 0x800B
+    POLL_MS = 250
+    CALIBRATION_MS = 1750
+
     def __init__(self):
         self.executable = ''
         self.pid = 0
         self._foreground = None
         self._is_game = False
+        self._queue_update = None
+        self._stop_foreground = None
+        self._stop_location = None
+        self._watched_window = None
 
     def set_game(self, executable, pid):
         executable = os.path.normcase(os.path.abspath(executable)) if executable else ''
-        if (executable, pid) != (self.executable, self.pid):
-            self.executable, self.pid = executable, pid
-            self._foreground = None
+        if (executable, pid) == (self.executable, self.pid):
+            return False
+        self.stop_tracking()
+        self.executable, self.pid = executable, pid
+        self._foreground = None
+        return True
 
     @property
     def enabled(self):
-        return sys.platform == 'win32' and bool(self.executable or self.pid)
+        return (sys.platform == 'win32' and bool(self.executable or self.pid)
+                and os.environ.get('QT_QPA_PLATFORM', '').casefold() != 'offscreen')
+
+    @property
+    def interval(self):
+        watching = self._stop_foreground and (not self._watched_window or self._stop_location)
+        return self.CALIBRATION_MS if watching else self.POLL_MS
+
+    def start_tracking(self, queue_update):
+        if self._queue_update is not None or not self.enabled:
+            return
+        self._queue_update = queue_update
+        self._stop_foreground = _watch_win_event(self.FOREGROUND_EVENT, self._foreground_changed)
+
+    def stop_tracking(self):
+        self._queue_update = None
+        self._watch_location(None)
+        if self._stop_foreground:
+            self._stop_foreground()
+            self._stop_foreground = None
+
+    def _foreground_changed(self, _window, _object_id, _child_id):
+        if self._queue_update is not None:
+            self._queue_update()
+
+    def _watch_location(self, target):
+        if target == self._watched_window:
+            return
+        if self._stop_location:
+            self._stop_location()
+        self._watched_window, self._stop_location = target, None
+        if target:
+            window, thread_id = target
+
+            def changed(handle, object_id, child_id):
+                if (handle == window and object_id == child_id == 0
+                        and self._watched_window == target and self._queue_update is not None):
+                    self._queue_update()
+
+            self._stop_location = _watch_win_event(self.LOCATION_EVENT, changed, thread_id=thread_id)
 
     def keep_above_game(self, handles):
-        if not self.enabled or os.environ.get('QT_QPA_PLATFORM', '').casefold() == 'offscreen':
+        if not self.enabled:
             return
         import win32con
         import win32gui
@@ -181,13 +232,16 @@ class GameOverlayStacking:
         try:
             game = win32gui.GetForegroundWindow()
             if not game:
+                self._watch_location(None)
                 return
-            _, pid = win32process.GetWindowThreadProcessId(game)
+            thread_id, pid = win32process.GetWindowThreadProcessId(game)
             if self._foreground != (game, pid):
                 self._foreground = (game, pid)
                 self._is_game = bool(
                     (self.pid and (pid == self.pid or self.pid in process_ancestry(pid))) or
                     (self.executable and process_executable_path(pid) == self.executable))
+            if self._stop_foreground:
+                self._watch_location((game, thread_id) if self._is_game else None)
             if not self._is_game:
                 return
             anchor = game
@@ -209,3 +263,30 @@ class GameOverlayStacking:
         except win32gui.error:
             # Foreground windows can disappear between these native queries.
             return
+
+
+def _watch_win_event(event, callback, *, thread_id=0):
+    """Subscribe on the Qt thread, which dispatches out-of-context WinEvents."""
+    import ctypes
+    from ctypes import wintypes
+
+    user32 = ctypes.WinDLL('user32')
+    procedure = ctypes.WINFUNCTYPE(None, wintypes.HANDLE, wintypes.DWORD, wintypes.HWND,
+                                   wintypes.LONG, wintypes.LONG, wintypes.DWORD, wintypes.DWORD)
+    set_hook = user32.SetWinEventHook
+    set_hook.argtypes = (wintypes.DWORD, wintypes.DWORD, wintypes.HMODULE, procedure,
+                         wintypes.DWORD, wintypes.DWORD, wintypes.DWORD)
+    set_hook.restype = wintypes.HANDLE
+    unhook = user32.UnhookWinEvent
+    unhook.argtypes = (wintypes.HANDLE,)
+    unhook.restype = wintypes.BOOL
+
+    @procedure
+    def receive(_hook, _event, window, object_id, child_id, _thread, _time):
+        callback(window, object_id, child_id)
+
+    handle = set_hook(event, event, None, receive, 0, thread_id, 0)  # WINEVENT_OUTOFCONTEXT
+    if not handle:
+        return None
+    # The default argument retains the C callback until after unregistration.
+    return lambda _receive=receive: unhook(handle)

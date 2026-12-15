@@ -12,6 +12,21 @@ LENGTH_RATIO_LIMIT = 3.0
 LENGTH_RATIO_MIN_OUTPUT_LENGTH = 100
 PLACEHOLDER_PATTERN = re.compile(r"⟦RL_[A-Z]+(?:_\d+)?⟧")
 REPEAT_PATTERN = re.compile(r"(.)\1{" + str(REPEAT_CHAR_LIMIT) + r",}", re.S)
+_BATCH_RECORD_HEADER = re.compile(r"(?m)^[ \t]*\[([cp]?\d+)\]\[[^\[\]\r\n]*\]")
+_MARKDOWN_HEADING = re.compile(r"(?m)^[ \t]*#{1,6}[ \t]+\S")
+_MARKDOWN_FENCE = re.compile(r"`{3,}")
+_MARKDOWN_SEPARATOR = re.compile(r"(?m)^[ \t]*-{3,}[ \t]*\r?$")
+_BOLD_PREFIX = re.compile(r"(?m)^[ \t]*\*\*[ \t]+")
+_PROMPT_MARKER = re.compile(
+    r"(?<![A-Za-z0-9_])(?:CURRENT_LINES|TARGET_LANGUAGE|Entity[ \t]+Updates|Translation[ \t]+Task)(?![A-Za-z0-9_])",
+    re.IGNORECASE,
+)
+
+
+def has_merged_batch_records(source, translation):
+    """A decoded body may only contain numbered record headers present in its source."""
+    headers = _BATCH_RECORD_HEADER.findall(translation)
+    return bool(headers and Counter(headers) - Counter(_BATCH_RECORD_HEADER.findall(source)))
 
 
 def repair_unclosed_brackets(source: str, text: str) -> str:
@@ -58,6 +73,33 @@ def clean_text(text: str) -> str:
     ).strip()
 
 
+def translation_structure_issue(source, translation, *, partial=False):
+    """Reject new model scaffolding while preserving literal source formatting."""
+    pending_line = partial and not translation.rstrip(' \t').endswith(('\n', '\r'))
+    source, value = clean_text(source), clean_text(translation)
+    markers = lambda text: {re.sub(r'[ \t]+', ' ', match[0]).casefold()
+                            for match in _PROMPT_MARKER.finditer(text)}
+    if markers(value) - markers(source):
+        return 'prompt_leak'
+    for pattern in (_MARKDOWN_HEADING, _MARKDOWN_FENCE):
+        if pattern.search(value) and not pattern.search(source):
+            return 'markdown_leak'
+    if len(value.splitlines()) > 1 and not _MARKDOWN_SEPARATOR.search(source):
+        for match in _MARKDOWN_SEPARATOR.finditer(value):
+            if not pending_line or match.end() < len(value):
+                return 'markdown_leak'
+    if '**' not in source:
+        for match in _BOLD_PREFIX.finditer(value):
+            end = value.find('\n', match.end())
+            if end < 0:
+                if pending_line:
+                    continue
+                end = len(value)
+            if '**' not in value[match.end():end]:
+                return 'markdown_leak'
+    return ''
+
+
 @dataclass(frozen=True)
 class TranslationQuality:
     text: str
@@ -76,20 +118,27 @@ class TranslationQuality:
 
 
 def repeated_character(source, value, *, partial=False):
+    """Allow bounded source repetitions, including translated vocalizations."""
     matches = REPEAT_PATTERN.finditer(value)
     match = next(matches, None)
     if match is None:
         return ''
-    decorations = Counter((run[1], len(run[0])) for run in REPEAT_PATTERN.finditer(source)
-                          if run[1].isspace() or unicodedata.category(run[1])[0] in ('P', 'S'))
+    source_runs = Counter((run[1], len(run[0])) for run in REPEAT_PATTERN.finditer(source))
     while match is not None:
         char, size = match[1], len(match[0])
-        if decorations[char, size]:
-            decorations[char, size] -= 1
-        elif not (partial and match.end() == len(value) and
-                  any(available and symbol == char and length > size
-                      for (symbol, length), available in decorations.items())):
+        candidates = []
+        for (original, length), available in source_runs.items():
+            if not available or not (original == char or (original.isalpha() and char.isalpha())):
+                continue
+            # Letter runs may change language; other runs keep their character.
+            # Decorations retain their exact length except while still streaming.
+            if length == size or (length > size and
+                    (char.isalnum() or partial and match.end() == len(value))):
+                candidates.append((original, length))
+        if not candidates:
             return char
+        # Consume the smallest sufficient run, leaving longer source runs available.
+        source_runs[min(candidates, key=lambda run: run[1])] -= 1
         match = next(matches, None)
     return ''
 
@@ -104,7 +153,11 @@ def exceeds_translation_length(source, value):
 
 def stream_output_issue(source, translation, *, partial=True):
     """Check limits that can already be evaluated on unfinished text."""
+    if issue := translation_structure_issue(source, translation, partial=partial):
+        return issue
     source, value = clean_text(source), clean_text(translation)
+    if has_merged_batch_records(source, value):
+        return 'merged_batch_records'
     if repeated_character(source, value, partial=partial):
         return 'repeat_char'
     if exceeds_translation_length(source, value):
@@ -119,6 +172,10 @@ def validate_translation(source: str, translation: str) -> TranslationQuality:
     reasons = []
     if not value:
         reasons.append("empty")
+    if issue := translation_structure_issue(source, translation):
+        reasons.append(issue)
+    if has_merged_batch_records(source_clean, value):
+        reasons.append("merged_batch_records")
     if sorted(PLACEHOLDER_PATTERN.findall(strip_styles(source))) != sorted(PLACEHOLDER_PATTERN.findall(strip_styles(translation))):
         reasons.append("placeholder_mismatch")
     if len(source_clean.splitlines()) > 1 and re.fullmatch(r"[^\r\n:：]+[:：]\s*", value):

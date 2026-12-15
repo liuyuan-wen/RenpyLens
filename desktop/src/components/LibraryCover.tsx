@@ -79,13 +79,13 @@ export default function LibraryCover({
     return () => observer.disconnect();
   }, []);
   useEffect(() => {
-    if (visible && game.exe_path)
+    if (visible && game.exe_path && (game.available || !game.cover_version))
       void call("games.media.refresh", {
         game_id: game.game_id,
         force: false,
         automatic: true,
       }).catch(() => {});
-  }, [visible, game.game_id, game.exe_path]);
+  }, [visible, game.game_id, game.exe_path, game.available, game.cover_version]);
   const image = useQuery({
     queryKey: [
       "game-cover",
@@ -99,8 +99,8 @@ export default function LibraryCover({
         game_id: game.game_id,
         ...size,
       }),
-    enabled: visible && !!game.exe_path && size.width > 0 && size.height > 0,
-    placeholderData: (previous) => previous,
+    enabled: visible && !!(game.exe_path || game.cover_version) && size.width > 0 && size.height > 0,
+    placeholderData: (previous, query) => query?.queryKey[1] === game.game_id ? previous : undefined,
     staleTime: Infinity,
     gcTime: 60000,
     retry: false,
@@ -136,12 +136,12 @@ export default function LibraryCover({
       ) : (
         <>
           <div className="library-cover-placeholder">
-            {loading || image.isFetching ? (
+            {!game.cover_version && loading && !image.data?.data_url ? (
               <span
                 role="status"
                 aria-label={t("library.cover_searching", { name: game.title })}
               >
-                <Loader2 size={32} className="spin" />
+                <Loader2 size={18} className="spin" />
               </span>
             ) : (
               <Gamepad2 size={42} strokeWidth={1.1} />

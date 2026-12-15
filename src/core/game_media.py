@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 from collections import OrderedDict
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, nullcontext
 from copy import deepcopy
 import hashlib
 from io import BytesIO
@@ -22,6 +22,7 @@ from core.game_library import _resource_name, _VIDEO_EXTENSIONS, _video_frame, _
 from core.media_providers import (MediaCancelled, MediaDeferred, MediaHttp, VndbProvider,
                                   SteamProvider, MAX_IMAGE_BYTES, normalized_title, edition_signature, external_id,
                                   title_search_queries)
+from renpylens_sdk.contracts import check_cancelled
 
 _TITLE_MATCH_REVISION = 4
 
@@ -385,12 +386,20 @@ class GameMedia:
                 self.library._no_cover.add(game_id)
         self.notify_changed(game_id)
 
+    def _scan_local(self, game_id, check, force, priority):
+        with nullcontext() if priority else self.artwork.background(check):
+            return self._local(game_id, check, force)
+
     def refresh(self, game_id, *, provider="", force=True, automatic=False, priority=True):
         if provider and provider not in self.providers:
             raise ValueError("Unknown image provider")
-        if not self._exists(game_id):
-            raise ValueError("Game is not in the library")
+        if automatic and not force and self.artwork.defer_discovery(self.library.cover_path(game_id)):
+            return {"running": False}
         with self._lock:
+            if not self._exists(game_id):
+                if automatic and not priority:
+                    return {"running": False}
+                raise ValueError("Game is not in the library")
             if self._closed:
                 raise MediaCancelled()
             if game_id not in self._running:
@@ -425,9 +434,9 @@ class GameMedia:
                     arguments = pending.pop(game_id)
                 else:
                     game_id, arguments = pending.popitem(last=False)
-            self._refresh(game_id, *arguments)
+            self._refresh(game_id, *arguments, priority=priority)
 
-    def _refresh(self, game_id, generation, only, force, automatic):
+    def _refresh(self, game_id, generation, only, force, automatic, *, priority=True):
         check = lambda: self._check(game_id, generation)
         started = time.monotonic()
         local = None
@@ -448,7 +457,7 @@ class GameMedia:
                         self._save_state(game_id, state)
                         force = True
             if not only:
-                local = self._local_pool.submit(self._local, game_id, check, force)
+                local = self._local_pool.submit(self._scan_local, game_id, check, force, priority)
             if automatic and not self.config.get("library_online_media", True):
                 return
             # Steam evidence can resolve VNDB via an exact external link.
@@ -710,33 +719,51 @@ class GameMedia:
         item = self._item(game_id, candidate_id)
         parent_check = check
         def check():
+            check_cancelled()
             parent_check()
             with self.cache.connection() as conn:
                 exists = conn.execute("SELECT 1 FROM game_media WHERE game_id=? AND id=?", (game_id, candidate_id)).fetchone()
             if not exists:
                 raise MediaRemoved("Image was removed from the gallery")
-        if thumbnail and item.get("thumbnail_url") and not item.get("file"):
-            with self._lock:
-                lock = self._download_locks.setdefault(("url", item["thumbnail_url"]), threading.Lock())
-            with lock:
-                item = self._item(game_id, candidate_id)
-                if not item.get("thumbnail_file") or not Path(item["thumbnail_file"]).is_file():
-                    duplicate = self._downloaded(item["thumbnail_url"])
-                    data = duplicate if duplicate else self.http.request("GET", item["thumbnail_url"], image=True, check=check)
-                    with self._stored(game_id, data, check) as stored:
-                        item["thumbnail_file"] = stored["file"]
-                        self._save_item(game_id, item)
-            path = Path(item["thumbnail_file"])
-        else:
+        if not thumbnail:
             item = self._cached(game_id, item, check)
             path = Path(item["file"])
-        if thumbnail:
-            with self.library.cover_lock(game_id):
-                check()
-                path, _ = self.artwork.thumbnail(path)
+        else:
+            while True:
+                with self.artwork.background(check), self.library.cover_lock(game_id):
+                    check()
+                    item = self._item(game_id, candidate_id)
+                    remote_thumb = item.get("thumbnail_url") if not item.get("file") else ""
+                    source = item.get("thumbnail_file" if remote_thumb else "file")
+                    if source and Path(source).is_file():
+                        path, _ = self.artwork.thumbnail(Path(source))
+                        break
+                # Fetch outside both locks, then resolve the current file again.
+                if remote_thumb:
+                    self._cache_thumbnail(game_id, candidate_id, remote_thumb, check)
+                else:
+                    self._cached(game_id, item, check)
         check()
         return {"path": str(path), "width": item["width"], "height": item["height"],
                 "original_available": item["original_available"]}
+
+    def _cache_thumbnail(self, game_id, candidate_id, url, check):
+        with self._lock:
+            lock = self._download_locks.setdefault(("url", url), threading.Lock())
+        with lock:
+            check()
+            item = self._item(game_id, candidate_id)
+            if (item.get("file") or item.get("thumbnail_url") != url
+                    or (item.get("thumbnail_file") and Path(item["thumbnail_file"]).is_file())):
+                return
+            data = self._downloaded(url) or self.http.request("GET", url, image=True, check=check)
+            with self.library.cover_lock(game_id):
+                check()
+                item = self._item(game_id, candidate_id)
+                if not item.get("file") and item.get("thumbnail_url") == url:
+                    with self._stored(game_id, data, check) as stored:
+                        item["thumbnail_file"] = stored["file"]
+                        self._save_item(game_id, item)
 
     def select(self, game_id, candidate_id, *, manual=True, check=None, replace=False):
         generation = self._generation.get(game_id, 0)
@@ -745,11 +772,17 @@ class GameMedia:
         with self.library.cover_lock(game_id):
             check()
             item = self._item(game_id, candidate_id)
-            if not manual and (self._manual(game_id) or (not replace and self.library.cover_path(game_id).is_file())):
-                return {"found": True}
             state = self.state(game_id)
-            state["selected_id"] = candidate_id
             path = Path(item["file"])
+            if not manual:
+                if self._manual(game_id):
+                    return {"found": True}
+                current = self.library.cover_path(game_id)
+                if current.is_file():
+                    same_id = state["selected_id"] == candidate_id
+                    if (same_id and current == path) or (not same_id and not replace):
+                        return {"found": True}
+            state["selected_id"] = candidate_id
             data = None if self.artwork.is_original(path) else self._bytes(path)
             with self._stored(game_id, data, check) as stored:
                 if stored:
@@ -786,8 +819,6 @@ class GameMedia:
             candidates = sorted((item for item in items if item["source"] == "local"),
                                 key=lambda item: item["kind"] != "local_menu")
         for item in candidates:
-            if item["id"] == state["selected_id"] and self.library.cover_path(game_id).is_file():
-                return
             try:
                 self.select(game_id, item["id"], manual=False, check=check, replace=True)
                 return

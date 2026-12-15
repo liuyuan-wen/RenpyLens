@@ -1068,6 +1068,42 @@ def statement_handler(renpy, method, parsed):
     return statements.registry.get(parsed[0], {}).get(method)
 
 
+def prediction_statement(renpy, node):
+    """Read lazy built-in statements on old engines without caching on the node."""
+    parsed = getattr(node, 'parsed', None)
+    if parsed:
+        return parsed
+    registry = getattr(getattr(renpy, 'statements', None), 'registry', {})
+    line = getattr(node, 'line', '')
+    words = tuple(line.split())
+    if not words or getattr(node, 'block', None):
+        return None
+    # A longer registered keyword can end directly before punctuation, e.g. choose().
+    tokens = tuple(re.findall(r'\w+|\S', line, re.UNICODE))
+    candidates = [name for name in registry if name and
+                  (words[:len(name)] == name or tokens[:len(name)] == name)]
+    name = max(candidates, key=len) if candidates else ()
+    if name in (('window', 'show'), ('window', 'hide'), ('window', 'auto')):
+        origin = 'renpy/common/000window.rpy'
+    elif name == ('voice',):
+        origin = 'renpy/common/00voice.rpy'
+    elif name in (('pause',), ('play',), ('queue',), ('stop',), ('play', 'music'), ('play', 'sound'),
+                  ('queue', 'music'), ('queue', 'sound'), ('stop', 'music'), ('stop', 'sound')):
+        origin = 'renpy/common/000statements.rpy'
+    else:
+        return None
+    registration = registry[name]
+    if registration.get('next') is not None:
+        return None
+    for method in ('parse', 'execute'):
+        handler = registration.get(method)
+        code = getattr(handler, '__code__', getattr(handler, 'func_code', None))
+        filename = getattr(code, 'co_filename', '').replace('\\', '/')
+        if filename != origin and not filename.endswith('/' + origin):
+            return None
+    return renpy.statements.parse(node, line, node.block)
+
+
 def presentation_statement(renpy, node):
     """Recognize standard handlers by their engine source, including overrides."""
     parsed = parsed_statement(renpy, node)
@@ -1232,7 +1268,7 @@ def script_manifest(gamedir, source_paths=None):
         ]
         for filename in files:
             lowered = filename.lower()
-            if not lowered.endswith((".rpy", ".rpyc")):
+            if not lowered.endswith((".rpy", ".rpyc", ".rpa")):
                 continue
             relative = os.path.relpath(os.path.join(root, filename), gamedir).replace("\\", "/")
             path_parts = [part.lower() for part in relative.split("/")]
@@ -1323,6 +1359,10 @@ def screen_source_records(renpy, selected_names=None):
     this deliberately uses data attributes only.  It never invokes screen
     functions, Action constructors, or user callables.
     """
+    return _screen_source_records(renpy, selected_names)
+
+
+def _screen_source_records(renpy, selected_names=None, clicked_buttons=()):
     display = getattr(renpy, "display", None)
     screen_module = getattr(display, "screen", None)
     registry = getattr(screen_module, "screens", None)
@@ -1374,7 +1414,7 @@ def screen_source_records(renpy, selected_names=None):
         return result
 
     def add_action(value, source, attribute, guard, actions, loops, bindings):
-        record = {"source": source, "attribute": attribute, "guard": guard,
+        record = {"source": source, "attribute": "action" if attribute == "clicked" else attribute, "guard": guard,
                   "texts": captions(value, guard)}
         if bindings:
             record['locals'] = dict(bindings)
@@ -1490,26 +1530,34 @@ def screen_source_records(renpy, selected_names=None):
                           "loops": list(loops), "location": {
                               "path": canonical_path(location[0], getattr(renpy.config, "gamedir", "")) if location else "",
                               "line": location[1] if len(location) > 1 else None}})
-        for attr in ("action", "alternate", "hovered", "unhovered"):
+        attrs = ("action", "alternate", "hovered", "unhovered")
+        keywords = getattr(value, "keywords", None)
+        keyword_list = getattr(value, "keyword", None)
+        if clicked_buttons and getattr(displayable, '__name__', '').lower().lstrip('_') in clicked_buttons:
+            explicit = (source_text(getattr(value, 'action', None))
+                        or hasattr(keywords, 'items') and 'action' in keywords
+                        or isinstance(keyword_list, (list, tuple)) and any(
+                            isinstance(pair, (list, tuple)) and pair and pair[0] == 'action' for pair in keyword_list))
+            if not explicit:
+                attrs += ("clicked",)
+        for attr in attrs:
             text = source_text(getattr(value, attr, None))
             if text:
                 add_action(value, text, attr, guard, actions, loops, bindings)
-        keywords = getattr(value, "keywords", None)
         if hasattr(keywords, "items"):
             for key, item in keywords.items():
-                if str(key) in ("action", "alternate", "hovered", "unhovered"):
+                if str(key) in attrs:
                     text = source_text(item)
                     if text:
                         add_action(value, text, str(key), guard, actions, loops, bindings)
                 else:
                     add_expression(item)
-        keyword_list = getattr(value, "keyword", None)
         if isinstance(keyword_list, (list, tuple)):
             for entry in keyword_list:
                 if not isinstance(entry, (list, tuple)) or len(entry) < 2:
                     continue
                 key, item = entry[0], entry[1]
-                if str(key) in ("action", "alternate", "hovered", "unhovered"):
+                if str(key) in attrs:
                     text = source_text(item)
                     if text:
                         add_action(value, text, str(key), guard, actions, loops, bindings)

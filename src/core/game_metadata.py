@@ -18,7 +18,8 @@ from renpylens_sdk.contracts import check_cancelled
 
 
 _SCRIPT_EXTENSIONS = {".rpy", ".rpym", ".rpyc", ".rpymc"}
-_SKIP_DIRS = {"tl", "saves", "cache", "images", "audio", "video", "videos", "fonts", "node_modules", ".git"}
+_SKIP_DIRS = {"tl", "saves", "cache", "images", "audio", "video", "videos", "fonts", "node_modules", ".git",
+              "_renpylens_native"}
 _MAX_SCRIPT = 2 * 1024 * 1024
 _MAX_COMPILED = 16 * 1024 * 1024
 
@@ -155,7 +156,8 @@ def _metadata_files(target):
             for name in sorted(names):
                 examined += 1
                 path = current / name
-                if path.suffix.lower() in _SCRIPT_EXTENSIONS | {".rpa"}:
+                if (path.suffix.lower() in _SCRIPT_EXTENSIONS | {".rpa"}
+                        and not name.lower().startswith(('_translator_hook', 'zz_renpylens_'))):
                     files.append(path)
                 if examined >= 6000:
                     break

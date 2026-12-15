@@ -9,6 +9,7 @@ init python:
     import socket as _tsock
     import sys as _tsys
     import threading as _tthread
+    from copy import deepcopy as _translator_copy
     import renpy as _translator_runtime
     _translator_kernel_archive = getattr(_translator_runtime, "_renpylens_kernel_path", None) or _tos.environ.get("RENPYLENS_KERNEL_PATH") or _tos.path.join(
         getattr(_translator_runtime.config, "gamedir", ""),
@@ -18,6 +19,9 @@ init python:
         _tsys.path.insert(0, _translator_kernel_archive)
     from renpylens_semantics.protocol import EventSequencer as _translator_event_sequencer
     from renpylens_semantics.protocol import PROTOCOL_VERSION as _translator_protocol_version
+    from renpylens_semantics.font_coverage import codepoints as _translator_codepoints
+    from renpylens_semantics.ui_bindings import exception_active as _translator_exception_active
+    from renpylens_semantics.ui_bindings import install_exception_guard as _translator_install_exception_guard
     from renpylens_semantics.renpy_adapter import IdentityIndex as _translator_identity_class
     from renpylens_semantics.renpy_adapter import all_nodes as _translator_all_nodes
     from renpylens_semantics.renpy_adapter import graph_id_for as _translator_graph_id_for
@@ -41,12 +45,20 @@ init python:
     _translator_control_port = {{CONTROL_PORT}}
     _translator_last_menu_signature = None
     _translator_last_current_msg = None
+    _translator_reveal_raw = ""
     _translator_last_visible_signature = None
+    _translator_redraw_scan = None
     _translator_last_resolved_who = ""
     _translator_scan_running = False
     _translator_scan_cancel_requested = False
     _translator_runtime_ready_sent = False
+    _translator_hook_enqueued = _tthread.Event()
+    _translator_runtime_enqueued = _tthread.Event()
+    _translator_runtime_controls_ready = False
+    _translator_startup_load = None
     _translator_presentation_retry = ()
+    _translator_lease_id = ''
+    _translator_lease_deadline = 0
     _translator_session_id = getattr(
         _translator_runtime, "_renpylens_session_id", None
     ) or _translator_new_session_id()
@@ -65,22 +77,32 @@ init python:
     _translator_scan_lock = _tthread.Lock()
     _translator_protocol_lock = _tthread.Lock()
     _translator_main_thread_queue = _tdeque()
+    _translator_runtime_controls = _tdeque()
+    _translator_pending_branch_frame = None
     _translator_control_generation = 0
     _translator_control_ready = _tthread.Event()
     _translator_control_error = ""
     _translator_bound_control_port = None
     _translator_event_counter = _translator_event_sequencer()
     _translator_graph_id = "{{GRAPH_ID}}"
+    _translator_pending_game = ''
     _translator_story = None
     _translator_forecast_graph = None
+    _translator_watch_paused = False
     if hasattr(_translator_presentation_class, 'bootstrap_story'):
-        _translator_story = _tjson.loads(_tos.environ.get('RENPYLENS_STORY_RUNTIME', 'null'))
+        _translator_pending_game = _tos.environ.get('RENPYLENS_PENDING_STORY', '')
+        if not _translator_pending_game:
+            _translator_story = _tjson.loads(_tos.environ.get('RENPYLENS_STORY_RUNTIME', 'null'))
         if _translator_story:
             _translator_graph_id = _translator_story['scope'][2]
     _translator_identity = None
     _translator_native_records = {}
     _translator_native_order = _tdeque()
     _translator_native_serial = 0
+    _translator_history_rows = {}
+    _translator_history_epoch = object()
+    _translator_history_ack = None
+    _translator_font_workers = _tthread.BoundedSemaphore(2)
     _translator_reading_reporter = None
     _translator_reading_job = 0
     _translator_reading_pending = None
@@ -105,13 +127,19 @@ init python:
 
     def _translator_refresh_typography(renpy):
         global _translator_last_current_msg
+        if _translator_exception_active(renpy):
+            return
         if getattr(renpy, '_renpylens_fonts_enabled', False) and _translator_last_current_msg:
             from renpylens_semantics.typography import runtime
             current = dict(_translator_last_current_msg)
             segment = dict(current.get('current_segment') or {})
             if current.get('screen_text'):
+                if segment.get('typography'):
+                    return
                 payload = _translator_get_custom_screen_payload(renpy)
                 if payload:
+                    if payload.get('displayable') is not None:
+                        _translator_capture_screen_typography(renpy, payload)
                     segment = dict(segment or {'source':current.get('what',''),'display_text':current.get('what','')})
                     segment['typography'] = payload.get('typography',{})
                     current['current_segment'] = segment
@@ -122,31 +150,57 @@ init python:
                     _translator_get_current_node(renpy))
             if (current.get('current_segment') != _translator_last_current_msg.get('current_segment')
                     or current.get('choice_segments') != _translator_last_current_msg.get('choice_segments')):
-                _translator_last_current_msg = current
+                current = _translator_remember_current(current)
                 _translator_send_type('font_update',**dict((k,current[k]) for k in
                     ('session_id','state_version','node_id','who','what','current_segment','choice_segments') if k in current))
 
     def _translator_font_resources(message):
         import base64
-        import threading
+        import time
         from renpylens_semantics.typography import resources
-        session = _translator_session_id
+        session, connection = _translator_session_id, _translator_extension_session
+        transfer_id = message.get('transfer_id', '')
+        ids = message.get('ids', ())
+        clock = getattr(time, 'monotonic', time.time)
+        deadline = clock() + 30
+
+        def send(identity, **fields):
+            left = deadline - clock()
+            if left <= 0 or (session, connection) != (_translator_session_id, _translator_extension_session):
+                return False
+            packet = dict(fields, type='font_resource', id=identity, session_id=session)
+            if transfer_id:
+                packet['transfer_id'] = transfer_id
+            return _translator_send(packet, timeout=min(1.0, left))
+
         def transfer():
-            for identity,face,data in resources(_translator_runtime,message.get('ids',())):
-                size = len(data)
-                for offset in range(0,max(1,size),256*1024):
-                    if session != _translator_session_id:
+            if not _translator_font_workers.acquire(False):
+                return
+            try:
+                missing = set(ids)
+                for identity, face, data in resources(_translator_runtime, ids):
+                    missing.discard(identity)
+                    size = len(data)
+                    if not size or size > 128 * 1024 * 1024:
+                        if not send(identity, error='font-resource-too-large' if size else 'font-resource-unavailable'):
+                            return
+                        continue
+                    for offset in range(0, size, 256 * 1024):
+                        if not send(identity, face=face, offset=offset, total=size,
+                                    data=base64.b64encode(data[offset:offset + 256 * 1024]).decode('ascii')):
+                            return
+                for identity in missing:
+                    if not send(identity, error='font-resource-unavailable'):
                         return
-                    _translator_send({'type':'font_resource','id':identity,'face':face,'offset':offset,
-                        'total':size,'data':base64.b64encode(data[offset:offset+256*1024]).decode('ascii')})
-        worker = threading.Thread(target=transfer,name='renpylens-font-resources')
-        worker.daemon = True
-        worker.start()
+            finally:
+                _translator_font_workers.release()
+
+        _translator_start_thread(transfer)
 
     def _translator_prepare_identity(renpy):
         global _translator_graph_id
         global _translator_identity
-        if _translator_story or _translator_identity is not None:
+        if _translator_story or _translator_pending_game or _translator_identity is not None:
             return
         try:
             gamedir = getattr(getattr(renpy, "config", None), "gamedir", "")
@@ -160,7 +214,7 @@ init python:
             _translator_identity = None
 
     def _translator_node_ref(node):
-        if _translator_story:
+        if _translator_story or _translator_pending_game:
             native = _translator_native_node_id(_translator_runtime, node)
             return {'node_id': native} if native else None
         if _translator_identity is None:
@@ -225,6 +279,21 @@ init python:
                 _translator_native_records.pop(_translator_native_order.popleft(), None)
         return record[1]
 
+    def _translator_completed_history(renpy, entries):
+        # Old or custom history implementations can append the active entry
+        # without marking its kind. Match the active say and its checkpoint,
+        # not the text alone (a completed visit can repeat the same line).
+        active = getattr(renpy, '_renpylens_display_context', None)
+        log = getattr(getattr(renpy, 'game', None), 'log', None)
+        checkpoint = getattr(getattr(log, 'current', None), 'identifier', None)
+        last = entries[-1] if entries else None
+        if (last is not None and active and checkpoint is not None and not getattr(last, 'kind', '')
+                and getattr(last, 'rollback_identifier', None) == checkpoint
+                and _translator_strip_text_tags(getattr(last, 'what', '') or '').strip()
+                    == _translator_strip_text_tags(active[1] or '').strip()):
+            entries = entries[:-1]
+        return [entry for entry in entries if getattr(entry, 'kind', '') != 'current']
+
     def _translator_history_position(renpy, node):
         """Read native visit/parent identities without changing rollback state."""
         log = getattr(getattr(renpy, "game", None), "log", None)
@@ -234,9 +303,8 @@ init python:
             return {}
         checkpoint = _tjson.dumps(identifier, ensure_ascii=False)
         previous = None
-        for entry in reversed(getattr(renpy.store, "_history_list", ())):
-            if getattr(entry, "kind", "") == "current":
-                continue
+        entries = getattr(renpy.store, "_history_list", ())
+        for entry in reversed(_translator_completed_history(renpy, entries)):
             parent = getattr(entry, "rollback_identifier", None)
             text = _translator_strip_text_tags(getattr(entry, "what", "") or "").strip()
             if parent is not None and text:
@@ -253,28 +321,89 @@ init python:
 
     def _translator_native_history(renpy):
         """Copy completed native entries on the engine thread; never evaluate old text."""
+        from renpylens_semantics.runtime_compat import normalize_speaker_name
+        global _translator_history_rows
         store = getattr(renpy, 'store', None)
         history = getattr(store, '_history_list', None)
+        route = getattr(store, '_renpylens_choice_context', '')
+        choices = getattr(store, '_renpylens_read_choices', ())
         if history is None or not getattr(store, '_history', True) or not getattr(getattr(renpy, 'config', None), 'history_length', 0):
-            return {'aligned': False, 'complete': False, 'entries': []}
+            _translator_history_rows = {}
+            return {'aligned': False, 'complete': False, 'choice_context':route,
+                    'entries':list(getattr(store, '_renpylens_pending_choices', ()))}
         entries = []
-        for entry in history:
-            if getattr(entry, 'kind', '') == 'current':
+        rows = {}
+        by_anchor = {}
+        for parent, choice in choices:
+            by_anchor.setdefault(parent, []).append(choice)
+        for entry in _translator_completed_history(renpy, history[-257:]):
+            identity = id(entry)
+            fields = (getattr(entry, 'what', ''), getattr(entry, 'who', ''),
+                      getattr(entry, 'rollback_identifier', None), getattr(entry, '_renpylens_read', None))
+            cached = _translator_history_rows.get(identity)
+            if cached is None or cached[0] is not entry or cached[1] != fields:
+                what, who, checkpoint, facts = fields
+                what = _translator_strip_text_tags(what or '').strip()
+                row = None
+                if what:
+                    checkpoint = _tjson.dumps(checkpoint, ensure_ascii=False) if checkpoint is not None else ''
+                    row = {'what': what, 'display_text': what,
+                           'who': normalize_speaker_name(_translator_strip_text_tags(who or '')),
+                           'entry_type': 'dialogue', 'checkpoint': checkpoint,
+                           'native_id': _translator_history_native_id(entry, checkpoint), 'token_values': {}}
+                    if facts:
+                        row.update(facts)
+                cached = (entry, fields, row)
+            rows[identity] = cached
+            if cached[2] is None:
                 continue
-            what = _translator_strip_text_tags(getattr(entry, 'what', '') or '').strip()
-            if not what:
-                continue
-            checkpoint = getattr(entry, 'rollback_identifier', None)
-            checkpoint = _tjson.dumps(checkpoint, ensure_ascii=False) if checkpoint is not None else ''
-            entries.append({'what': what, 'display_text': what,
-                'who': _translator_strip_text_tags(getattr(entry, 'who', '') or '').strip(),
-                'entry_type': 'dialogue', 'checkpoint': checkpoint,
-                'native_id': _translator_history_native_id(entry, checkpoint), 'token_values': {}})
-        return {'aligned': True, 'choice_context': getattr(store, '_renpylens_choice_context', ''),
-                'complete': bool(globals().get('_translator_history_from_start', False))
+            leading = getattr(store, '_renpylens_leading_choices', ())
+            if leading:
+                # The first menu may precede the first retained line. Bind its
+                # selected choices to that line when the engine completes it.
+                entry._renpylens_choices_before = leading
+                store._renpylens_leading_choices = ()
+            entries.extend(getattr(entry, '_renpylens_choices_before', ()))
+            entries.append(cached[2])
+            anchor = getattr(entry, '_renpylens_choice_anchor', None)
+            if anchor:
+                entries.extend(by_anchor.get(anchor, ()))
+        _translator_history_rows = rows
+        if not entries:
+            entries.extend(getattr(store, '_renpylens_pending_choices', ()))
+        return {'aligned': True, 'choice_context': route,
+                'complete': bool(getattr(store, '_renpylens_history_from_start', False))
                 and len(entries) < min(256, renpy.config.history_length), 'entries': entries[-256:]}
 
+    def _translator_history_delta(previous, history):
+        old, rows = previous['entries'], history['entries']
+        if (not old or len(rows) < len(old) or not history['aligned'] or not previous['aligned']
+                or history['choice_context'] != previous['choice_context']
+                or history.get('clear_epoch') != previous.get('clear_epoch')):
+            return None
+        for end in range(len(rows) - 1, -1, -1):
+            if rows[end] is old[-1]:
+                keep = end + 1
+                if keep <= len(old) and all(
+                        left is right for left, right in zip(old[-keep:], rows[:keep])):
+                    return len(old) - keep, rows[keep:]
+                break
+        return None
+
+    def _translator_reset_history_cursor():
+        global _translator_history_epoch, _translator_history_ack
+        with _translator_protocol_lock:
+            _translator_history_epoch = object()
+            _translator_history_ack = None
+
+    def _translator_history_context(renpy):
+        history = getattr(getattr(renpy, 'store', None), '_history_list', ()) or ()
+        limit = getattr(getattr(renpy, 'config', None), 'history_length', 0) or 0
+        return _translator_history_epoch, min(len(history), limit)
+
     def _translator_next_state_version():
+        global _translator_pending_branch_frame
+        _translator_pending_branch_frame = None
         global _translator_state_version
         runtime_version = int(getattr(
             _translator_runtime, "_renpylens_state_version", 0
@@ -282,6 +411,24 @@ init python:
         _translator_state_version = max(_translator_state_version, runtime_version) + 1
         _translator_runtime._renpylens_state_version = _translator_state_version
         return _translator_state_version
+
+    def _translator_remember_current(current):
+        global _translator_last_current_msg
+        current = _translator_copy(current)
+        current.setdefault('session_id', _translator_session_id)
+        current.setdefault('node_id', '')
+        if 'state_version' not in current:
+            current['state_version'] = _translator_next_state_version()
+        _translator_last_current_msg = _translator_copy(current)
+        return current
+
+    def _translator_suspend_error_capture():
+        global _translator_last_current_msg, _translator_last_visible_signature
+        global _translator_last_menu_signature, _translator_pending_branch_frame
+        _translator_last_current_msg = None
+        _translator_last_visible_signature = _translator_last_menu_signature = None
+        _translator_pending_branch_frame = None
+        _translator_next_state_version()
 
     def _translator_start_thread(target, args=()):
         thread = _tthread.Thread(target=target, args=args)
@@ -294,13 +441,34 @@ init python:
                 pass
         thread.start()
 
-    def _translator_send(data_dict, timeout=1.0, port=None):
+    def _translator_send(data_dict, timeout=1.0, port=None, history_ack=False):
         sock = None
+        kind = data_dict.get('type')
+        completed = None
         try:
+            # Independent loopback connections can arrive out of order. The
+            # host closes each ready socket after installing its dispatch barrier.
+            if kind == 'hook_ready':
+                completed = _translator_hook_enqueued
+            elif kind == 'runtime_ready':
+                completed = _translator_runtime_enqueued
+                _translator_hook_enqueued.wait(.25)
+            elif kind in ('current', 'visible_page', 'prefetch', 'branch_prefetch'):
+                if _translator_runtime_ready_sent and not _translator_runtime_enqueued.is_set():
+                    _translator_runtime_enqueued.wait(.5)
+            if (data_dict.get('type') in ('current','visible_page','prefetch','branch_prefetch','font_update','font_observations')
+                    and _translator_exception_active(_translator_runtime, scan_screens=False)):
+                return False
             data_dict = _translator_protocolize(data_dict)
             if data_dict.get('type') in ('current', 'visible_page') and data_dict.get('render_pack') == 1:
                 import time
                 data_dict['wire_sent_at'] = time.time()
+                # Python 2 Guests on Windows expose the performance counter as clock.
+                mono = getattr(time, 'monotonic', None)
+                if mono is None and _tsys.platform == 'win32':
+                    mono = getattr(time, 'clock', None)
+                if mono is not None:
+                    data_dict['client_sent_mono_ms'] = int(mono() * 1000)
             sock = _tsock.socket(_tsock.AF_INET, _tsock.SOCK_STREAM)
             sock.settimeout(timeout)
             sock.connect(("127.0.0.1", port or _translator_port))
@@ -308,10 +476,19 @@ init python:
                 data_dict['wire_connected_at'] = time.time()
             raw = _tjson.dumps(data_dict, ensure_ascii=False)
             sock.sendall(raw.encode("utf-8"))
+            if completed is not None:
+                sock.shutdown(_tsock.SHUT_WR)
+                sock.settimeout(.25)
+                sock.recv(1)
+            if history_ack:
+                sock.shutdown(_tsock.SHUT_WR)
+                return sock.recv(1) == b'1'
             return True
         except Exception:
             return False
         finally:
+            if completed is not None:
+                completed.set()
             if sock is not None:
                 sock.close()
 
@@ -341,25 +518,83 @@ init python:
     def _translator_send_prefetch_and_branches(prefetch, branch_message):
         _translator_send(prefetch)
         if branch_message:
-            _translator_send(branch_message)
+            _translator_send_branch_prefix(branch_message)
 
-    def _translator_send_live_and_archive(visible, archive):
+    def _translator_send_archive(archive, epoch, native_length):
+        global _translator_history_ack
+        history = archive.get('native_history')
+        if not history or not history.get('aligned'):
+            _translator_send(archive)
+            return
+        seq = archive['event_seq']
+        scope = (archive['session_id'], archive['graph_id'])
+        full = dict(archive, history_cursor=seq)
+        with _translator_protocol_lock:
+            confirmed = _translator_history_ack if epoch is _translator_history_epoch else None
+        wire = full
+        if (confirmed and confirmed[0] == scope and confirmed[1] < seq and confirmed[2] <= native_length
+                and not (archive.get('history_position') or {}).get('rollback')):
+            delta = _translator_history_delta(confirmed[3], history)
+            if delta is not None:
+                dropped, rows = delta
+                wire = dict(full, history_delta={'base': confirmed[1], 'drop': dropped},
+                            native_history=dict(history, entries=rows))
+        accepted = _translator_send(wire, history_ack=True)
+        if not accepted and wire is not full:
+            # The host may have restarted, evicted the base, or missed a
+            # packet. Resend this exact page with a self-contained window.
+            accepted = _translator_send(full, history_ack=True)
+        if accepted:
+            with _translator_protocol_lock:
+                if (epoch is _translator_history_epoch and (_translator_history_ack is None
+                        or _translator_history_ack[1] < seq)):
+                    _translator_history_ack = (scope, seq, native_length, history)
+
+    def _translator_send_live_and_archive(visible, archive, epoch=None, native_length=0):
         if visible.get('story_scope'):
             port = (_translator_story or {}).get('visible_port')
-            if not _translator_send(visible, timeout=.25, port=port) and port:
-                _translator_send(visible, timeout=.25)
+            if not _translator_send(visible, timeout=.25, port=port):
+                if not port or not _translator_send(visible, timeout=.25):
+                    archive.pop('live_page_protocol', None)
         elif not _translator_send(visible, timeout=.1):
             archive.pop('live_page_protocol', None)
-        _translator_send(archive)
+        _translator_send_archive(archive, epoch, native_length)
+
+    def _translator_waiting_for_translation():
+        import time
+        page = getattr(_translator_runtime,'_renpylens_page_progress',None)
+        return bool(page and page[1] in ('waiting','partial') and time.time()-page[2]<8)
+
+    _translator_runtime._renpylens_waiting_for_translation = _translator_waiting_for_translation
 
     def _translator_deliver_current(renpy, node, current):
+        global _translator_last_current_msg
+        if _translator_exception_active(renpy):
+            _translator_suspend_error_capture()
+            return
+        if (not hasattr(current, 'get') or 'node_id' not in current
+                or not isinstance(current.get('state_version'), int)
+                or isinstance(current.get('state_version'), bool)
+                or current.get('session_id', _translator_session_id) != _translator_session_id):
+            _translator_suspend_error_capture()
+            _translator_capture_error('current_identity', ValueError('invalid current identity'))
+            return
+        current = _translator_remember_current(current)
+        node_id = current['node_id']
         # Reserve transport order on the engine thread and send a frozen page
         # before lookahead walks the script. Prediction still reads game state
         # exclusively on this thread.
         # The first say callback can precede the first periodic ready callback.
         # Establish its native identity before the host can prepare this page.
         _translator_mark_runtime_ready()
+        import time
+        progress = getattr(renpy,'_renpylens_page_progress',None)
+        if not progress or progress[0] != current['state_version']:
+            renpy._renpylens_page_progress = (current['state_version'],'waiting',time.time(),-1)
         history = current.get('native_history',{})
+        history_context = _translator_history_context(renpy) if history.get('aligned') else ()
+        if current.get('what') and not current.get('menu_active') and getattr(getattr(renpy,'store',None),'_renpylens_pending_choices', ()):
+            renpy.store._renpylens_pending_choices = ()
         # The current rollback-log identifier is regenerated on rollback.
         # Completed native checkpoints retain the exact visited prefix.
         from renpylens_semantics.ui_bindings import context_visit, page_visit
@@ -371,14 +606,18 @@ init python:
             script_node = (_translator_native_node_id(renpy,node)
                            if type(node).__name__ in ('Say','TranslateSay','Menu') else '')
             current['story_scope'] = list(_translator_story['scope'])
+            history['clear_epoch'] = _translator_story.get('clear_epoch', ['', ''])
             current['script_node'] = script_node
-        if _translator_presentation is not None:
+        if _translator_presentation is not None and not current.get('screen_text'):
+            segment = current.get('current_segment') or {}
             _translator_begin_page(_translator_presentation, current['state_version'], current['node_id'], current.get('what', ''),
                 visit, context_visit=render_context,pack_context=pack_context,
                 speaker={'source':current.get('who',''),'character_id':current.get('character_id','')},
-                story_source=(current.get('current_segment') or {}).get('source', current.get('what','')),
-                script_node=current.get('script_node',''),
-                menu_id=current.get('menu_id',current['node_id']),choice_segments=current.get('choice_segments',()),
+                story_source=segment.get('source', current.get('what','')),
+                script_node=current.get('script_node',''), native_history=history,
+                token_values=segment.get('token_values',{}),
+                display_affixes=(segment.get('display_prefix', ''), segment.get('display_suffix', '')),
+                menu_id=current.get('menu_id',node_id),choice_segments=current.get('choice_segments',()),
                 menu_active=bool(current.get('menu_active')),
                 menu_location=getattr(node,'name',None) if current.get('menu_active') else None)
             if (current.get('menu_active') and current.get('choice_segments')
@@ -386,8 +625,10 @@ init python:
                 # Screen construction can lay out choices before begin_page.
                 # Rebind those widgets to the active menu before its first draw.
                 _translator_presentation.snapshot()
-            if (_translator_story or _translator_bound_control_port is None or
-                    getattr(_translator_presentation,'pack_version',0) and _translator_presentation.enabled):
+            if (hasattr(_translator_presentation,'page_translation') and
+                    (_translator_story or _translator_bound_control_port is None or
+                     getattr(_translator_presentation,'pack_version',0) and (
+                         _translator_presentation.enabled or _tos.environ.get('RENPYLENS_LIVE_PAGE_PROTOCOL') == '2'))):
                 current['render_pack'] = 1
                 pack_scope = getattr(_translator_presentation,'pack_scope',())
                 if len(pack_scope)>1:
@@ -397,26 +638,26 @@ init python:
                 current['resolved_entry'] = body.get('entry_id','') if body else ''
                 current['resolved_speaker'] = (body.get('speaker') or {}).get('translation','') if body else ''
                 for choice in current.get('choice_segments', ()):
-                    binding = dict(menu_id=current['node_id'],choice_index=choice['choice_index'])
+                    if 'choice_index' not in choice:
+                        continue
+                    binding = dict(menu_id=current.get('menu_id',node_id),choice_index=choice['choice_index'])
                     row = _translator_presentation.cached('choice',binding,choice['source'])
                     if row:
                         choice['resolved_translation'] = row['translation']
                         choice['resolved_entry'] = row.get('entry_id','')
                 segment=current.get('current_segment')
-                cold_body = not body and ((segment or {}).get('source') or current.get('what','')).strip()
-                cold_choices = any(choice.get('source','').strip() and not choice.get('resolved_translation')
-                                   for choice in current.get('choice_segments',()))
                 revisioned = (_tos.environ.get('RENPYLENS_VISIBLE_PAGE_REVISION') == '1'
                               and getattr(_translator_presentation,'visible_page_revision',0) == 1)
                 has_story = ((segment or {}).get('source') or current.get('what','')).strip() or any(
                     choice.get('source','').strip() for choice in current.get('choice_segments',()))
                 live = (_tos.environ.get('RENPYLENS_LIVE_PAGE_PROTOCOL') == '2' and len(pack_scope)>=2
-                        and ((revisioned and has_story) or cold_body or cold_choices)
+                        and has_story
                         and not (segment or {}).get('screen_text')
                         and (not current.get('menu_active') or
                              getattr(_translator_presentation,'apply_visible_choices',False)))
                 if live:
                     current['live_page_protocol'] = 2
+                    _translator_last_current_msg['live_page_protocol'] = 2
                     if revisioned:
                         _translator_presentation.revisioned_delivery = True
                         current['display_identity'] = _translator_presentation.display_identity()
@@ -427,7 +668,7 @@ init python:
                     current = _translator_protocolize(current)
                 visible=dict((key,current[key]) for key in ('session_id','state_version','node_id','menu_id',
                     'menu_active','what','who','character_id','resolved_body','resolved_entry','resolved_speaker',
-                    'render_pack','pack_target_lang')
+                    'render_pack','pack_target_lang','reveal_source_end')
                     if key in current)
                 if segment is not None:
                     visible['current_segment']=dict((key,segment[key]) for key in
@@ -452,17 +693,22 @@ init python:
                     if _translator_story:
                         visible.update(story_scope=current['story_scope'], script_node=script_node)
                     _translator_start_thread(_translator_send_live_and_archive,
-                                             (visible,dict(current,prefetch_pending=True)))
+                                             (visible,dict(current,prefetch_pending=True)) + history_context)
                 else:
                     _translator_send(visible,timeout=.03)
         if current.get('live_page_protocol') != 2:
-            _translator_start_thread(_translator_send,
-                (_translator_protocolize(dict(current, prefetch_pending=True)),))
+            pending_current = _translator_protocolize(dict(current, prefetch_pending=True))
+            if history_context:
+                _translator_start_thread(_translator_send_archive, (pending_current,) + history_context)
+            else:
+                _translator_start_thread(_translator_send, (pending_current,))
         # Optional lookahead must not undo the already reported current page.
         try:
             if _translator_story:
                 if _translator_lookahead_limit:
-                    _translator_main_thread_queue.append((_translator_refresh_prefetch, ()))
+                    refresh = (_translator_refresh_prefetch, ())
+                    if refresh not in _translator_main_thread_queue:
+                        _translator_main_thread_queue.append(refresh)
             else:
                 _translator_send_forecast(renpy,node,current)
         except Exception as error:
@@ -470,6 +716,8 @@ init python:
 
     def _translator_refresh_prefetch():
         renpy = _translator_runtime
+        if _translator_exception_active(renpy):
+            return
         current = _translator_last_current_msg
         node = _translator_get_current_node(renpy)
         if (current and node and current.get('session_id') == _translator_session_id
@@ -478,6 +726,10 @@ init python:
             _translator_send_forecast(renpy,node,dict(current))
 
     def _translator_send_forecast(renpy,node,current):
+        if _translator_exception_active(renpy):
+            return
+        global _translator_pending_branch_frame
+        _translator_pending_branch_frame = None
         if _translator_prefetch_mode == 'off' or (_translator_story and not _translator_lookahead_limit):
             return
         upcoming, branches, debug, continuations = _translator_predict(
@@ -491,8 +743,8 @@ init python:
             "prefetch_debug": debug,
         }
         branch_message = None
-        if branches:
-            menu_id = branches[0].get("menu_id", "")
+        if branches or continuations:
+            menu_id = branches[0].get("menu_id", "") if branches else debug["menu_id"]
             prefetch["prefetch_menu_id"] = menu_id
             _translator_menu_versions[menu_id] = current["state_version"]
             branch_message = {
@@ -504,6 +756,10 @@ init python:
                 "linear": upcoming,
                 "branches": branches,
             }
+        if current.get('live_page_protocol') == 2:
+            prefetch['live_page_protocol'] = 2
+            if branch_message:
+                branch_message['live_page_protocol'] = 2
         if _translator_story:
             prefetch['story_scope'] = list(_translator_story['scope'])
             if branch_message:
@@ -516,10 +772,24 @@ init python:
         if branch_message:
             branch_message = _translator_protocolize(branch_message)
         _translator_start_thread(_translator_send_prefetch_and_branches,
-            (prefetch, branch_message))
+            (prefetch, _translator_freeze_branches(branch_message) if branch_message else None))
         if branch_message and continuations:
             _translator_schedule_branch_continuations(
                 continuations, current["state_version"], branch_message)
+
+    def _translator_freeze_branches(message):
+        # Branch items are append-only between slices. Freeze the record and
+        # the visible prefix length; the sender materializes and encodes it.
+        branches = [(dict(row), len(row['items'])) for row in message['branches']]
+        return dict(message, branches=branches)
+
+    def _translator_send_branch_prefix(message):
+        if (message['state_version'] != _translator_state_version
+                or message.get('prefetch_generation') != _translator_prefetch_generation
+                or ('session_id' in message and message['session_id'] != _translator_session_id)):
+            return
+        _translator_send(dict(message, branches=[dict(row, items=row['items'][:length])
+                                                 for row,length in message['branches']]))
 
     def _translator_resume_branch_prefetch(task, state_version, branch_message):
         if (_translator_lookahead_limit <= 0
@@ -527,43 +797,43 @@ init python:
             return
         if state_version != _translator_state_version:
             return
+        branches = branch_message['branches']
+        before = len(branches) + sum(len(row['items']) for row in branches)
         needs_more = task()
         if state_version != _translator_state_version:
             return
-        # The sender runs on another thread, so freeze this revision before the
-        # next continuation mutates the shared branch records.
-        payload = _tjson.loads(_tjson.dumps(branch_message, ensure_ascii=False))
-        # A continuation is a new transport event, even for the same state
-        # revision.  Allocate a fresh sequence instead of reusing the packet
-        # sent when the branch was first scheduled.
-        payload.pop("event_seq", None)
-        payload = _translator_protocolize(payload)
-        _translator_start_thread(_translator_send, (payload,))
+        if len(branches) + sum(len(row['items']) for row in branches) != before:
+            payload = _translator_freeze_branches(branch_message)
+            payload.pop("event_seq", None)
+            payload = _translator_protocolize(payload)
+            _translator_start_thread(_translator_send_branch_prefix, (payload,))
         if needs_more:
-            _translator_schedule_on_main_thread(
-                _translator_resume_branch_prefetch,
-                task,
-                state_version,
-                branch_message,
-            )
+            _translator_schedule_branch_continuations([task], state_version, branch_message)
 
     def _translator_schedule_branch_continuations(tasks, state_version, branch_message):
+        global _translator_pending_branch_frame
         for task in tasks:
-            _translator_schedule_on_main_thread(
-                _translator_resume_branch_prefetch,
-                task,
-                state_version,
-                branch_message,
-            )
+            args = (task, state_version, branch_message)
+            if _translator_drain_main_thread_queue in getattr(_translator_runtime.config, 'periodic_callbacks', ()):
+                _translator_pending_branch_frame = args
+            else:
+                _translator_schedule_on_main_thread(_translator_resume_branch_prefetch, *args)
 
     def _translator_invalidate_route(reason):
+        _translator_reset_history_cursor()
         if _translator_presentation is not None:
-            _translator_presentation.invalidate_route(clear_history=reason in ('load','start'))
-        global _translator_history_from_start
+            invalidate = _translator_presentation.invalidate_route
+            if reason in ('load', 'rollback'):
+                invalidate = getattr(_translator_presentation, 'leave_story', invalidate)
+            invalidate(clear_history=reason in ('load','start'))
         if reason in ("load", "start"):
-            _translator_history_from_start = reason == "start"
+            # Only a native start proves that a short prefix is complete.
+            # Let the same rollback store as the history carry this proof.
+            if reason == "start":
+                _translator_runtime.store._renpylens_history_from_start = True
             _translator_native_records.clear()
             _translator_native_order.clear()
+            _translator_history_rows.clear()
         global _translator_menu_versions
         global _translator_session_id
         global _translator_last_menu_signature
@@ -588,11 +858,63 @@ init python:
             reason=reason,
         )
 
+    def _translator_drain_runtime_controls():
+        if _translator_runtime_controls_ready:
+            for _ in range(len(_translator_runtime_controls)):
+                command, message = _translator_runtime_controls.popleft()
+                if message.get('session_id') != _translator_session_id:
+                    continue
+                if command == 'story_scope':
+                    if message.get('connection_generation') != _translator_extension_session:
+                        _translator_story_result(message, 'stale-connection')
+                    else:
+                        _translator_change_story_scope(message)
+                elif message.get('connection_generation', _translator_extension_session) != _translator_extension_session:
+                    continue
+                elif command == 'story_warm':
+                    warm = getattr(_translator_presentation, 'warm_visits', None)
+                    if warm and message.get('graph_id') == _translator_graph_id:
+                        warm(message)
+                elif _translator_presentation is not None or message.get('action') in ('capabilities','page_progress'):
+                    _translator_presentation_command(message)
+                elif message.get('request_id'):
+                    _translator_send_type('presentation_result', request_id=message['request_id'],
+                                          error='Presentation renderer is unavailable', mode='overlay')
+
+    def _translator_wake_display():
+        # Wake the event loop with the engine's own redraw event. Unlike
+        # PERIODIC or a synthetic input this advances no game clock or script.
+        interface = getattr(getattr(_translator_runtime, 'game', None), 'interface', None)
+        event = getattr(interface, 'redraw_event', None)
+        core = getattr(getattr(_translator_runtime, 'display', None), 'core', None)
+        pygame = getattr(core, 'pygame', None)
+        if event is not None and pygame is not None:
+            try:
+                pygame.event.post(event)
+            except pygame.error:
+                # The display can already be closing. Periodic dispatch remains
+                # installed for runtimes which do not expose a redraw event.
+                pass
+
     def _translator_drain_main_thread_queue():
+        global _translator_lease_deadline
+        global _translator_pending_branch_frame
+        branch_frame = _translator_pending_branch_frame
         # Continuations queued by this batch run on the next periodic tick.
         for _ in range(len(_translator_main_thread_queue)):
             callback, args = _translator_main_thread_queue.popleft()
             callback(*args)
+        _translator_drain_runtime_controls()
+        if branch_frame and _translator_pending_branch_frame is branch_frame:
+            _translator_pending_branch_frame = None
+            _translator_resume_branch_prefetch(*branch_frame)
+        if _translator_lease_deadline:
+            import time
+            if time.time() >= _translator_lease_deadline:
+                _translator_lease_deadline = 0
+                _translator_presentation.command(dict(action='mode',mode='overlay',request_id='lease-expired'))
+                _translator_send_type('presentation_status', actual_mode='embedded' if _translator_presentation.enabled else 'overlay',
+                                      reason='lease-expired')
         if _translator_presentation_retry:
             _translator_retry_presentation_ready()
 
@@ -663,15 +985,89 @@ init python:
                         failed(RuntimeError(str(error)))
         tick()
 
+    def _translator_watch_story(descriptor):
+        global _translator_forecast_graph
+        from renpylens_semantics.forecast_graph import ForecastGraph
+        _translator_forecast_graph = ForecastGraph.bind(_translator_forecast_graph, descriptor)
+
+    def _translator_send_runtime_ready(launch_cache, loaded):
+        global _translator_presentation_retry
+        global _translator_lease_deadline
+        global _translator_runtime_controls_ready
+        from renpylens_semantics.character_scan import store_profiles
+        _translator_send_type("runtime_ready", prediction_plugin=_translator_prediction_status,
+                              character_profiles=store_profiles(_translator_runtime),
+                              embedded_plugin=_translator_embedded_status, startup_render_units=loaded,
+                              story_version=_translator_story['scope'][2] if _translator_story else '',
+                              render_pack=getattr(_translator_presentation,'pack_version',0),
+                              live_page_protocol=2 if _tos.environ.get('RENPYLENS_LIVE_PAGE_PROTOCOL')=='2' else 1,
+                              startup_render_name=_tos.path.basename(launch_cache))
+        _translator_announce_presentation()
+        _translator_runtime_controls_ready = True
+        if getattr(_translator_presentation,'pack_version',0) and _translator_presentation.enabled:
+            import time
+            now = time.time()
+            _translator_lease_deadline = now + 12
+            _translator_presentation_retry = (now + .25, now + .75, now + 2.0, now + 4.0)
+
+    def _translator_bootstrap_render(snapshot):
+        if _translator_graph_id and snapshot.get('graph_id') == _translator_graph_id:
+            return _translator_presentation.bootstrap(snapshot)
+        return 0
+
+    def _translator_read_startup_render(path):
+        global _translator_startup_load
+        limit = 64 * 1024
+        with open(path, 'rb') as stream:
+            if _tos.fstat(stream.fileno()).st_size <= limit:
+                return _translator_bootstrap_render(_tjson.loads(stream.read().decode('utf-8')))
+            if (getattr(_translator_presentation, 'numbered_cache_sync', False)
+                    or getattr(_translator_presentation, 'cumulative_cache_sync', False)):
+                prefix = b'{"_startup_workset":'
+                initial = stream.read(len(prefix))
+                # Current worksets contain the complete cached UI. Read that
+                # line before rendering even if it exceeds the story budget;
+                # unmarked older full packs still decode on the worker below.
+                line = initial + stream.readline() if initial == prefix else b''
+                if line.startswith(prefix) and line.endswith(b',\n'):
+                    workset = _tjson.loads((line[:-2] + b'}').decode('ascii'))['_startup_workset']
+                    return _translator_bootstrap_render(workset)
+
+        # Earlier Hooks supplied only the full snapshot, and earlier Guests
+        # may require it. Decode on a worker and apply on the engine thread.
+        owner = (_translator_extension_session, _translator_graph_id, _translator_presentation)
+        token = _translator_startup_load = object()
+        def finish(snapshot):
+            global _translator_startup_load
+            if owner != (_translator_extension_session, _translator_graph_id, _translator_presentation):
+                return
+            loaded = 0
+            if _translator_startup_load is token:
+                _translator_startup_load = None
+                if snapshot is not None:
+                    try:
+                        loaded = _translator_bootstrap_render(snapshot)
+                        if loaded:
+                            _translator_presentation.redraw()
+                    except Exception as error:
+                        _translator_capture_error('startup_render', error)
+            _translator_send_runtime_ready(path, loaded)
+        def read():
+            snapshot = None
+            try:
+                with open(path, 'rb') as stream:
+                    snapshot = _tjson.loads(stream.read().decode('utf-8'))
+            except Exception as error:
+                _translator_capture_error('startup_render', error)
+            _translator_schedule_on_main_thread(finish, snapshot)
+        _translator_start_thread(read)
+        return None
+
     def _translator_mark_runtime_ready():
         global _translator_presentation
         global _translator_runtime_ready_sent
-        global _translator_presentation_retry
-        global _translator_forecast_graph
-
         if _translator_runtime_ready_sent:
             return
-
         _translator_prepare_identity(_translator_runtime)
         _translator_runtime_ready_sent = True
         if _translator_presentation is None and _translator_presentation_class is not None:
@@ -679,38 +1075,54 @@ init python:
         launch_cache = _tos.environ.pop('RENPYLENS_STARTUP_RENDER', '')
         loaded = 0
         if _translator_story:
-            _translator_presentation.bootstrap_story(_translator_story)
-            from renpylens_semantics.forecast_graph import ForecastGraph
-            _translator_forecast_graph = ForecastGraph(_translator_story)
-        elif launch_cache and hasattr(_translator_presentation, 'bootstrap'):
+            if _translator_presentation is not None:
+                _translator_presentation.bootstrap_story(_translator_story)
+            if not _translator_watch_paused:
+                _translator_watch_story(_translator_story)
+        elif not _translator_pending_game and launch_cache and hasattr(_translator_presentation, 'bootstrap'):
             try:
-                with open(launch_cache, 'rb') as stream:
-                    snapshot = _tjson.loads(stream.read().decode('utf-8'))
-                if snapshot.get('graph_id') == _translator_graph_id and _translator_graph_id:
-                    loaded = _translator_presentation.bootstrap(snapshot)
+                loaded = _translator_read_startup_render(launch_cache)
+                if loaded is None:
+                    launch_cache, loaded = '', 0
             except Exception as error:
                 _translator_capture_error('startup_render', error)
-        _translator_send_type("runtime_ready", prediction_plugin=_translator_prediction_status,
-                              embedded_plugin=_translator_embedded_status, startup_render_units=loaded,
-                              story_version=_translator_story['scope'][2] if _translator_story else '',
-                              render_pack=getattr(_translator_presentation,'pack_version',0),
-                              live_page_protocol=2 if _tos.environ.get('RENPYLENS_LIVE_PAGE_PROTOCOL')=='2' else 1,
-                              startup_render_name=_tos.path.basename(launch_cache))
-        if _translator_presentation is not None:
-            _translator_announce_presentation()
-            if getattr(_translator_presentation,'pack_version',0) and _translator_presentation.enabled:
-                import time
-                now = time.time()
-                _translator_presentation_retry = (now + .25, now + .75, now + 2.0, now + 4.0)
+        _translator_send_runtime_ready(launch_cache, loaded)
+
+    def _translator_announce_hook_ready():
+        if _translator_bound_control_port is None:
+            return
+        _translator_send_type(
+            "hook_ready",
+            control_port=_translator_bound_control_port,
+            runtime_pid=_tos.getpid(), scope_revision=(_translator_story or {}).get('scope_revision'),
+            session_id=_translator_session_id,
+            branch_prefetch=_translator_prediction_status["available"],
+            prefetch_modes=True, prefetch_control=True,
+            prediction_plugin=_translator_prediction_status,
+            embedded_plugin=_translator_embedded_status,
+            story_scope=list(_translator_story['scope']) if _translator_story else [],
+            pending_story_game=_translator_pending_game,
+            story_visible_port=(_translator_story or {}).get('visible_port'),
+            font_transfer_protocol=1,
+            game_extensions=1,
+            game_dir=getattr(_translator_runtime.config, "gamedir", ""),
+        )
 
     def _translator_announce_presentation():
         if _translator_bound_control_port is None:
             return
-        _translator_send_type('presentation_ready', game_dir=getattr(_translator_runtime.config, 'gamedir', ''), prepared_pages=True,
+        _translator_send_type('presentation_ready', game_dir=getattr(_translator_runtime.config, 'gamedir', ''),
+                                  runtime_pid=_tos.getpid(), scope_revision=(_translator_story or {}).get('scope_revision'),
+                                  state_version=_translator_state_version,
+                                  prepared_pages=_translator_presentation is not None, embedded_plugin=_translator_embedded_status,
+                                  can_capture=True, can_write=_translator_presentation is not None, mode_lease=True,
+                                  page_feedback=True,
+                                  actual_mode='embedded' if getattr(_translator_presentation,'enabled',False) else 'overlay',
                                   control_port=_translator_bound_control_port,
                                   render_cache=1, render_pack=getattr(_translator_presentation,'pack_version',0),
                                   cumulative_cache_sync=bool(getattr(_translator_presentation,'cumulative_cache_sync',False)),
                                   numbered_cache_sync=bool(getattr(_translator_presentation,'numbered_cache_sync',False)),
+                                  overlay_cache_sync=bool(getattr(_translator_presentation,'overlay_cache_sync',False)),
                                   independent_fonts=bool(getattr(_translator_presentation,'independent_fonts',False)),
                                   styled_fonts=bool(getattr(_translator_presentation,'styled_fonts',False)),
                                   text_format=int(getattr(_translator_presentation,'text_format_supported',0)),
@@ -730,10 +1142,47 @@ init python:
             _translator_announce_presentation()
 
     def _translator_presentation_command(message):
-        global _translator_presentation_retry
+        global _translator_presentation_retry, _translator_lease_id, _translator_lease_deadline
+        global _translator_presentation, _translator_presentation_class, _translator_embedded_status
+        global _translator_startup_load
         action = message.get('action')
+        if message.get('graph_id') and message['graph_id'] != _translator_graph_id:
+            return
+        if action in ('mode', 'clear', 'cache_sync'):
+            _translator_startup_load = None
+        if action == 'page_progress':
+            progress = getattr(_translator_runtime,'_renpylens_page_progress',None)
+            if progress and progress[0]==message.get('state_version') and progress[3]<message['display_revision']:
+                import time
+                _translator_runtime._renpylens_page_progress=(progress[0],message['state'],time.time(),message['display_revision'])
+            return
+        if action == 'capabilities':
+            if _translator_presentation is None:
+                _translator_presentation_class, _translator_embedded_status = _translator_load_embedded(_translator_kernel_archive)
+                if _translator_presentation_class is not None:
+                    _translator_presentation = _translator_presentation_class(_translator_runtime,_translator_send_type)
+                    if _translator_story:
+                        _translator_presentation.bootstrap_story(_translator_story)
+            _translator_announce_presentation()
+            return
+        if action == 'lease':
+            renewed = bool(_translator_presentation.enabled and _translator_lease_id
+                           and message.get('lease_id') == _translator_lease_id)
+            if renewed:
+                import time
+                _translator_lease_deadline = time.time() + 12
+            _translator_send_type('presentation_result',request_id=message['request_id'],
+                                  mode='embedded' if _translator_presentation.enabled else 'overlay',
+                                  lease_renewed=renewed, lease_id=message.get('lease_id'))
+            return
         if action == 'mode':
+            if not _translator_presentation.command(message):
+                return
             _translator_presentation_retry = ()
+            import time
+            _translator_lease_id = message.get('lease_id','') if message.get('mode') == 'embedded' else ''
+            _translator_lease_deadline = time.time()+12 if _translator_lease_id else 0
+            return
         elif action == 'prepare' and len(message.get('units', ())) == 1:
             # The host can update the current line before it has the next
             # forecast. The presenter has already matched the route at
@@ -743,39 +1192,96 @@ init python:
                 message = dict(message, units=message['units'] + list(tail))
         _translator_presentation.command(message)
 
+    def _translator_story_result(message, outcome):
+        _translator_send_type('story_scope_result', scope_revision=message.get('scope_revision'),
+                              outcome=outcome, connection_generation=message.get('connection_generation'))
+
     def _translator_change_story_scope(message):
         global _translator_story
         global _translator_last_current_msg
-        if (not _translator_story or not _translator_presentation
-                or any(message['scope'][i]!=_translator_story['scope'][i] for i in (0,2))):
+        global _translator_graph_id, _translator_pending_game, _translator_watch_paused
+        global _translator_pending_branch_frame
+        if message.get('detach'):
+            _translator_watch_paused = True
+            _translator_pending_branch_frame = None
+            _translator_watch_story(None)
+            if _translator_presentation is not None and hasattr(_translator_presentation, 'detach_index'):
+                _translator_presentation.detach_index()
+            _translator_story_result(message, 'detached')
             return
+        if _translator_watch_paused:
+            _translator_story_result(message, 'detached')
+            return
+        first = not _translator_story
+        if first:
+            if not _translator_pending_game or message['scope'][0] != _translator_pending_game:
+                _translator_story_result(message, 'unsupported-scope')
+                return
+        elif any(message['scope'][i]!=_translator_story['scope'][i] for i in (0,2)):
+            _translator_story_result(message, 'unsupported-scope')
+            return
+        if message.get('scope_revision',0) < (_translator_story or {}).get('scope_revision',0):
+            _translator_story_result(message, 'stale-revision')
+            return
+        if (not first and tuple(message['scope']) == tuple(_translator_story['scope'])
+                and message.get('scope_revision') == _translator_story.get('scope_revision')):
+            _translator_announce_hook_ready()
+            _translator_announce_presentation()
+            return
+        if _translator_presentation is not None:
+            _translator_presentation.bootstrap_story(message, switching=True)
+        if 'verified' in message:
+            _translator_watch_story(message)
+        _translator_reset_history_cursor()
         _translator_story = message
-        _translator_presentation.bootstrap_story(message, switching=True)
+        _translator_graph_id = message['scope'][2]
+        _translator_pending_game = ''
+        _translator_announce_hook_ready()
+        if _translator_presentation is not None:
+            _translator_announce_presentation()
         prior = _translator_last_current_msg
-        if prior:
-            current = dict(prior, state_version=_translator_next_state_version())
+        node = _translator_get_current_node(_translator_runtime)
+        _translator_pending_branch_frame = None
+        if _translator_exception_active(_translator_runtime):
+            _translator_suspend_error_capture()
+            return
+        if prior and prior.get('screen_text'):
+            _translator_suspend_error_capture()
+            _translator_custom_screen_interact_callback()
+        elif (prior and prior.get('session_id') == _translator_session_id
+                and prior.get('state_version') == _translator_state_version
+                and type(node).__name__ in ('Say','TranslateSay','Menu')
+                and prior.get('node_id') == _translator_menu_id(node)):
+            current = dict(prior, graph_id=_translator_graph_id, state_version=_translator_next_state_version())
             current['choice_segments'] = [dict(row) for row in prior.get('choice_segments',())]
             for choice in current['choice_segments']:
                 choice.pop('resolved_translation', None)
                 choice.pop('resolved_entry', None)
-            current.pop('resolved_body', None)
-            current.pop('event_seq', None)
-            _translator_last_current_msg = dict(current)
-            _translator_deliver_current(_translator_runtime, _translator_get_current_node(_translator_runtime), current)
+            for field in ('resolved_body','resolved_speaker','resolved_entry','event_seq',
+                          'live_page_protocol','display_identity','render_pack','pack_target_lang'):
+                current.pop(field, None)
+            current['native_history'] = _translator_native_history(_translator_runtime)
+            current = _translator_remember_current(current)
+            _translator_deliver_current(_translator_runtime, node, current)
+        elif prior:
+            _translator_suspend_error_capture()
 
     def _translator_reading_snapshot():
         global _translator_reading_job
         global _translator_reading_pending
         from renpylens_semantics.reading import ReadingReporter, catalog_steps
         reporter = ReadingReporter()
+        connection = _translator_extension_session
         snapshot_order = _translator_event_counter.next()
         _translator_reading_job = snapshot_order
         pending = set()
         _translator_reading_pending = pending
         rows = []
+        def owned():
+            return _translator_reading_job == snapshot_order and connection == _translator_extension_session
         def unavailable(error=None):
             global _translator_reading_pending
-            if _translator_reading_job == snapshot_order:
+            if owned():
                 _translator_reading_pending = None
                 _translator_send_type('reading_unavailable', snapshot_order=snapshot_order)
         try:
@@ -787,13 +1293,13 @@ init python:
             return
         def collect():
             for row in source:
-                if _translator_reading_job != snapshot_order:
+                if not owned():
                     return
                 if row is not None:
                     rows.append(row)
                 yield None
         def prepared():
-            if _translator_reading_job != snapshot_order:
+            if not owned():
                 return
             # Hash and sort only frozen strings on this worker. Engine objects
             # are read solely by collect() on the main thread.
@@ -808,7 +1314,7 @@ init python:
         def commit():
             global _translator_reading_reporter
             global _translator_reading_pending
-            if _translator_reading_job != snapshot_order:
+            if not owned():
                 return
             _translator_reading_reporter = reporter
             _translator_reading_pending = None
@@ -820,35 +1326,32 @@ init python:
             revision = reporter.revision
             def deliver():
                 for offset in range(0, len(rows), 200):
-                    if _translator_reading_job != snapshot_order:
+                    if not owned():
                         return
                     _translator_send({'type':'reading_catalog', 'revision':revision, 'snapshot_order':snapshot_order,
-                                      'items':rows[offset:offset + 200]})
+                                      'game_extensions_session':connection, 'items':rows[offset:offset + 200]})
+                if not owned():
+                    return
                 _translator_send({'type':'reading_complete', 'revision':revision,
-                                  'snapshot_order':snapshot_order, 'total':len(rows)})
+                                  'game_extensions_session':connection,'snapshot_order':snapshot_order,'total':len(rows)})
                 for identifier in observed:
-                    _translator_send_type('reading_seen', revision=revision, block_id=identifier)
+                    if not owned():
+                        return
+                    _translator_send({'type':'reading_seen', 'revision':revision,'block_id':identifier,
+                                      'game_extensions_session':connection})
             _translator_start_thread(deliver)
         _translator_run_sliced(collect(), prepared, unavailable)
 
-    def _expand_name_vars(text):
-        import re
-
-        if not text or not isinstance(text, str):
-            return text
-
-        def replacer(match):
-            var_name = match.group(1)
-            try:
-                import renpy
-                value = getattr(renpy.store, var_name, None)
-                if value is not None:
-                    return str(value)
-            except Exception:
-                pass
-            return match.group(0)
-
-        return re.sub(r"\[([a-zA-Z0-9_]+)\]", replacer, text)
+    def _expand_name_vars(text, renpy=None, strip=True, translate=False):
+        from renpylens_semantics.evaluation import make_evaluation
+        if renpy is None:
+            import renpy
+        reader = make_evaluation(renpy)
+        try:
+            return reader.text_value(text, strip=strip, translate=translate)
+        except (reader.Stop, ValueError, SyntaxError, LookupError, TypeError, ArithmeticError):
+            literal = _translator_strip_text_tags(text)
+            return literal.strip() if strip else literal
 
     def _translator_get_current_node(renpy):
         current = None
@@ -916,23 +1419,8 @@ init python:
         return result
 
     def _translator_format_text(renpy, source, resolve):
-        if "[" not in source:
-            return source
-        substitutions = getattr(renpy, "substitutions", None)
-        parser = getattr(substitutions, "parse", None)
-        legacy = parser is None
-        if legacy:
-            parser = getattr(getattr(substitutions, "formatter", None), "parse", None)
-        if parser is None:
-            raise ValueError("substitution-parser-unavailable")
-        parts = []
-        for literal, code, conversion, spec in parser(source):
-            if legacy:
-                conversion, spec = spec, conversion
-            parts.append(literal)
-            if code is not None:
-                parts.append(resolve(code, conversion, spec))
-        return "".join(parts)
+        from renpylens_semantics.evaluation import _default_format_text
+        return _default_format_text(renpy, source, resolve)
 
     def _translator_strip_text_tags(cleaned):
         import re as _tre
@@ -957,37 +1445,10 @@ init python:
     def _translator_clean_text(renpy, text, strip=True, translate=True):
         if not text:
             return ""
-        try:
-            string_types = (basestring,)
-        except NameError:
-            string_types = (str,)
-        cleaned = text if isinstance(text, string_types) else str(text)
-        translator = getattr(getattr(renpy, "translation", None), "translate_string", None)
-        if translate and translator is not None:
-            cleaned = translator(cleaned)
-
-        def resolve(code, conversion, spec):
-            expression = "[" + code
-            if conversion is not None:
-                expression += "!" + conversion
-            if spec is not None:
-                expression += ":" + spec
-            expression += "]"
-            try:
-                return renpy.substitute(expression)
-            except Exception:
-                return _expand_name_vars(expression)
-
-        try:
-            cleaned = _translator_format_text(renpy, cleaned, resolve)
-        except Exception:
-            # Retain support for engines without an exposed bracket parser.
-            try:
-                cleaned = renpy.substitute(cleaned)
-            except Exception:
-                cleaned = _expand_name_vars(cleaned)
-        cleaned = _translator_strip_text_tags(cleaned)
-        return cleaned.strip() if strip else cleaned
+        if "[" not in text and not translate:
+            literal = _translator_strip_text_tags(text)
+            return literal.strip() if strip else literal
+        return _expand_name_vars(text, renpy, strip, translate)
 
     def _translator_script_segment(renpy, node, displayed=None):
         from renpylens_semantics.graph_machine import render_segment
@@ -1009,62 +1470,11 @@ init python:
         try:
             return render_text(renpy, text)
         except ValueError:
-            return _translator_strip_text_tags(text or "").strip()
+            return ''
 
     def _translator_normalize_speaker(value):
-        import re as _tre
-
-        if value is None:
-            return ""
-
-        try:
-            string_types = (basestring,)
-        except NameError:
-            string_types = (str,)
-
-        if isinstance(value, (list, tuple, set)):
-            parts = []
-            seen = set()
-            for item in value:
-                normalized = _translator_normalize_speaker(item)
-                if normalized and normalized not in seen:
-                    seen.add(normalized)
-                    parts.append(normalized)
-            if not parts:
-                return ""
-            if len(parts) == 1:
-                return parts[0]
-            return " / ".join(parts)
-
-        if not isinstance(value, string_types):
-            return ""
-
-        try:
-            text = value.strip()
-        except Exception:
-            return ""
-
-        if not text or text in ("[]", "()", "{}", "None"):
-            return ""
-
-        class_match = _tre.match(
-            r"^<(?:class|type) ['\"](?:[^'\"]*\.)?([^.'\"]+)['\"]>$",
-            text,
-        )
-        if class_match:
-            return ""
-
-        # Do not leak Python/Ren'Py object
-        # representations into the user-facing speaker label.
-        if _tre.search(r"\bobject at 0x[0-9a-f]+\b", text, _tre.IGNORECASE):
-            return ""
-        if _tre.match(r"^<(?:function|bound method|renpy\.)", text, _tre.IGNORECASE):
-            return ""
-        if len(text) > 120:
-            return ""
-
-        text = " ".join(text.split())
-        return text
+        from renpylens_semantics.runtime_compat import normalize_speaker_name
+        return normalize_speaker_name(value)
 
     def _translator_character_id(expression, previous=""):
         """Preserve expressions, but keep literal speakers in the name namespace."""
@@ -1134,6 +1544,9 @@ init python:
     def _translator_extract_widget_text(renpy, widget, resolved=False):
         if widget is None:
             return ""
+        def visible(value):
+            from renpylens_semantics.typography import is_symbol_text
+            return "" if value and is_symbol_text(renpy,widget,value) else value
         try:
             presenter = globals().get('_translator_presentation')
             try:
@@ -1141,11 +1554,11 @@ init python:
             except (AttributeError, TypeError):
                 captured = False
             if captured:
-                return presenter.source(widget)
+                return visible(presenter.source(widget))
             if getattr(widget, 'tokenized', False):
                 from renpylens_semantics.ui_bindings import token_text
                 kinds = renpy.text.text
-                return token_text(getattr(widget,'tokens',None) or widget.text,kinds.TEXT,kinds.PARAGRAPH)
+                return visible(token_text(getattr(widget,'tokens',None) or widget.text,kinds.TEXT,kinds.PARAGRAPH))
             try:
                 string_types = (basestring,)
             except NameError:
@@ -1170,8 +1583,8 @@ init python:
             text_value = u"".join(parts)
             if resolved:
                 import re
-                return re.sub(r"\{[^{}]*\}", "", text_value).strip()
-            return _translator_clean_text(renpy, text_value)
+                return visible(re.sub(r"\{[^{}]*\}", "", text_value).strip())
+            return visible(_translator_clean_text(renpy, text_value))
         except Exception:
             return ""
 
@@ -1422,7 +1835,7 @@ init python:
         return False
 
     def _translator_get_custom_screen_payload(renpy):
-        if _translator_is_menu_page(renpy):
+        if _translator_exception_active(renpy) or _translator_is_menu_page(renpy):
             return None
         try:
             scene_lists = renpy.game.context().scene_lists
@@ -1450,19 +1863,15 @@ init python:
                 # `show text` puts Text (often wrapped in a Transform) on
                 # a scene layer, without creating a ScreenDisplayable.
                 if screen.__class__.__name__ != "ScreenDisplayable":
-                    fonts = {} if getattr(renpy,'_renpylens_fonts_enabled',False) else None
-                    body, _choices = (_translator_collect_displayable_text(renpy,screen,fonts) if fonts is not None
-                                      else _translator_collect_displayable_text(renpy,screen))
+                    body, _choices = _translator_collect_displayable_text(renpy,screen)
                     if body:
                         candidates.append({
                             "screen": "scene:%s:%s" % (layer, tag),
                             "what": "\n".join(body),
                             "choices": [],
                             "zorder": getattr(entry, "zorder", 0),
+                            "displayable": screen,
                         })
-                        if fonts is not None:
-                            from renpylens_semantics.typography import combine
-                            candidates[-1]['typography'] = combine(body,fonts)
                     continue
 
                 screen_name = getattr(screen, "screen_name", ()) or ()
@@ -1471,8 +1880,6 @@ init python:
                 primary_name = str(screen_name[0] if screen_name else "")
                 if primary_name == "_renpylens_tools":
                     continue
-                if primary_name in ("_exception", "_parse_errors"):
-                    return None
                 if primary_name in ("say", "multiple_say", "nvl"):
                     continue
 
@@ -1480,9 +1887,7 @@ init python:
                 if not is_transient and not bool(getattr(screen, "modal", False)):
                     continue
 
-                fonts = {} if getattr(renpy,'_renpylens_fonts_enabled',False) else None
-                body, choices = (_translator_collect_displayable_text(renpy,screen,fonts) if fonts is not None
-                                 else _translator_collect_displayable_text(renpy,screen))
+                body, choices = _translator_collect_displayable_text(renpy,screen)
                 if not body and not choices:
                     continue
 
@@ -1492,12 +1897,9 @@ init python:
                         "what": "\n".join(body),
                         "choices": choices,
                         "zorder": getattr(entry, "zorder", 0),
+                        "displayable": screen,
                     }
                 )
-                if fonts is not None:
-                    from renpylens_semantics.typography import combine
-                    candidates[-1]['typography'] = combine(body,fonts)
-                    candidates[-1]['choice_typographies'] = [fonts.get(choice,{}) for choice in choices]
 
         if not candidates:
             return None
@@ -1506,6 +1908,13 @@ init python:
         # screen closest to the player.
         candidates.sort(key=lambda item: item["zorder"])
         return candidates[-1]
+
+    def _translator_capture_screen_typography(renpy, payload):
+        from renpylens_semantics.typography import combine
+        fonts = {}
+        body, choices = _translator_collect_displayable_text(renpy, payload['displayable'], fonts)
+        payload['typography'] = combine(body, fonts)
+        payload['choice_typographies'] = [fonts.get(choice, {}) for choice in choices]
 
     def _translator_custom_screen_interact_callback():
         import renpy
@@ -1535,7 +1944,17 @@ init python:
             if signature == _translator_last_visible_signature:
                 return False
 
+            if getattr(renpy, '_renpylens_fonts_enabled', False) and payload.get('displayable') is not None:
+                _translator_capture_screen_typography(renpy, payload)
             _translator_last_visible_signature = signature
+            # No say widget is visible: this custom interaction supersedes
+            # the last story page, even though it has no new dialogue node.
+            # Finish deferred paint receipts as stale before publishing UI;
+            # otherwise an old accepted body can time out while input is open.
+            presenter = globals().get('_translator_presentation')
+            if presenter is not None:
+                presenter.invalidate_route()
+                presenter.snapshot()
             # Keep the callback independently loadable for older injected
             # hooks and small unit-test harnesses that do not provide the
             # optional canonical menu segment helper.
@@ -1560,8 +1979,11 @@ init python:
                 upcoming, _branches, debug, _continuations = _translator_predict(renpy, cur)
                 msg["prefetch"] = upcoming
                 msg["prefetch_debug"] = debug
-            _translator_last_current_msg = dict(msg)
-            _translator_start_thread(_translator_send, (msg,))
+            msg = _translator_remember_current(msg)
+            # Story activation resamples a still-visible custom screen. Sending
+            # it earlier would publish a menu with no usable graph identity.
+            if not _translator_pending_game:
+                _translator_start_thread(_translator_send, (msg,))
         except Exception:
             pass
         return False
@@ -1594,6 +2016,9 @@ init python:
                     display = show(*show_args, **show_kwargs)
                     if isinstance(display, tuple) and len(display) == 3:
                         remember(*display)
+                    elif isinstance(display, renpy.text.text.Text):
+                        # Legacy display_say returns the body directly.
+                        remember(display)
                     return display
                 if args:
                     args = (show_retained,) + args[1:]
@@ -1673,20 +2098,19 @@ init python:
             return True
 
         condition = item[1]
-        if condition in (None, True):
+        if condition is None or condition is True:
             return True
         if condition is False:
             return False
-
+        from renpylens_semantics.evaluation import make_evaluation
+        reader = make_evaluation(renpy)
         try:
-            if isinstance(condition, str):
-                if hasattr(renpy, "python") and hasattr(renpy.python, "py_eval"):
-                    return bool(renpy.python.py_eval(condition))
-            return bool(condition)
-        except Exception:
-            return True
+            return bool(reader.evaluate(condition))
+        except (reader.Stop, ValueError, SyntaxError, LookupError, TypeError, ArithmeticError):
+            return False
 
     def _translator_predict(renpy, current, limit=None, branch_limit=None, max_steps=1500, time_budget=0.05, choice_selector=None, input_provider=None, screen_selector=None, random_provider=None, stop_selector=None, state_names=None, label_observer=None, prefetch_candidates=False):
+        global _translator_prefetch_mode, _translator_prediction_status
         _translator_prepare_identity(renpy)
         implementation = _translator_kernel_predict
         if _translator_prefetch_mode == 'basic':
@@ -1695,8 +2119,7 @@ init python:
             limit = 60 if limit is None else limit
         elif _translator_prefetch_mode == 'off':
             implementation = _translator_unavailable_prediction
-        return implementation(
-            renpy, current, limit=limit, branch_limit=branch_limit,
+        options = dict(limit=limit, branch_limit=branch_limit,
             max_steps=max_steps, time_budget=time_budget,
             choice_selector=choice_selector, input_provider=input_provider,
             screen_selector=screen_selector, random_provider=random_provider,
@@ -1718,6 +2141,19 @@ init python:
                 'prefetch_candidates': prefetch_candidates,
             },
         )
+        try:
+            return implementation(renpy,current,**options)
+        except Exception as error:
+            if _translator_prefetch_mode != 'advanced':
+                raise
+            _translator_capture_error('prediction',error)
+            _translator_prediction_status = dict(_translator_prediction_status,available=False,reason='guest-operation-failed')
+            _translator_prefetch_mode = 'basic'
+            _translator_send_type('prefetch_status',prefetch_mode='basic',prefetch_generation=_translator_prefetch_generation,
+                                  prediction_plugin=_translator_prediction_status)
+            from renpylens_semantics.basic_prefetch.graph_machine import predict
+            options['limit'] = 60 if limit is None else limit
+            return predict(renpy,current,**options)
 
     def _translator_extract_menu_entries(renpy, menu_node, caption_only=False):
         caption = ""
@@ -1782,7 +2218,7 @@ init python:
         result = capture(renpy,raw,source,widget=widget) if getattr(renpy,'_renpylens_fonts_enabled',False) else {}
         return capture_ranges(raw,source,result)
 
-    def _translator_visible_menu_choice_segments(renpy, menu_node):
+    def _translator_visible_menu_choice_segments(renpy, menu_node, defer_typography=False):
         """Read rendered choices; screen parameters can hide AST menu items."""
         from renpylens_semantics.ui_bindings import is_text_widget, display_children as _children
         try:
@@ -1859,11 +2295,12 @@ init python:
                 if index is not None:
                     ready[0] = True
                     item = items[index]
-                    source = _translator_menu_text(renpy, item[0])
+                    displayed = _button_text(node)
+                    source = _translator_menu_text(renpy, item[0]) or displayed
                     if source:
                         result.append({
                             "source": source,
-                            "display_text": _button_text(node) or source,
+                            "display_text": displayed or source,
                             "node_id": _translator_menu_id(menu_node),
                             "edge_id": _translator_edge_id(menu_node, item[2][0], "MENU_CHOICE", index),
                             "choice_index": index,
@@ -1871,7 +2308,10 @@ init python:
                         text_widgets = ([child for child in _children(node) if is_text_widget(renpy,child)]
                                         if getattr(renpy,'_renpylens_fonts_enabled',False) else ())
                         widget = text_widgets[0] if len(text_widgets)==1 else None
-                        result[-1]['typography'] = _translator_choice_typography(renpy,item[0],source,widget)
+                        if defer_typography:
+                            result[-1]['_widget'] = widget
+                        else:
+                            result[-1]['typography'] = _translator_choice_typography(renpy,item[0],source,widget)
                     return
             for child in _children(node):
                 _walk(child)
@@ -2124,18 +2564,24 @@ init python:
         global _translator_kernel_predict, _translator_prediction_status
         global _translator_prefetch_mode, _translator_prefetch_generation
         global _translator_lookahead_limit, _translator_prefetch_count
+        if message.get('graph_id') and message['graph_id'] != _translator_graph_id:
+            return
         generation = message.get('prefetch_generation')
         if generation is not None and _translator_prefetch_generation is not None and generation < _translator_prefetch_generation:
             return
         _translator_lookahead_limit = int(message.get('lookahead_limit', 0))
         _translator_prefetch_count = int(message.get('count', 10))
         _translator_prefetch_mode = message.get('prefetch_mode', 'advanced')
+        if not _translator_prefetch_count or not _translator_lookahead_limit:
+            _translator_prefetch_mode = 'off'
         _translator_prefetch_generation = generation
         if generation is not None and _translator_prefetch_mode == 'advanced':
             _translator_kernel_predict, _translator_prediction_status = _translator_load_prediction(_translator_kernel_archive)
             if _translator_kernel_predict is None:
                 _translator_kernel_predict = _translator_unavailable_prediction
-            _translator_send_type('prefetch_status', prefetch_mode='advanced', prefetch_generation=generation,
+                _translator_prefetch_mode = 'basic'
+        if generation is not None and (message.get('prefetch_ack') or message.get('prefetch_mode') == 'advanced'):
+            _translator_send_type('prefetch_status', prefetch_mode=_translator_prefetch_mode, prefetch_generation=generation,
                                   prediction_plugin=_translator_prediction_status)
         _translator_refresh_prefetch()
 
@@ -2180,11 +2626,24 @@ init python:
                     _translator_schedule_on_main_thread(_translator_refresh_prefetch)
             elif command == "reading_snapshot":
                 _translator_schedule_on_main_thread(_translator_reading_snapshot)
-            elif command == 'presentation' and message.get('session_id') == _translator_session_id:
-                if _translator_presentation is not None:
-                    _translator_schedule_on_main_thread(_translator_presentation_command, message)
-            elif command == 'story_scope' and message.get('session_id') == _translator_session_id:
-                _translator_schedule_on_main_thread(_translator_change_story_scope, message)
+            elif command == 'story_warm':
+                if (message.get('session_id') == _translator_session_id and
+                        message.get('graph_id') == _translator_graph_id):
+                    reader = getattr(_translator_presentation, 'story_index', None)
+                    keys = message.get('keys')
+                    if message.get('units'):
+                        _translator_runtime_controls.append((command, message))
+                        if _translator_runtime_controls_ready:
+                            _translator_wake_display()
+                    elif reader:
+                        reader.prewarm(message['scope'], message['clear_epoch'], keys)
+            elif command in ('presentation', 'story_scope') and message.get('session_id') == _translator_session_id:
+                # hook_ready identifies the listener, not a built renderer.
+                # The main thread drains these commands after runtime setup.
+                _translator_runtime_controls.append((command, message))
+                if (_translator_runtime_controls_ready and message.get('action') in
+                        ('apply','visible_dialogue','visible_choices','cache_sync','font_defaults')):
+                    _translator_wake_display()
             elif command == 'font_configure' and message.get('session_id') == _translator_session_id:
                 _translator_schedule_on_main_thread(_translator_font_configure,message)
             elif command == 'font_resources' and message.get('session_id') == _translator_session_id:
@@ -2222,19 +2681,7 @@ init python:
             server.settimeout(0.5)
             _translator_bound_control_port = server.getsockname()[1]
             _translator_control_ready.set()
-            _translator_send_type(
-                "hook_ready",
-                control_port=_translator_bound_control_port,
-                session_id=_translator_session_id,
-                branch_prefetch=_translator_prediction_status["available"],
-                prefetch_modes=True, prefetch_control=True,
-                prediction_plugin=_translator_prediction_status,
-                embedded_plugin=_translator_embedded_status,
-                story_scope=list(_translator_story['scope']) if _translator_story else [],
-                story_visible_port=(_translator_story or {}).get('visible_port'),
-                game_extensions=1,
-                game_dir=getattr(_translator_runtime.config, "gamedir", ""),
-            )
+            _translator_announce_hook_ready()
             while generation == _translator_control_generation:
                 try:
                     client, _ = server.accept()
@@ -2244,6 +2691,7 @@ init python:
         except Exception as error:
             _translator_control_error = str(error)
             _translator_control_ready.set()
+            _translator_send_type('bridge_error', message='RenpyLens control channel: ' + str(error))
         finally:
             if server is not None:
                 try:
@@ -2252,12 +2700,18 @@ init python:
                     pass
 
     def _translator_reconnect(port):
+        global _translator_hook_enqueued, _translator_runtime_enqueued
+        _translator_hook_enqueued = _tthread.Event()
+        _translator_runtime_enqueued = _tthread.Event()
+        global _translator_reading_reporter, _translator_reading_job, _translator_reading_pending
+        global _translator_watch_paused
+        _translator_watch_paused = False
         global _translator_port
         global _translator_control_port
         global _translator_control_generation
         global _translator_control_error
         global _translator_bound_control_port
-        global _translator_runtime_ready_sent
+        global _translator_runtime_ready_sent, _translator_runtime_controls_ready
         global _translator_presentation_retry
         global _translator_extension_session
         global _translator_kernel_predict
@@ -2275,7 +2729,11 @@ init python:
             _translator_kernel_predict = _translator_unavailable_prediction
         if _translator_extensions is not None:
             _translator_extensions.close()
+        _translator_reset_history_cursor()
+        _translator_reading_reporter = _translator_reading_job = _translator_reading_pending = None
         _translator_extension_session = _translator_new_session_id()
+        if _translator_presentation is not None and hasattr(_translator_presentation, 'reset_control_order'):
+            _translator_presentation.reset_control_order()
         _translator_port = int(port)
         if _translator_control_port != _translator_port + 1 or _translator_control_error:
             _translator_control_generation += 1
@@ -2285,14 +2743,7 @@ init python:
             _translator_control_ready.clear()
             _translator_start_thread(_translator_control_server)
         if _translator_control_ready.is_set() and not _translator_control_error:
-            _translator_send_type("hook_ready", control_port=_translator_bound_control_port,
-                                  session_id=_translator_session_id, branch_prefetch=_translator_prediction_status["available"],
-                                  prefetch_modes=True, prefetch_control=True,
-                                  prediction_plugin=_translator_prediction_status,
-                                  embedded_plugin=_translator_embedded_status,
-                                  story_scope=list(_translator_story['scope']) if _translator_story else [],
-                                  story_visible_port=(_translator_story or {}).get('visible_port'),
-                                  game_extensions=1, game_dir=getattr(_translator_runtime.config, "gamedir", ""))
+            _translator_announce_hook_ready()
         # Resnapshot an existing dialogue/menu, including when the game has
         # been sitting on the same line throughout the desktop restart.
         global _translator_last_visible_signature
@@ -2300,6 +2751,7 @@ init python:
         _translator_last_visible_signature = None
         _translator_last_menu_signature = None
         _translator_runtime_ready_sent = False
+        _translator_runtime_controls_ready = False
         _translator_presentation_retry = ()
 
     def _translator_menu_interact_callback():
@@ -2310,12 +2762,15 @@ init python:
         global _translator_last_visible_signature
         global _translator_last_capture_error
         try:
+            if _translator_exception_active(renpy):
+                _translator_suspend_error_capture()
+                return False
             if _translator_is_menu_page(renpy):
                 return False
             cur = _translator_get_current_node(renpy)
             if cur is None or type(cur).__name__ != "Menu":
                 return False
-            choice_segments = _translator_visible_menu_choice_segments(renpy, cur)
+            choice_segments = _translator_visible_menu_choice_segments(renpy, cur, defer_typography=True)
             if choice_segments is None:
                 return False
             choices = [item["source"] for item in choice_segments]
@@ -2325,6 +2780,9 @@ init python:
                 for item in choice_segments))
             if signature == _translator_last_menu_signature:
                 return False
+            for item in choice_segments:
+                item['typography'] = _translator_choice_typography(
+                    renpy, cur.items[item['choice_index']][0], item['source'], item.pop('_widget'))
             # Engine/screen filtering already evaluated option conditions.
             if _translator_narrated_menu(renpy, cur):
                 caption = _translator_get_visible_what(renpy) or ""
@@ -2350,7 +2808,7 @@ init python:
             }
             current_msg["history_position"] = _translator_history_position(renpy, cur)
             current_msg["native_history"] = _translator_native_history(renpy)
-            _translator_last_current_msg = dict(current_msg)
+            current_msg = _translator_remember_current(current_msg)
             _translator_deliver_current(renpy, cur, current_msg)
             _translator_last_menu_signature = signature
             _translator_last_capture_error = None
@@ -2358,22 +2816,50 @@ init python:
             _translator_capture_error('menu', error)
         return False
 
+    def _translator_redraw_callback():
+        import renpy
+        import time
+        global _translator_redraw_scan
+        redraw = False
+        if _translator_runtime_controls and _translator_runtime_controls_ready:
+            _translator_drain_runtime_controls()
+            # needs_redraw callbacks run after Ren'Py has checked its redraw
+            # queue. Consume zero-delay invalidations before this draw decision.
+            process = getattr(renpy.display.render, 'process_redraws', None)
+            if process:
+                redraw = bool(process())
+        context = renpy.game.context()
+        layers = context.scene_lists.layers
+        screens = tuple((id(entry), id(getattr(entry.displayable, 'child', None)))
+                        for entries in layers.values() for entry in entries)
+        stamp = (id(context), context.current, screens)
+        now = time.time()
+        if (_translator_redraw_scan is not None and stamp == _translator_redraw_scan[0]
+                and now - _translator_redraw_scan[1] < .05):
+            return redraw
+        _translator_redraw_scan = (stamp, now)
+        _translator_menu_interact_callback()
+        return _translator_custom_screen_interact_callback() or redraw
+
     def _translator_interact_callback():
         import renpy
 
         global _translator_last_menu_signature
         global _translator_last_current_msg
         global _translator_last_visible_signature
+        global _translator_redraw_scan
+        _translator_redraw_scan = None
         try:
+            if _translator_exception_active(renpy):
+                _translator_suspend_error_capture()
+                return
             _translator_mark_runtime_ready()
             if _translator_is_menu_page(renpy):
                 _translator_last_menu_signature = None
                 return
-            if _translator_reading_pending is not None and not getattr(getattr(renpy, 'warp', None), 'warping', False):
-                getter = getattr(renpy, 'get_translation_identifier', None)
-                if getter is None:
-                    getter = getattr(getattr(renpy, 'translation', None), 'get_translation_identifier', None)
-                identifier = getter() if getter else None
+            if _translator_reading_pending is not None:
+                from renpylens_semantics.reading import current_identifier
+                identifier = current_identifier(renpy)
                 if identifier is not None:
                     _translator_reading_pending.add(identifier)
             if _translator_reading_reporter is not None:
@@ -2386,6 +2872,11 @@ init python:
                 _translator_menu_interact_callback()
             else:
                 _translator_last_menu_signature = None
+                # A transition can redraw the outgoing say window under a
+                # With/Scene node after the character callback has finished.
+                # Its pixels do not constitute another dialogue visit.
+                if cur is not None and type(cur).__name__ not in ("Say", "TranslateSay"):
+                    return
 
                 visible_what = _translator_get_visible_what(renpy)
                 if visible_what:
@@ -2419,7 +2910,7 @@ init python:
                         msg["current_segment"] = _translator_script_segment(renpy, cur, visible_what)
                         msg["history_position"] = _translator_history_position(renpy, cur)
                         msg["native_history"] = _translator_native_history(renpy)
-                        _translator_last_current_msg = dict(msg)
+                        msg = _translator_remember_current(msg)
                         _translator_deliver_current(renpy, cur, msg)
                     _translator_refresh_typography(renpy)
         except Exception:
@@ -2427,7 +2918,7 @@ init python:
 
     def _translator_refresh_visible_who(renpy):
         global _translator_last_current_msg
-        if not _translator_last_current_msg:
+        if _translator_exception_active(renpy) or not _translator_last_current_msg:
             return
 
         try:
@@ -2443,8 +2934,12 @@ init python:
             refreshed["who"] = visible_who
             if "current_segment" in refreshed:
                 refreshed["current_segment"] = dict(refreshed["current_segment"], who=visible_who)
-            _translator_last_current_msg = refreshed
-            _translator_start_thread(_translator_send, (refreshed,))
+            refreshed = _translator_remember_current(refreshed)
+            if (refreshed.get('native_history') or {}).get('aligned'):
+                wire = _translator_protocolize(refreshed)
+                _translator_start_thread(_translator_send_archive, (wire,) + _translator_history_context(renpy))
+            else:
+                _translator_start_thread(_translator_send, (refreshed,))
         except Exception:
             pass
 
@@ -2479,6 +2974,30 @@ init python:
             history_position = _translator_history_position(renpy, current)
             if history_position:
                 history_position["visit"] += "/choice/" + str(result)
+            if choice_text and _translator_story:
+                selected = dict(what=choice_text, display_text=choice_text, entry_type='choice',
+                                who='', character_id='', choice_path=[[menu_id,result]])
+                from renpylens_semantics.story_identity import contextual_key, story_context, story_key
+                prior = _translator_last_current_msg or {}
+                key = story_key(_translator_native_node_id(renpy,current), 'choice', choice_text, index=result,
+                                values=choice_segment.get('token_values'))
+                selected.update(story_key=contextual_key(key,story_context(prior.get('native_history') or {})),
+                                story_scope=list(_translator_story['scope']))
+                completed = next((e for e in reversed(getattr(renpy.store,'_history_list',()) or ())
+                                  if getattr(e,'kind','') != 'current'), None)
+                if completed is not None:
+                    anchor = getattr(completed,'_renpylens_choice_anchor',None)
+                    if not anchor:
+                        anchor = _translator_new_session_id()
+                        completed._renpylens_choice_anchor = anchor
+                    old = getattr(renpy.store,'_renpylens_read_choices',())
+                    renpy.store._renpylens_read_choices = (old + ((anchor,selected),))[-50:]
+                elif (getattr(renpy.store, '_history', True) and getattr(renpy.config, 'history_length', 0)
+                      and getattr(renpy.store, '_history_list', None) is not None):
+                    leading = getattr(renpy.store, '_renpylens_leading_choices', ())
+                    renpy.store._renpylens_leading_choices = (leading + (selected,))[-50:]
+                pending = getattr(renpy.store,'_renpylens_pending_choices',())
+                renpy.store._renpylens_pending_choices = (pending + (selected,))[-50:]
             _translator_send_type(
                 "menu_selected",
                 session_id=_translator_session_id,
@@ -2493,14 +3012,60 @@ init python:
             )
         return result
 
+    def _translator_reveal_offset(raw, end, last=False):
+        if last or end is None or end >= len(raw):
+            return None
+        # Engine bounds index tagged text; wire/alignment bounds index clean
+        # Unicode scalars, including escaped braces and excluding leading space.
+        clean = _translator_strip_text_tags(raw).strip()
+        prefix = _translator_strip_text_tags(raw[:end]).lstrip()
+        count = min(sum(1 for _ in _translator_codepoints(prefix)),
+                    sum(1 for _ in _translator_codepoints(clean)))
+        return count if count < sum(1 for _ in _translator_codepoints(clean)) else None
+
+    def _translator_refresh_reveal(renpy, kwargs):
+        current = _translator_last_current_msg
+        if not current or not current.get('what') or current.get('screen_text'):
+            return
+        raw = kwargs.get('what') or _translator_reveal_raw
+        if not raw or _translator_strip_text_tags(raw).strip() != current['what']:
+            return
+        end = kwargs.get('end')
+        if 'end' not in kwargs:
+            # 6.99/7.x callbacks predate the segment kwargs. show_done runs
+            # after the native say widget receives its new start/end bounds.
+            get_screen = getattr(renpy.exports,'get_screen',None)
+            screen = get_screen('say') if get_screen is not None else None
+            widget = getattr(screen,'widgets',{}).get('what')
+            if widget is None:
+                return
+            end = widget.end
+        reveal = _translator_reveal_offset(raw,end,kwargs.get('last_segment',False))
+        if reveal == current.get('reveal_source_end'):
+            return
+        current['reveal_source_end'] = reveal
+        _translator_send_type('text_reveal',session_id=current['session_id'],
+            state_version=current['state_version'],node_id=current.get('node_id',''),
+            what=current['what'],reveal_source_end=reveal)
+
     def _translator_callback(event, interact=True, **kwargs):
         import renpy
 
         global _translator_last_current_msg
         global _translator_last_visible_signature
         global _translator_was_rollback
+        global _translator_reveal_raw
+
+        if _translator_exception_active(renpy):
+            _translator_suspend_error_capture()
+            return
 
         if event == "begin":
+            display_context = getattr(renpy, "_renpylens_display_context", None)
+            # Empty window refreshes have no dialogue. Falling back to the AST
+            # would republish the previous visit without its speaker or history.
+            if display_context is not None and not display_context[1]:
+                return
             try:
                 rolling_back = bool(renpy.exports.in_rollback())
             except Exception:
@@ -2510,7 +3075,6 @@ init python:
             _translator_was_rollback = rolling_back
             what = kwargs.get("what", "")
             raw_who = kwargs.get("who", "")
-            display_context = getattr(renpy, "_renpylens_display_context", None)
             if display_context is not None:
                 raw_who, captured_what = display_context[:2]
                 what = captured_what
@@ -2611,29 +3175,41 @@ init python:
                 "choices": choices,
                 "menu_active": menu_active,
             }
+            _translator_reveal_raw = what
+            parser = getattr(getattr(renpy,'character',None),'DialogueTextTags',None)
+            if parser is not None and not choices:
+                parsed = parser(what)
+                msg['reveal_source_end'] = _translator_reveal_offset(parsed.text,parsed.pause_end[0])
             msg["current_segment"] = _translator_script_segment(renpy, cur, clean_what)
             msg["history_position"] = _translator_history_position(renpy, cur)
             msg["native_history"] = _translator_native_history(renpy)
             if choice_segments:
                 msg["choice_segments"] = choice_segments
-            _translator_last_current_msg = dict(msg)
+            msg = _translator_remember_current(msg)
             if clean_what:
                 _translator_last_visible_signature = (msg["who"], clean_what)
 
             _translator_deliver_current(renpy, cur, msg)
+        elif event == "show":
+            if 'end' in kwargs:
+                _translator_refresh_reveal(renpy,kwargs)
         elif event in ("show_done", "slow_done"):
+            _translator_refresh_reveal(renpy,kwargs)
             _translator_refresh_visible_who(renpy)
             _translator_refresh_typography(renpy)
         elif event == "end":
             _translator_last_current_msg = None
+            _translator_reveal_raw = ""
             _translator_last_visible_signature = None
 
     try:
+        if hasattr(config, "periodic_callbacks"):
+            config.periodic_callbacks.append(_translator_drain_main_thread_queue)
         config.all_character_callbacks.append(_translator_callback)
 
         import renpy as _translator_renpy
-        if hasattr(config, "periodic_callbacks"):
-            config.periodic_callbacks.append(_translator_drain_main_thread_queue)
+        _translator_exception_release = _translator_install_exception_guard(
+            _translator_renpy, _translator_suspend_error_capture)
         _translator_install_display_capture(_translator_renpy)
         if not getattr(_translator_renpy.exports.menu, "_renpylens_wrapper", False):
             _translator_original_menu = _translator_renpy.exports.menu
@@ -2646,12 +3222,7 @@ init python:
             config.interact_callbacks.append(_translator_interact_callback)
 
         if hasattr(config, "needs_redraw_callbacks"):
-            config.needs_redraw_callbacks.append(
-                _translator_menu_interact_callback
-            )
-            config.needs_redraw_callbacks.append(
-                _translator_custom_screen_interact_callback
-            )
+            config.needs_redraw_callbacks.append(_translator_redraw_callback)
         elif hasattr(config, "interact_callbacks"):
             config.interact_callbacks.append(_translator_custom_screen_interact_callback)
         if hasattr(config, "after_load_callbacks"):

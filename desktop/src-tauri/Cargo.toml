@@ -1,6 +1,6 @@
 [package]
 name = "renpylens-desktop"
-version = "2.0.0"
+version = "2.1.0"
 edition = "2021"
 rust-version = "1.85"
 
@@ -18,6 +18,10 @@ serde_json = "1"
 tokio = { version = "1", features = ["net", "io-util", "sync", "time", "process", "rt-multi-thread", "macros"] }
 rand = "0.9"
 percent-encoding = "2"
+
+[target.'cfg(windows)'.dependencies]
+renpylens-updater = { path = "../updater" }
+windows-sys = { version = "0.61", features = ["Win32_System_Diagnostics_ToolHelp", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_Pipes", "Win32_System_Threading", "Win32_Globalization", "Win32_UI_WindowsAndMessaging"] }
 
 [dev-dependencies]
 tauri-runtime = "2"

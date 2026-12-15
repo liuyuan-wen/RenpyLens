@@ -1,6 +1,7 @@
 """Qt-side asynchronous execution of native font plans, without font policy."""
 from collections import OrderedDict
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, CancelledError
+from concurrent.futures.process import BrokenProcessPool
 from copy import deepcopy
 import json
 from time import monotonic
@@ -38,10 +39,10 @@ class FontPlans(QObject):
         self.unavailable = None
         self._retry()
 
-    def close(self):
+    def close(self, *, wait=False):
         self.revision += 1
-        self.pool.shutdown(wait=False,cancel_futures=True)
-        self.warming.shutdown(wait=False,cancel_futures=True)
+        self.pool.shutdown(wait=wait,cancel_futures=True)
+        self.warming.shutdown(wait=wait,cancel_futures=True)
         for _,future,_ in self.waiting:
             if not future.done(): future.set_exception(RuntimeError('Font renderer closed'))
         self.waiting.clear()
@@ -53,7 +54,17 @@ class FontPlans(QObject):
             if key in self.failed:
                 return None
             resolve = self._profile(key, params)
-            return resolve(params['text']) if resolve is not None else None
+            if resolve is None:
+                return None
+            text = params['text']
+            key = (*key,resolve,text)
+            if key in self.cache:
+                return self.cache[key]
+            if key not in self.failed and key not in self.pending:
+                self.pending[key] = dict(phase='ranges')
+                self._background(key,'ranges',lambda:resolve(text))
+            self._track(key)
+            return None
         key = (self.revision,json.dumps(params,sort_keys=True,ensure_ascii=False))
         if key in self.cache:
             return self.cache[key]
@@ -122,11 +133,30 @@ class FontPlans(QObject):
         self._track(key)
         return None
 
+    def local_font(self, descriptor, game):
+        key = (self.revision, 'local-font', game, json.dumps(descriptor, sort_keys=True))
+        if key in self.cache:
+            return self.cache[key]
+        if key not in self.pending and key not in self.failed:
+            self.pending[key] = dict(phase='local-font')
+            self._background(key, 'local-font', lambda: (
+                descriptor, self.fonts.prepare_materials([descriptor], game)))
+        self._track(key)
+        return None
+
     def _send(self, key, phase, params):
+        def request():
+            method = 'candidates' if phase == 'profile' else phase
+            result = self.request('fonts.plan.'+method,params)
+            if phase in ('profile','candidates','check_candidates') and (phase!='profile' or 'expires_at' in result):
+                result = dict(result,materials=self.fonts.prepare_materials(result['candidates'],params.get('game_id','')))
+            return result
+        self._background(key,phase,request)
+
+    def _background(self, key, phase, operation):
         def run():
             try:
-                method = 'candidates' if phase == 'profile' else phase
-                result = self.request('fonts.plan.'+method,params)
+                result = operation()
             except Exception as error:
                 result = error
             self.completed.emit((key,phase,result))
@@ -141,7 +171,8 @@ class FontPlans(QObject):
             return
         if isinstance(result,Exception):
             self.pending.pop(key)
-            self.failed.add(key)
+            if not isinstance(result, (BrokenProcessPool, TimeoutError, CancelledError)):
+                self.failed.add(key)
             if getattr(result,'code',None) in ('SERVICE_UNAVAILABLE','FONT_ADAPTATION_UNAVAILABLE','PLUGIN_STOPPED'):
                 self.unavailable = result
         elif phase == 'profile':
@@ -151,7 +182,8 @@ class FontPlans(QObject):
             else:
                 deadline = result['expires_at']
                 try:
-                    resolve = self.fonts.bind(current['params'], result['candidates'])
+                    resolve = self.fonts.bind(self.fonts.registered_fonts(result['candidates'],result['materials']),
+                                              result['candidates'],result['materials'])
                     if deadline is not None and monotonic() >= deadline:
                         self.failed.add(key)
                     else:
@@ -162,18 +194,21 @@ class FontPlans(QObject):
                     self.failed.add(key)
         elif phase in ('candidates','check_candidates'):
             try:
-                if phase == 'check_candidates':
-                    candidates,chars = result['candidates'],result['text']
-                    fonts = [self.fonts.materialize(row) for row in candidates]
-                    checks = [self.fonts.coverage_check(font) if font is not None else None for font in fonts]
-                    facts = dict(text=chars,candidates=candidates,available=fonts[0] is not None,
-                        coverage=[[check is not None and check(char) for check in checks] for char in chars])
-                    next_phase = 'check'
-                else:
-                    fonts,facts = self.fonts.facts(current['params'],result['candidates'])
-                    next_phase = 'segments'
+                fonts = self.fonts.registered_fonts(result['candidates'],result['materials'])
+                candidates = result['candidates']
+                def finish():
+                    if phase == 'check_candidates':
+                        chars = result['text']
+                        facts = dict(text=chars,candidates=candidates,available=fonts[0] is not None,
+                            coverage=self.fonts.material_coverage(result['materials'], list(chars)))
+                        method = 'check'
+                    else:
+                        _,facts = self.fonts.facts(current['params'],candidates,fonts,result['materials'])
+                        method = 'segments'
+                    return self.request('fonts.plan.'+method,dict(stamp=result['stamp'],facts=facts))
+                next_phase = 'check' if phase == 'check_candidates' else 'segments'
                 current.update(fonts=fonts,phase=next_phase)
-                self._send(key,next_phase,dict(stamp=result['stamp'],facts=facts))
+                self._background(key,next_phase,finish)
                 return
             except Exception:
                 self.pending.pop(key)
@@ -183,6 +218,17 @@ class FontPlans(QObject):
                 font=current['fonts'][row['candidate']]) for row in result]
             self.pending.pop(key)
         else:
+            if phase == 'local-font':
+                descriptor, materials = result
+                try:
+                    result, = self.fonts.registered_fonts([descriptor], materials)
+                except Exception:
+                    self.pending.pop(key)
+                    self.failed.add(key)
+                    self._retry()
+                    return
+            if len(self.cache)>=512:
+                self.cache.pop(next(iter(self.cache)))
             self.cache[key] = result
             self.pending.pop(key)
         self.redraw()

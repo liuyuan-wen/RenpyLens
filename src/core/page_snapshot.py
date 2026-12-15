@@ -3,33 +3,49 @@ from copy import copy, deepcopy
 from types import SimpleNamespace
 
 
+class FailedPreview(str):
+    """Failure text scoped to the same visible request as an ordinary preview."""
+
+
+def _alignment_row(host, item, translation):
+    row = item
+    if row.get('translation') != translation:
+        row = host.cache.get_entry(item['id']) or {}
+    if row.get('translation') == translation and row.get('source',row.get('what')) == item['what']:
+        return dict(item,source=item['what'],translation=translation,style_spans=row.get('style_spans',()))
+    return dict(source=item['what'],translation=translation,style_spans=[])
+
+
 def freeze_page(host, text, partial, *, packed=False):
     data=deepcopy(host.last_displayed_data)
     state=host.current_hook_state
     units=[]
     visible={}
     alignment={}
+    completed=[]
     from core.render_pack_compiler import display_alignment
+    from core.dialogue_identity import dialogue_binding
     current=host.current_dialogue_item
     if current and data.get('id')==current['id']:
         source=host.resolve_runtime_tokens(current['what'],current['id'],item=current)
         cached=host.page_translation(current) if hasattr(host,'page_translation') else host.cache.get(current['id'])
         translation=host.resolve_runtime_tokens(cached or '',current['id'],item=current)
+        completed.append(bool(translation))
         visible[source.strip()]=translation
         if current.get('node_id'):
-            units.append(dict(role='dialogue',binding={'node_id':current['node_id']},
+            units.append(dict(role='dialogue',binding=dialogue_binding(current),
                 source=source.strip() if packed else source,translation=translation))
             if current.get('render_cached'):
                 units[-1]['render_cached'] = True
             if current.get('version') is not None:
                 units[-1].update(entry_id=current['id'],entry_version=str(current['version']),is_manual=bool(current.get('is_manual')))
-            if current.get('translation')==cached and current.get('style_spans'):
-                alignment['dialogue']=display_alignment(dict(current,source=current['what']))
+            alignment['dialogue']=display_alignment(_alignment_row(host,current,cached or ''))
     for index,row in enumerate(host.current_choice_items):
         menu=row.get('menu_id') or ((row.get('choice_path') or [['']])[-1][0])
         number=row.get('choice_index')
         source=host.resolve_runtime_tokens(row['what'],row['id'],item=row)
         translation=host.resolve_runtime_tokens(host.choice_translation(row),row['id'],item=row)
+        completed.append(bool(translation))
         visible[source.strip()]=translation
         if menu and type(number) is int:
             units.append(dict(role='choice',binding={'menu_id':menu,'choice_index':number},
@@ -38,10 +54,12 @@ def freeze_page(host, text, partial, *, packed=False):
                 units[-1]['render_cached'] = True
             if row.get('version') is not None:
                 units[-1].update(entry_id=row['id'],entry_version=str(row['version']),is_manual=bool(row.get('is_manual')))
-            if row.get('translation') and row.get('style_spans'):
-                alignment[str(number)]=display_alignment(dict(row,source=row['what']))
+            alignment[str(number)]=display_alignment(_alignment_row(host,row,host.choice_translation(row)))
     if alignment:
         data['text_alignment']=alignment
+    data['page_progress'] = 'ready' if all(completed) else 'partial' if any(completed) else 'waiting'
+    if host.game_submission.paused:
+        data['translation_paused'] = True
     runs=list(deepcopy(host.formatted_overlay_runs))
     speaker=next((run.get('speaker','') for run in runs[1] if run.get('key')==['dialogue',-1]),'')
     return dict(sequence=getattr(host,'_page_sequence',0)+1,generation=host.text_generation,
@@ -131,7 +149,7 @@ def cached_page(host, event, pages, *, body_identity='', body_version=None,
     view.cache=SimpleNamespace(game_id=host.cache.game_id,get_entry=entries.get,
         get=lambda identity:(entries.get(identity) or {}).get('translation'))
     view.display_speaker=lambda who,source:(body or {}).get('display_speaker') or who
-    if event.get('render_pack')==1 and partial:
+    if partial and not host.game_submission.paused:
         from i18n import tr
         wait_fn = getattr(view, 'waiting_text', None)
         if callable(wait_fn):

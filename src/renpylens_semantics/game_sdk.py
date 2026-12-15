@@ -105,7 +105,7 @@ class ExtensionLoader(object):
                 if handle in self.entries:
                     raise RuntimeError('Game extension is already loaded')
                 namespace = '_renpylens_game_' + handle.replace('-', '_')
-                package = types.ModuleType(namespace)
+                package = types.ModuleType(str(namespace))
                 package.__path__ = [message['root']]
                 sys.modules[namespace] = package
                 def emit(name, payload):

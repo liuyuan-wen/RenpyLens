@@ -6,7 +6,7 @@
 python -m renpylens_sdk inspect library.media.source
 python -m renpylens_sdk inspect --all
 </code></pre>
-<nav class="contents" aria-label="Contents"><strong>Contents</strong><ul><li><a href="#section-2">Business capabilities</a></li><li><a href="#section-21">Infrastructure replacement (advanced)</a></li><li><a href="#section-40">Official feature compatibility</a></li><li><a href="#section-47">Events</a></li><li><a href="#section-74">UI placements</a></li></ul></nav><h2 id="section-2">Business capabilities</h2>
+<nav class="contents" aria-label="Contents"><strong>Contents</strong><ul><li><a href="#section-2">Business capabilities</a></li><li><a href="#section-21">Infrastructure replacement (advanced)</a></li><li><a href="#section-40">Official feature compatibility</a></li><li><a href="#section-47">Events</a></li><li><a href="#section-75">UI placements</a></li></ul></nav><h2 id="section-2">Business capabilities</h2>
 <h3 id="section-3">library — Game library operations</h3>
 <p>List, select, launch and manage saved games through the host.</p>
 <p>Context: <code>application</code>. Requests and handles belong to the plugin generation; fixed repositories also bind game/language.</p>
@@ -112,12 +112,12 @@ python -m renpylens_sdk inspect --all
 </tr>
 <tr>
 <td><code>games.delete</code></td>
-<td><code>{ game_id: string, delete_translations?: boolean, delete_manual?: boolean, delete_characters?: boolean, uninstall_hook?: boolean, remove_from_library?: boolean }</code></td>
+<td><code>{ game_id: string, delete_translations?: boolean, delete_manual?: boolean, delete_characters?: boolean, uninstall_hook?: boolean, remove_from_library?: boolean, cleanup_id?: string }</code></td>
 <td><code>null</code></td>
 </tr>
 <tr>
 <td><code>games.delete_all</code></td>
-<td><code>{ delete_translations?: boolean, delete_manual?: boolean, delete_characters?: boolean, uninstall_hook?: boolean, remove_from_library?: boolean }</code></td>
+<td><code>{ delete_translations?: boolean, delete_manual?: boolean, delete_characters?: boolean, uninstall_hook?: boolean, remove_from_library?: boolean, cleanup_id?: string }</code></td>
 <td><code>null</code></td>
 </tr>
 <tr>
@@ -162,7 +162,7 @@ python -m renpylens_sdk inspect --all
 </tr>
 <tr>
 <td><code>games.works.delete</code></td>
-<td><code>{ work_id: string, delete_translations: boolean, delete_manual: boolean, delete_characters?: boolean, uninstall_hook: boolean, remove_from_library: boolean }</code></td>
+<td><code>{ work_id: string, delete_translations: boolean, delete_manual: boolean, delete_characters?: boolean, uninstall_hook: boolean, remove_from_library: boolean, cleanup_id?: string }</code></td>
 <td><code>{ deleted: boolean }</code></td>
 </tr>
 <tr>
@@ -184,6 +184,11 @@ python -m renpylens_sdk inspect --all
 <td><code>games.media.reorder</code></td>
 <td><code>{ game_ids: string[] }</code></td>
 <td><code>null</code></td>
+</tr>
+<tr>
+<td><code>games.cleanup_status</code></td>
+<td><code>{ cleanup_id: string }</code></td>
+<td><code>CleanupProgress / null</code></td>
 </tr>
 </tbody></table>
 <h3 id="section-4">settings — Application settings workflow</h3>
@@ -2447,7 +2452,11 @@ python -m renpylens_sdk inspect --all
 <p>Font resources, game classifications or preview readiness changed.</p>
 <p>Subscription ends with the plugin generation.</p>
 <p><code>{ game_id: string }</code></p>
-<h2 id="section-74">UI placements</h2>
+<h3 id="section-74">library.cleanup_progress — Game cleanup progress</h3>
+<p>Observe cleanup stages and results by cleanup_id; sequences are increasing within one operation.</p>
+<p>Subscription ends with the plugin generation.</p>
+<p><code>CleanupProgress</code></p>
+<h2 id="section-75">UI placements</h2>
 <table>
 <thead>
 <tr>

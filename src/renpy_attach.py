@@ -15,8 +15,9 @@ import psutil
 
 from engine_adapters import renpy_hook_directory
 from i18n import resource_path, tr
-from injector import _render_hook_script, _hook_source_fingerprint, running_game_pids
+from injector import _deployment_generation, _render_hook_script, _hook_source_fingerprint, running_game_pids
 from process_runtime import RunningGameProcess
+from renpylens_sdk.native_guests import DIRECTORY, _game_transaction
 from renpylens_semantics.native_prediction import semantics_source_sha256
 
 
@@ -124,13 +125,19 @@ def attach_running_game(target, port: int, *, timeout: float = 10.0, pid=None):
     process = psutil.Process(pids[0])
     rendered = _render_hook_script(str(resource_path("assets", "_translator_hook.rpy")), port)
     bootstrap = textwrap.dedent(rendered.split("init python hide:\n", 1)[1])
+    installation = Path(renpy_hook_directory(target))
+    kernel = installation / "_renpylens_semantics.zip"
+    deployed = (".renpylens-hook.json", "_translator_hook.rpy", kernel.name, f"{DIRECTORY}/index.json")
+    with _game_transaction(installation, 'read RenPy attachment deployment') as transaction:
+        generation = _deployment_generation(transaction, deployed)
+        semantics = semantics_source_sha256(str(kernel))
     with tempfile.TemporaryDirectory(prefix="renpylens-attach-") as directory:
         folder = Path(directory)
         request_path, result_path = folder / "request.json", folder / "result.json"
         request_path.write_text(json.dumps({"content_dir": target.content_dir, "port": port,
             "hook_sha256": _hook_source_fingerprint(resource_path("assets", "_translator_hook.rpy").read_text(encoding="utf-8")),
-            "semantics_sha256": semantics_source_sha256(str(Path(renpy_hook_directory(target)) / "_renpylens_semantics.zip")),
-            "kernel_path": str(Path(renpy_hook_directory(target)) / "_renpylens_semantics.zip"),
+            "semantics_sha256": semantics,
+            "kernel_path": str(kernel),
             "bootstrap": bootstrap}, ensure_ascii=True), encoding="utf-8")
         session = frida.get_local_device().attach(process.pid)
         try:
@@ -149,6 +156,9 @@ def attach_running_game(target, port: int, *, timeout: float = 10.0, pid=None):
                 from core import logging as journal
                 journal.emit("game", "hook.attach_detail", result["error"], level="DEBUG", body=True)
                 raise RuntimeError(str(tr("dialog.renpy_attach_failed")))
+            with _game_transaction(installation, 'confirm RenPy attachment') as transaction:
+                if _deployment_generation(transaction, deployed) != generation:
+                    raise RuntimeError('RenPy deployment changed during attachment')
         finally:
             request_path.unlink(missing_ok=True)
             try:

@@ -10,7 +10,9 @@
     "translation.batch"
   ],
   "subscribes": [
-    "settings.changed"
+    "settings.changed",
+    "builtin.quota.changed",
+    "services.providers_changed"
   ],
   "optional_requires": [
     "builtin.channel",
@@ -28,5 +30,8 @@
   "modules": [
     "providers",
     "providers_service"
-  ]
+  ],
+  "events": {
+    "translation.daily_quota.changed": {}
+  }
 }

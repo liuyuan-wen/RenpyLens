@@ -20,6 +20,7 @@ T_PreviewEntry = TypedDict('T_PreviewEntry', {'id': Required['str'], 'source': R
 T_ChangePreview = TypedDict('T_ChangePreview', {'id': Required['str'], 'scope': Required['T_Scope'], 'entries': Required['list[T_PreviewEntry]']})
 T_StructuredError = TypedDict('T_StructuredError', {'code': Required['str'], 'message': Required['str'], 'details': NotRequired['Any']})
 T_GameCapabilities = TypedDict('T_GameCapabilities', {'realtime_text': Required['bool'], 'speaker': Required['bool'], 'choices': Required['bool'], 'prefetch': Required['bool'], 'offline_scan': Required['bool'], 'runtime_scan': Required['bool'], 'native_history': NotRequired['bool']})
+T_PluginConfigurationResult = TypedDict('T_PluginConfigurationResult', {'values': Required['T_Settings'], 'revision': Required['int'], 'game_hook': NotRequired['T_GameHookStatus']})
 T_SettingsSnapshot = TypedDict('T_SettingsSnapshot', {'values': Required['T_Settings'], 'revision': Required['int']})
 T_LogEntry = TypedDict('T_LogEntry', {'id': Required['int'], 'time': Required['float'], 'message': Required['str'], 'session_id': NotRequired['str'], 'level': NotRequired["Literal['DEBUG', 'INFO', 'WARNING', 'ERROR']"], 'module': NotRequired['str'], 'source': NotRequired['str'], 'event': NotRequired['str'], 'details': NotRequired['dict[str, Any]'], 'body': NotRequired['bool'], 'summary': NotRequired['bool']})
 T_PluginExample = TypedDict('T_PluginExample', {'id': Required['str'], 'name': Required['str'], 'description': Required['str'], 'usage': Required['str']})
@@ -54,6 +55,7 @@ T_Character = TypedDict('T_Character', {'character_id': Required['str'], 'variab
 T_Plugin_T_engines_item = TypedDict('T_Plugin_T_engines_item', {'id': Required['str'], 'label': Required['str'], 'enabled': Required['bool']})
 T_Plugin = TypedDict('T_Plugin', {'id': Required['str'], 'name': Required['str'], 'version': Required['str'], 'description': Required['str'], 'usage': Required['str'], 'error': Required['str'], 'path': Required['str'], 'enabled': Required['bool'], 'template': Required['bool'], 'compatible': Required['bool'], 'settings': Required['list[T_PluginField]'], 'values': Required['dict[str, Any]'], 'commands': Required['list[T_PluginCommand]'], 'translators': Required['list[T_PluginTranslator]'], 'ui': Required['T_PluginUi'], 'builtin': Required['bool'], 'restart_required': Required['bool'], 'development': NotRequired['bool'], 'category': NotRequired["Literal['capture', 'translation', 'display', 'tools', 'library', 'core', 'other']"], 'management_group': NotRequired["Literal['membership', 'game_tools', 'custom', 'basic', 'system']"], 'source_kind': NotRequired["Literal['official_source', 'official_binary', 'installed_source', 'installed_binary']"], 'disable_reason': NotRequired["Literal['', 'required', 'in_use']"], 'cleanup_required': NotRequired['bool'], 'restart_pending': NotRequired['bool'], 'related_to': NotRequired['str'], 'entry_pages': NotRequired['list[str]'], 'bundled_update_version': NotRequired['str'], 'blocked_by': NotRequired['str'], 'engines': NotRequired['list[T_Plugin_T_engines_item]']})
 T_ShortcutAction = TypedDict('T_ShortcutAction', {'id': Required['str'], 'group': Required['str'], 'scope': Required['str'], 'default': Required['str'], 'allow_in_input': Required['bool'], 'conflicts_with': Required['list[str]']})
+T_GameHookStatus = TypedDict('T_GameHookStatus', {'game_id': Required['str'], 'hook_state': Required["Literal['no_game', 'absent', 'present', 'retained', 'unknown', 'in_use']"], 'command': Required['str'], 'effect': NotRequired['str']})
 T_InitialState_T_settings_5f_recovery = TypedDict('T_InitialState_T_settings_5f_recovery', {'path': Required['str'], 'from_backup': Required['bool']})
 T_InitialState_T_capabilities = TypedDict('T_InitialState_T_capabilities', {'platform': Required['str'], 'wayland': Required['bool'], 'overlay': Required['bool']})
 T_InitialState_T_game_5f_options = TypedDict('T_InitialState_T_game_5f_options', {'enabled': Required['bool'], 'features': Required['dict[str, bool]']})
@@ -102,6 +104,12 @@ T_FontPreview = TypedDict('T_FontPreview', {'image': Required['str'], 'glyph_run
 T_FontAdaptation_T_overrides_value_value = TypedDict('T_FontAdaptation_T_overrides_value_value', {'family': Required['str'], 'style': Required['str']})
 T_FontAdaptation = TypedDict('T_FontAdaptation', {'enabled': Required['bool'], 'overrides': Required['dict[str, dict[str, T_FontAdaptation_T_overrides_value_value]]']})
 T_AliasMapping = TypedDict('T_AliasMapping', {'source': Required['str'], 'translation': Required['str']})
+T_DesktopUpdateStatus = TypedDict('T_DesktopUpdateStatus', {'seq': Required['int'], 'phase': Required["Literal['idle', 'downloading', 'verifying', 'staging', 'ready', 'cancelling', 'cancelled', 'failed', 'applying']"], 'received_bytes': Required['int'], 'total_bytes': Required['int'], 'job_id': NotRequired['str'], 'kind': NotRequired["Literal['full', 'patch']"], 'target_version': NotRequired['str'], 'reason': NotRequired["Literal['source_mode', 'legacy_manifest', 'untrusted_release', 'unsupported_platform', 'updater_invalid', 'game_connected', 'task_running', 'patch_base_changed', 'update_busy', 'stale_offer', 'stale_job', 'cancelled', 'signature_invalid', 'release_mismatch', 'manual_release', 'invalid_release', 'invalid_package', 'unsafe_url', 'unauthorized_url', 'redirect_limit', 'content_encoding', 'metadata_too_large', 'proxy_error', 'network_error', 'retryable_http', 'range_mismatch', 'unexpected_http', 'oversized_download', 'incomplete_download', 'package_hash_mismatch', 'manifest_hash_mismatch', 'incomplete_payload', 'unsafe_path', 'invalid_transaction', 'oversized_archive', 'download_busy', 'permission_denied', 'disk_full', 'shutdown_failed', 'recovery_required', 'file_in_use', 'rolled_back', 'profile_conflict'] | None"], 'last_result': NotRequired['T_DesktopUpdateResult']})
+T_DesktopUpdateResult = TypedDict('T_DesktopUpdateResult', {'transaction_id': Required['str'], 'result': Required["Literal['committed', 'rolled_back', 'rollback_pending']"], 'version': Required['str'], 'reason': NotRequired["Literal['source_mode', 'legacy_manifest', 'untrusted_release', 'unsupported_platform', 'updater_invalid', 'game_connected', 'task_running', 'patch_base_changed', 'update_busy', 'stale_offer', 'stale_job', 'cancelled', 'signature_invalid', 'release_mismatch', 'manual_release', 'invalid_release', 'invalid_package', 'unsafe_url', 'unauthorized_url', 'redirect_limit', 'content_encoding', 'metadata_too_large', 'proxy_error', 'network_error', 'retryable_http', 'range_mismatch', 'unexpected_http', 'oversized_download', 'incomplete_download', 'package_hash_mismatch', 'manifest_hash_mismatch', 'incomplete_payload', 'unsafe_path', 'invalid_transaction', 'oversized_archive', 'download_busy', 'permission_denied', 'disk_full', 'shutdown_failed', 'recovery_required', 'file_in_use', 'rolled_back', 'profile_conflict'] | None"], 'seq': Required['int']})
+T_DesktopUpdateOffer_T_packages_item = TypedDict('T_DesktopUpdateOffer_T_packages_item', {'kind': Required["Literal['full', 'patch']"], 'size': Required['int']})
+T_DesktopUpdateOffer = TypedDict('T_DesktopUpdateOffer', {'status': Required["Literal['current', 'available', 'manual_only', 'failed']"], 'current_version': Required['str'], 'target_version': NotRequired['str'], 'release_url': Required['str'], 'notes_summary': NotRequired['dict[str, str]'], 'packages': Required['list[T_DesktopUpdateOffer_T_packages_item]'], 'preferred_kind': NotRequired["Literal['full', 'patch']"], 'offer_id': NotRequired['str'], 'reason': NotRequired["Literal['source_mode', 'legacy_manifest', 'untrusted_release', 'unsupported_platform', 'updater_invalid', 'game_connected', 'task_running', 'patch_base_changed', 'update_busy', 'stale_offer', 'stale_job', 'cancelled', 'signature_invalid', 'release_mismatch', 'manual_release', 'invalid_release', 'invalid_package', 'unsafe_url', 'unauthorized_url', 'redirect_limit', 'content_encoding', 'metadata_too_large', 'proxy_error', 'network_error', 'retryable_http', 'range_mismatch', 'unexpected_http', 'oversized_download', 'incomplete_download', 'package_hash_mismatch', 'manifest_hash_mismatch', 'incomplete_payload', 'unsafe_path', 'invalid_transaction', 'oversized_archive', 'download_busy', 'permission_denied', 'disk_full', 'shutdown_failed', 'recovery_required', 'file_in_use', 'rolled_back', 'profile_conflict'] | None"]})
+T_DailyQuotaState = TypedDict('T_DailyQuotaState', {'blocked': Required['bool'], 'checking': Required['bool'], 'current_limit': Required['int | None'], 'reset_at': Required['str'], 'reset_local': Required['str'], 'revision': Required['int'], 'retry_after': Required['float']})
+T_CleanupProgress = TypedDict('T_CleanupProgress', {'cleanup_id': Required['str'], 'seq': Required['int'], 'state': Required["Literal['running', 'done', 'failed']"], 'phase': Required["Literal['waiting', 'preparing', 'disconnecting', 'uninstalling', 'deleting', 'finishing']"], 'current': Required['int'], 'total': Required['int'], 'completed': Required['int'], 'uninstalled': Required['int'], 'game_id': NotRequired['str'], 'data_cleared': NotRequired['bool'], 'failed_phase': NotRequired['str'], 'error_code': NotRequired['str']})
 T_PluginField_T_options_item_1 = TypedDict('T_PluginField_T_options_item_1', {'label': Required['str'], 'value': Required['str']})
 T_PluginField = TypedDict('T_PluginField', {'id': Required['str'], 'label': NotRequired['str'], 'name': NotRequired['str'], 'type': Required["Literal['text', 'password', 'integer', 'number', 'boolean', 'choice', 'textarea', 'multiselect', 'slider', 'managed_choice']"], 'default': NotRequired['Any'], 'min': NotRequired['float'], 'max': NotRequired['float'], 'step': NotRequired['float'], 'required': NotRequired['bool'], 'hint': NotRequired['str'], 'options': NotRequired['list[str | T_PluginField_T_options_item_1]']})
 T_Condition = TypedDict('T_Condition', {'field': Required['str'], 'equals': Required['Any'], 'source': NotRequired["Literal['settings', 'inputs']"], 'command': NotRequired['str']})
@@ -124,7 +132,7 @@ T_PluginHomeAction = TypedDict('T_PluginHomeAction', {'id': Required['str'], 'na
 T_PluginAction = TypedDict('T_PluginAction', {'id': Required['str'], 'name': Required['str'], 'placement': Required["Literal['home', 'library.game', 'library.details', 'workbench', 'texts', 'translation.services', 'settings']"], 'command': NotRequired['str'], 'window': NotRequired['str'], 'state': NotRequired['T_PluginActionState']})
 T_PluginSection = TypedDict('T_PluginSection', {'id': Required['str'], 'placement': Required["Literal['home', 'library.game', 'library.details', 'workbench', 'texts', 'translation.services', 'settings']"], 'panel': Required['str']})
 T_Domain_5f_texts = TypedDict('T_Domain_5f_texts', {'game_id': Required['str'], 'source': Required['str'], 'translation': Required['str'], 'entry_type': Required['str'], 'speaker': Required['str'], 'character_id': Required['str'], 'is_manual': Required['bool'], 'created_at': Required['int'], 'updated_at': Required['int'], 'last_seen_at': Required['int'], 'seen_count': Required['int'], 'target_lang': Required['str'], 'row_version': Required['str'], 'id': Required['str'], 'fingerprint': Required['str'], 'context': Required['list[dict[str, Any]]'], 'metadata': Required['dict[str, Any]']})
-T_Domain_5f_characters = TypedDict('T_Domain_5f_characters', {'game_id': Required['str'], 'character_id': Required['str'], 'display_name': Required['str'], 'gender': Required['str'], 'notes': Required['str'], 'name_source': Required['str'], 'translated_name': Required['str'], 'auto_notes': NotRequired['str'], 'name_translations': NotRequired['str'], 'revision': NotRequired['str'], 'promoted_from': NotRequired['str'], 'entity_type': NotRequired["Literal['person', 'place', 'organization', 'object', 'term', 'unknown']"], 'entity_type_source': NotRequired['str'], 'gender_source': NotRequired['str'], 'aliases': NotRequired['str'], 'variable_locked': NotRequired['bool']})
+T_Domain_5f_characters = TypedDict('T_Domain_5f_characters', {'game_id': Required['str'], 'character_id': Required['str'], 'display_name': Required['str'], 'gender': Required['str'], 'notes': Required['str'], 'name_source': Required['str'], 'translated_name': Required['str'], 'auto_notes': NotRequired['str'], 'name_translations': NotRequired['str'], 'revision': NotRequired['str'], 'promoted_from': NotRequired['str'], 'entity_type': NotRequired["Literal['person', 'place', 'organization', 'object', 'term', 'unknown']"], 'entity_type_source': NotRequired['str'], 'gender_source': NotRequired['str'], 'aliases': NotRequired['str'], 'variable_locked': NotRequired['bool'], 'updated_at': NotRequired['int']})
 T_Domain_5f_games = TypedDict('T_Domain_5f_games', {'game_id': Required['str'], 'title': Required['str'], 'target': Required['dict[str, Any] | None'], 'added_at': Required['int'], 'last_launched_at': Required['int'], 'launch_path': Required['str'], 'cover_version': Required['str'], 'cover_custom': Required['bool'], 'custom_title': Required['str'], 'library_hidden': Required['bool']})
 T_Domain_5f_works = TypedDict('T_Domain_5f_works', {'work_id': Required['str'], 'title': Required['str'], 'favorite': Required['bool'], 'notes': Required['str'], 'default_game_id': Required['str'], 'cover_game_id': Required['str'], 'cover_candidate_id': Required['str']})
 T_Domain_5f_versions = TypedDict('T_Domain_5f_versions', {'game_id': Required['str'], 'work_id': Required['str'], 'label': Required['str'], 'removed': Required['bool'], 'auto_link': Required['bool'], 'snapshot': Required['dict[str, Any] | None']})
@@ -157,7 +165,7 @@ T_EmbeddedPresentationState = TypedDict('T_EmbeddedPresentationState', {'game_id
 T_TypedInterfaceEntry_T_official_5f_translation = TypedDict('T_TypedInterfaceEntry_T_official_5f_translation', {'target_lang': Required['str'], 'text': Required['str']})
 T_TypedInterfaceEntry = TypedDict('T_TypedInterfaceEntry', {'key': Required['str'], 'source': Required['str'], 'purpose': Required["Literal['button_label', 'message', 'tooltip', 'other_ui']"], 'context_key': Required['str'], 'template': NotRequired['str'], 'disambiguation': NotRequired['str'], 'official_translation': NotRequired['T_TypedInterfaceEntry_T_official_5f_translation']})
 T_BoundStoryTranslations_T_display_5f_identity = TypedDict('T_BoundStoryTranslations_T_display_5f_identity', {'dialogue': Required['list[str]'], 'speaker': Required['list[str]'], 'menu_id': Required['str'], 'choices': Required['dict[str, str]']})
-T_BoundStoryTranslations_T_units_item_T_binding = TypedDict('T_BoundStoryTranslations_T_units_item_T_binding', {'node_id': NotRequired['str'], 'menu_id': NotRequired['str'], 'choice_index': NotRequired['int']})
+T_BoundStoryTranslations_T_units_item_T_binding = TypedDict('T_BoundStoryTranslations_T_units_item_T_binding', {'node_id': NotRequired['str'], 'menu_id': NotRequired['str'], 'choice_index': NotRequired['int'], 'location': NotRequired['dict[str, Any]']})
 T_BoundStoryTranslations_T_units_item = TypedDict('T_BoundStoryTranslations_T_units_item', {'role': Required["Literal['dialogue', 'choice']"], 'binding': Required['T_BoundStoryTranslations_T_units_item_T_binding'], 'source': Required['str'], 'translation': Required['str'], 'render_cached': NotRequired['bool'], 'entry_id': NotRequired['str'], 'entry_version': NotRequired['str'], 'is_manual': NotRequired['bool']})
 T_BoundStoryTranslations = TypedDict('T_BoundStoryTranslations', {'session_id': Required['str'], 'graph_id': Required['str'], 'state_version': Required['int'], 'display_identity': NotRequired['T_BoundStoryTranslations_T_display_5f_identity'], 'units': Required['list[T_BoundStoryTranslations_T_units_item]']})
 T_PageSnapshot_0 = TypedDict('T_PageSnapshot_0', {'sequence': Required['int'], 'generation': Required['int'], 'game_id': Required['str'], 'target_lang': Required['str'], 'story': Required['T_BoundStoryTranslations'], 'speaker': Required['dict[str, Any]'], 'text': Required['str'], 'data': Required['dict[str, Any]'], 'runs': Required['list[Any]'], 'screen_text': Required['bool'], 'is_partial': Required['bool'], 'visible_translations': NotRequired['dict[str, str]']})
@@ -188,8 +196,8 @@ T_library_T_games_2e_cover_result = TypedDict('T_library_T_games_2e_cover_result
 T_library_T_games_2e_set_5f_cover_params = TypedDict('T_library_T_games_2e_set_5f_cover_params', {'game_id': Required['str'], 'path': NotRequired['str']})
 T_library_T_games_2e_set_5f_cover_result = TypedDict('T_library_T_games_2e_set_5f_cover_result', {'found': Required['bool']})
 T_library_T_games_2e_directory_params = TypedDict('T_library_T_games_2e_directory_params', {'game_id': Required['str']})
-T_library_T_games_2e_delete_params = TypedDict('T_library_T_games_2e_delete_params', {'game_id': Required['str'], 'delete_translations': NotRequired['bool'], 'delete_manual': NotRequired['bool'], 'delete_characters': NotRequired['bool'], 'uninstall_hook': NotRequired['bool'], 'remove_from_library': NotRequired['bool']})
-T_library_T_games_2e_delete_5f_all_params = TypedDict('T_library_T_games_2e_delete_5f_all_params', {'delete_translations': NotRequired['bool'], 'delete_manual': NotRequired['bool'], 'delete_characters': NotRequired['bool'], 'uninstall_hook': NotRequired['bool'], 'remove_from_library': NotRequired['bool']})
+T_library_T_games_2e_delete_params = TypedDict('T_library_T_games_2e_delete_params', {'game_id': Required['str'], 'delete_translations': NotRequired['bool'], 'delete_manual': NotRequired['bool'], 'delete_characters': NotRequired['bool'], 'uninstall_hook': NotRequired['bool'], 'remove_from_library': NotRequired['bool'], 'cleanup_id': NotRequired['str']})
+T_library_T_games_2e_delete_5f_all_params = TypedDict('T_library_T_games_2e_delete_5f_all_params', {'delete_translations': NotRequired['bool'], 'delete_manual': NotRequired['bool'], 'delete_characters': NotRequired['bool'], 'uninstall_hook': NotRequired['bool'], 'remove_from_library': NotRequired['bool'], 'cleanup_id': NotRequired['str']})
 T_library_T_games_2e_works_params = TypedDict('T_library_T_games_2e_works_params', {})
 T_library_T_games_2e_details_params = TypedDict('T_library_T_games_2e_details_params', {'work_id': Required['str'], 'game_id': Required['str'], 'refresh_content': NotRequired['bool']})
 T_library_T_games_2e_details_2e_update_params = TypedDict('T_library_T_games_2e_details_2e_update_params', {'work_id': Required['str'], 'fields': Required['dict[str, Any]']})
@@ -202,7 +210,7 @@ T_library_T_games_2e_versions_2e_update_params = TypedDict('T_library_T_games_2e
 T_library_T_games_2e_versions_2e_update_result = TypedDict('T_library_T_games_2e_versions_2e_update_result', {'updated': Required['bool']})
 T_library_T_games_2e_playtime_params = TypedDict('T_library_T_games_2e_playtime_params', {'work_id': Required['str'], 'game_id': Required['str'], 'offset': Required['int'], 'limit': Required['int']})
 T_library_T_games_2e_works_2e_media_params = TypedDict('T_library_T_games_2e_works_2e_media_params', {'work_id': Required['str'], 'game_id': Required['str']})
-T_library_T_games_2e_works_2e_delete_params = TypedDict('T_library_T_games_2e_works_2e_delete_params', {'work_id': Required['str'], 'delete_translations': Required['bool'], 'delete_manual': Required['bool'], 'delete_characters': NotRequired['bool'], 'uninstall_hook': Required['bool'], 'remove_from_library': Required['bool']})
+T_library_T_games_2e_works_2e_delete_params = TypedDict('T_library_T_games_2e_works_2e_delete_params', {'work_id': Required['str'], 'delete_translations': Required['bool'], 'delete_manual': Required['bool'], 'delete_characters': NotRequired['bool'], 'uninstall_hook': Required['bool'], 'remove_from_library': Required['bool'], 'cleanup_id': NotRequired['str']})
 T_library_T_games_2e_works_2e_delete_result = TypedDict('T_library_T_games_2e_works_2e_delete_result', {'deleted': Required['bool']})
 T_library_T_games_2e_media_2e_delete_params = TypedDict('T_library_T_games_2e_media_2e_delete_params', {'game_id': Required['str'], 'candidate_id': Required['str']})
 T_library_T_games_2e_media_2e_delete_result = TypedDict('T_library_T_games_2e_media_2e_delete_result', {'removed': Required['bool']})
@@ -211,6 +219,7 @@ T_library_T_games_2e_media_2e_providers_result_item = TypedDict('T_library_T_gam
 T_library_T_games_2e_statistics_params = TypedDict('T_library_T_games_2e_statistics_params', {'work_id': Required['str'], 'game_id': Required['str']})
 T_library_T_games_2e_statistics_result = TypedDict('T_library_T_games_2e_statistics_result', {'playtime': Required['T_Playtime'], 'reading': Required['T_ReadingProgress']})
 T_library_T_games_2e_media_2e_reorder_params = TypedDict('T_library_T_games_2e_media_2e_reorder_params', {'game_ids': Required['list[str]']})
+T_library_T_games_2e_cleanup_5f_status_params = TypedDict('T_library_T_games_2e_cleanup_5f_status_params', {'cleanup_id': Required['str']})
 T_application_T_state_2e_get_params = TypedDict('T_application_T_state_2e_get_params', {})
 T_application_T_updates_2e_check_params = TypedDict('T_application_T_updates_2e_check_params', {})
 T_application_T_instance_2e_prepare_params = TypedDict('T_application_T_instance_2e_prepare_params', {'view': NotRequired['dict[str, Any]']})
@@ -246,6 +255,8 @@ T_translation_T_translation_2e_plus_5f_trial_result = TypedDict('T_translation_T
 T_translation_T_translation_2e_expiry_params = TypedDict('T_translation_T_translation_2e_expiry_params', {})
 T_translation_T_translation_2e_expiry_result = TypedDict('T_translation_T_translation_2e_expiry_result', {'expiry': Required['str | None']})
 T_translation_T_translation_2e_key_5f_info_params = TypedDict('T_translation_T_translation_2e_key_5f_info_params', {})
+T_translation_T_translation_2e_daily_5f_quota_2e_status_params = TypedDict('T_translation_T_translation_2e_daily_5f_quota_2e_status_params', {})
+T_translation_T_translation_2e_daily_5f_quota_2e_retry_params = TypedDict('T_translation_T_translation_2e_daily_5f_quota_2e_retry_params', {})
 T_tasks_T_tasks_2e_start_params = TypedDict('T_tasks_T_tasks_2e_start_params', {'kind': Required["Literal['scan', 'translate_cached', 'full_translate', 'retry_failed', 'plugin']"], 'options': NotRequired['dict[str, Any]']})
 T_tasks_T_tasks_2e_get_params = TypedDict('T_tasks_T_tasks_2e_get_params', {})
 T_tasks_T_tasks_2e_cancel_params = TypedDict('T_tasks_T_tasks_2e_cancel_params', {})
@@ -550,7 +561,7 @@ T_translation_2e_batch_T_translate_5f_batch_params = TypedDict('T_translation_2e
 T_translation_2e_batch_T_translate_5f_batch_result_T_error_0 = TypedDict('T_translation_2e_batch_T_translate_5f_batch_result_T_error_0', {'code': Required['str'], 'message': Required['str'], 'details': Required['dict[str, Any]']})
 T_translation_2e_batch_T_translate_5f_batch_result_T_quota = TypedDict('T_translation_2e_batch_T_translate_5f_batch_result_T_quota', {'requests': Required['int'], 'plugin_requests': Required['int'], 'splits': Required['int'], 'recoveries': Required['int']})
 T_translation_2e_batch_T_translate_5f_batch_result = TypedDict('T_translation_2e_batch_T_translate_5f_batch_result', {'translations': Required['list[str]'], 'failures': Required['dict[str, str]'], 'pending': Required['list[int]'], 'error': Required['T_translation_2e_batch_T_translate_5f_batch_result_T_error_0 | None'], 'timing': Required['dict[str, Any]'], 'quota': Required['T_translation_2e_batch_T_translate_5f_batch_result_T_quota'], 'name_updates': NotRequired['list[T_NameUpdate]'], 'speaker_translations': NotRequired['dict[str, str]'], 'style_spans': NotRequired['dict[str, list[dict[str, Any]]]']})
-T_translation_2e_batch_T_translate_5f_batch_progress = TypedDict('T_translation_2e_batch_T_translate_5f_batch_progress', {'index': Required['int'], 'text': Required['str'], 'state': Required['str'], 'style_spans': NotRequired['list[dict[str, Any]]']})
+T_translation_2e_batch_T_translate_5f_batch_progress = TypedDict('T_translation_2e_batch_T_translate_5f_batch_progress', {'index': Required['int'], 'text': Required['str'], 'state': Required['str'], 'style_spans': NotRequired['list[dict[str, Any]]'], 'speaker_translation': NotRequired['str']})
 T_session_T_snapshot_params = TypedDict('T_session_T_snapshot_params', {})
 T_session_T_snapshot_result_T_process_0 = TypedDict('T_session_T_snapshot_result_T_process_0', {'pid': Required['int'], 'exit_code': Required['int | None'], 'connected': Required['bool']})
 T_session_T_snapshot_result_T_bridge_0 = TypedDict('T_session_T_snapshot_result_T_bridge_0', {'pid': Required['int'], 'exit_code': Required['int | None'], 'connected': Required['bool']})
@@ -580,9 +591,10 @@ T_session_T_games_2e_attach_params = TypedDict('T_session_T_games_2e_attach_para
 T_session_T_games_2e_attach_result = TypedDict('T_session_T_games_2e_attach_result', {'running': Required['bool']})
 T_session_T_games_2e_install_5f_bridge_params = TypedDict('T_session_T_games_2e_install_5f_bridge_params', {})
 T_session_T_games_2e_install_5f_bridge_result = TypedDict('T_session_T_games_2e_install_5f_bridge_result', {'message': Required['str']})
-T_session_T_games_2e_uninstall_5f_bridge_params = TypedDict('T_session_T_games_2e_uninstall_5f_bridge_params', {})
-T_session_T_games_2e_uninstall_5f_bridge_result = TypedDict('T_session_T_games_2e_uninstall_5f_bridge_result', {'message': Required['str']})
+T_session_T_games_2e_uninstall_5f_bridge_params = TypedDict('T_session_T_games_2e_uninstall_5f_bridge_params', {'game_id': NotRequired['str']})
+T_session_T_games_2e_uninstall_5f_bridge_result = TypedDict('T_session_T_games_2e_uninstall_5f_bridge_result', {'game_hook': NotRequired['T_GameHookStatus'], 'message': Required['str']})
 T_session_T_control_params = TypedDict('T_session_T_control_params', {'command': Required['str'], 'payload': Required['dict[str, Any]']})
+T_session_T_check_5f_uninstall_5f_targets_params = TypedDict('T_session_T_check_5f_uninstall_5f_targets_params', {'targets': Required['list[T_Game]']})
 T_translation_2e_live_T_prepared_5f_translations_params = TypedDict('T_translation_2e_live_T_prepared_5f_translations_params', {})
 T_translation_2e_live_T_prepared_5f_translations_result_T_units_item_T_speaker = TypedDict('T_translation_2e_live_T_prepared_5f_translations_result_T_units_item_T_speaker', {'source': Required['str'], 'character_id': Required['str'], 'translation': Required['str']})
 T_translation_2e_live_T_prepared_5f_translations_result_T_units_item = TypedDict('T_translation_2e_live_T_prepared_5f_translations_result_T_units_item', {'node_id': Required['str'], 'source': Required['str'], 'translation': Required['str'], 'location': NotRequired['dict[str, Any]'], 'speaker': NotRequired['T_translation_2e_live_T_prepared_5f_translations_result_T_units_item_T_speaker']})
@@ -615,7 +627,7 @@ T_translation_2e_live_T_interfaces_5f_typed_params = TypedDict('T_translation_2e
 T_translation_2e_live_T_bound_5f_translations_params = TypedDict('T_translation_2e_live_T_bound_5f_translations_params', {})
 T_translation_2e_live_T_page_5f_snapshot_params = TypedDict('T_translation_2e_live_T_page_5f_snapshot_params', {})
 T_translation_2e_live_T_render_5f_cache_params = TypedDict('T_translation_2e_live_T_render_5f_cache_params', {'known_revision': NotRequired['int']})
-T_translation_2e_live_T_render_5f_cache_result = TypedDict('T_translation_2e_live_T_render_5f_cache_result', {'ready': Required['bool'], 'revision': Required['int'], 'game_id': Required['str'], 'target_lang': Required['str'], 'graph_id': Required['str'], 'units': Required['list[dict[str, Any]]'], 'delta': NotRequired['bool'], 'removed': NotRequired['list[list[str]]']})
+T_translation_2e_live_T_render_5f_cache_result = TypedDict('T_translation_2e_live_T_render_5f_cache_result', {'ready': Required['bool'], 'revision': Required['int'], 'game_id': Required['str'], 'target_lang': Required['str'], 'graph_id': Required['str'], 'units': Required['list[dict[str, Any]]'], 'delta': NotRequired['bool'], 'removed': NotRequired['list[list[str]]'], 'render_scope_epoch': NotRequired['int'], 'persistent_scope': NotRequired['list[str]']})
 T_translation_2e_live_T_names_5f_edited_params = TypedDict('T_translation_2e_live_T_names_5f_edited_params', {'game_id': Required['str'], 'automatic': NotRequired['bool']})
 T_translation_2e_live_T_fast_5f_current_params = TypedDict('T_translation_2e_live_T_fast_5f_current_params', {'event': Required['dict[str, Any]']})
 T_engines_2e_adapter_T_list_params = TypedDict('T_engines_2e_adapter_T_list_params', {})
@@ -690,7 +702,7 @@ T_translation_2e_presentation_T_set_5f_mode_result = TypedDict('T_translation_2e
 T_builtin_2e_channel_T_device_params = TypedDict('T_builtin_2e_channel_T_device_params', {})
 T_builtin_2e_channel_T_effective_params = TypedDict('T_builtin_2e_channel_T_effective_params', {'config': Required['dict[str, Any]']})
 T_builtin_2e_channel_T_expiry_5f_value_params = TypedDict('T_builtin_2e_channel_T_expiry_5f_value_params', {'data': Required['dict[str, Any]']})
-T_builtin_2e_channel_T_client_2e_open_params = TypedDict('T_builtin_2e_channel_T_client_2e_open_params', {'config': Required['dict[str, Any]'], 'key': NotRequired['str'], 'budget': NotRequired['str']})
+T_builtin_2e_channel_T_client_2e_open_params = TypedDict('T_builtin_2e_channel_T_client_2e_open_params', {'config': Required['dict[str, Any]'], 'key': NotRequired['str'], 'budget': NotRequired['str'], 'official': NotRequired['bool'], 'quota_probe': NotRequired['str']})
 T_builtin_2e_channel_T_client_2e_open_result = TypedDict('T_builtin_2e_channel_T_client_2e_open_result', {'client': Required['str'], 'model': Required['str'], 'api_url': Required['str']})
 T_builtin_2e_channel_T_client_2e_close_params = TypedDict('T_builtin_2e_channel_T_client_2e_close_params', {'client': Required['str']})
 T_builtin_2e_channel_T_client_2e_payload_params = TypedDict('T_builtin_2e_channel_T_client_2e_payload_params', {'client': Required['str'], 'request': Required['dict[str, Any]']})
@@ -709,6 +721,9 @@ T_builtin_2e_channel_T_budget_2e_create_result = TypedDict('T_builtin_2e_channel
 T_builtin_2e_channel_T_budget_2e_status_params = TypedDict('T_builtin_2e_channel_T_budget_2e_status_params', {'budget': Required['str']})
 T_builtin_2e_channel_T_budget_2e_status_result = TypedDict('T_builtin_2e_channel_T_budget_2e_status_result', {'requests': Required['int']})
 T_builtin_2e_channel_T_budget_2e_close_params = TypedDict('T_builtin_2e_channel_T_budget_2e_close_params', {'budget': Required['str']})
+T_builtin_2e_channel_T_quota_2e_status_params = TypedDict('T_builtin_2e_channel_T_quota_2e_status_params', {'config': Required['dict[str, Any]'], 'official': Required['bool']})
+T_builtin_2e_channel_T_quota_2e_retry_params = TypedDict('T_builtin_2e_channel_T_quota_2e_retry_params', {'config': Required['dict[str, Any]'], 'official': Required['bool'], 'release': NotRequired['str']})
+T_builtin_2e_channel_T_quota_2e_retry_result = TypedDict('T_builtin_2e_channel_T_quota_2e_retry_result', {'permit': Required['str']})
 T_translation_2e_prefetch_T_sizes_params = TypedDict('T_translation_2e_prefetch_T_sizes_params', {'count': Required['int']})
 T_translation_2e_prefetch_T_sizes_result = TypedDict('T_translation_2e_prefetch_T_sizes_result', {'batch': Required['int'], 'lookahead': Required['int']})
 T_translation_2e_prefetch_T_histories_params = TypedDict('T_translation_2e_prefetch_T_histories_params', {'items': Required['list[dict[str, Any]]'], 'history': Required['list[dict[str, Any]]'], 'current': Required['list[dict[str, Any]]'], 'linear': Required['list[dict[str, Any]]'], 'branches': Required['dict[str, Any]'], 'selected': Required['int | None'], 'count': Required['int']})
@@ -792,10 +807,10 @@ T_presentation_2e_host_T_selected_params = TypedDict('T_presentation_2e_host_T_s
 T_presentation_2e_host_T_preference_params = TypedDict('T_presentation_2e_host_T_preference_params', {'game_id': Required['str']})
 T_presentation_2e_host_T_send_params = TypedDict('T_presentation_2e_host_T_send_params', {'scope': Required['T_PresentationScope'], 'command': Required["Literal['presentation']"], 'payload': Required['dict[str, Any]']})
 T_presentation_2e_host_T_save_params = TypedDict('T_presentation_2e_host_T_save_params', {'scope': Required['T_PresentationScope'], 'game_id': Required['str'], 'mode': Required["Literal['overlay', 'embedded']"]})
-T_presentation_2e_host_T_changed_params = TypedDict('T_presentation_2e_host_T_changed_params', {'scope': Required['T_PresentationScope'], 'state': Required['T_EmbeddedPresentationState']})
+T_presentation_2e_host_T_changed_params = TypedDict('T_presentation_2e_host_T_changed_params', {'scope': Required['T_PresentationScope'], 'state': Required['T_EmbeddedPresentationState'], 'fallback_texts': NotRequired['list[str]'], 'state_version': NotRequired['int']})
 T_presentation_2e_host_T_interfaces_params = TypedDict('T_presentation_2e_host_T_interfaces_params', {'scope': Required['T_PresentationScope'], 'game_id': Required['str'], 'sources': Required['list[str]']})
 T_presentation_2e_host_T_current_params = TypedDict('T_presentation_2e_host_T_current_params', {'scope': Required['T_PresentationScope']})
-T_presentation_2e_host_T_fonts_params = TypedDict('T_presentation_2e_host_T_fonts_params', {'scope': Required['T_PresentationScope'], 'text': Required['str']})
+T_presentation_2e_host_T_fonts_params = TypedDict('T_presentation_2e_host_T_fonts_params', {'scope': Required['T_PresentationScope'], 'text': Required['str'], 'default_plan': NotRequired['bool']})
 T_presentation_2e_host_T_font_5f_styles_params = TypedDict('T_presentation_2e_host_T_font_5f_styles_params', {'scope': Required['T_PresentationScope']})
 T_presentation_2e_host_T_font_5f_styles_result = TypedDict('T_presentation_2e_host_T_font_5f_styles_result', {'target_lang': Required['str'], 'fonts': Required['dict[str, list[dict[str, Any]]]']})
 T_presentation_2e_host_T_prepared_params = TypedDict('T_presentation_2e_host_T_prepared_params', {'scope': Required['T_PresentationScope']})
@@ -808,7 +823,7 @@ T_presentation_2e_host_T_interfaces_5f_typed_params = TypedDict('T_presentation_
 T_presentation_2e_host_T_current_5f_bound_params = TypedDict('T_presentation_2e_host_T_current_5f_bound_params', {'scope': Required['T_PresentationScope']})
 T_presentation_2e_host_T_page_params = TypedDict('T_presentation_2e_host_T_page_params', {'scope': Required['T_PresentationScope']})
 T_presentation_2e_host_T_render_5f_cache_params = TypedDict('T_presentation_2e_host_T_render_5f_cache_params', {'scope': Required['T_PresentationScope'], 'known_revision': NotRequired['int']})
-T_presentation_2e_host_T_render_5f_cache_result = TypedDict('T_presentation_2e_host_T_render_5f_cache_result', {'ready': Required['bool'], 'revision': Required['int'], 'game_id': Required['str'], 'target_lang': Required['str'], 'graph_id': Required['str'], 'units': Required['list[dict[str, Any]]'], 'delta': NotRequired['bool'], 'removed': NotRequired['list[list[str]]']})
+T_presentation_2e_host_T_render_5f_cache_result = TypedDict('T_presentation_2e_host_T_render_5f_cache_result', {'ready': Required['bool'], 'revision': Required['int'], 'game_id': Required['str'], 'target_lang': Required['str'], 'graph_id': Required['str'], 'units': Required['list[dict[str, Any]]'], 'delta': NotRequired['bool'], 'removed': NotRequired['list[list[str]]'], 'render_scope_epoch': NotRequired['int'], 'persistent_scope': NotRequired['list[str]']})
 T_engines_2e_fes_2e_capture_T_classify_params_T_script = TypedDict('T_engines_2e_fes_2e_capture_T_classify_params_T_script', {'macros': Required['dict[str, Any]'], 'labels': Required['dict[str, list[str]]'], 'subcommands': Required['list[list[str]]']})
 T_engines_2e_fes_2e_capture_T_classify_params_T_buttons_item = TypedDict('T_engines_2e_fes_2e_capture_T_classify_params_T_buttons_item', {'button': Required['str'], 'object_index': Required['int']})
 T_engines_2e_fes_2e_capture_T_classify_params = TypedDict('T_engines_2e_fes_2e_capture_T_classify_params', {'revision': Required['str'], 'script': Required['T_engines_2e_fes_2e_capture_T_classify_params_T_script'], 'buttons': Required['list[T_engines_2e_fes_2e_capture_T_classify_params_T_buttons_item]'], 'variables': Required['dict[str, Any]'], 'local_variables': Required['dict[str, Any]']})
@@ -847,6 +862,7 @@ T_plugin_2e_task_2e_changed_event = TypedDict('T_plugin_2e_task_2e_changed_event
 T_overlay_2e_connection_event = TypedDict('T_overlay_2e_connection_event', {'connected': Required['bool']})
 T_fonts_2e_changed_event = TypedDict('T_fonts_2e_changed_event', {'game_id': Required['str']})
 T_translation_2e_presentation_2e_changed_event = TypedDict('T_translation_2e_presentation_2e_changed_event', {'game_id': Required['str'], 'mode': Required["Literal['overlay', 'embedded']"], 'preferred_mode': Required["Literal['overlay', 'embedded']"], 'available': Required['bool'], 'switching': Required['bool'], 'error': Required['str'], 'overlay_fallback': NotRequired['bool']})
+T_builtin_2e_quota_2e_changed_event = TypedDict('T_builtin_2e_quota_2e_changed_event', {})
 
 class T_library(Protocol):
     service: str
@@ -917,6 +933,8 @@ class T_library(Protocol):
     def call(self, method: Literal['games.statistics'], params: T_library_T_games_2e_statistics_params, *, provider: str | None = ..., cancel: Cancellation | None = ..., on_progress: Callable[[Any], object] | None = ...) -> T_library_T_games_2e_statistics_result: ...
     @overload
     def call(self, method: Literal['games.media.reorder'], params: T_library_T_games_2e_media_2e_reorder_params, *, provider: str | None = ..., cancel: Cancellation | None = ..., on_progress: Callable[[Any], object] | None = ...) -> None: ...
+    @overload
+    def call(self, method: Literal['games.cleanup_status'], params: T_library_T_games_2e_cleanup_5f_status_params, *, provider: str | None = ..., cancel: Cancellation | None = ..., on_progress: Callable[[Any], object] | None = ...) -> T_CleanupProgress | None: ...
 
 class T_application(Protocol):
     service: str
@@ -991,6 +1009,10 @@ class T_translation(Protocol):
     def call(self, method: Literal['translation.expiry'], params: T_translation_T_translation_2e_expiry_params = ..., *, provider: str | None = ..., cancel: Cancellation | None = ..., on_progress: Callable[[Any], object] | None = ...) -> T_translation_T_translation_2e_expiry_result: ...
     @overload
     def call(self, method: Literal['translation.key_info'], params: T_translation_T_translation_2e_key_5f_info_params = ..., *, provider: str | None = ..., cancel: Cancellation | None = ..., on_progress: Callable[[Any], object] | None = ...) -> T_BuiltinKeyInfo: ...
+    @overload
+    def call(self, method: Literal['translation.daily_quota.status'], params: T_translation_T_translation_2e_daily_5f_quota_2e_status_params = ..., *, provider: str | None = ..., cancel: Cancellation | None = ..., on_progress: Callable[[Any], object] | None = ...) -> T_DailyQuotaState: ...
+    @overload
+    def call(self, method: Literal['translation.daily_quota.retry'], params: T_translation_T_translation_2e_daily_5f_quota_2e_retry_params = ..., *, provider: str | None = ..., cancel: Cancellation | None = ..., on_progress: Callable[[Any], object] | None = ...) -> T_DailyQuotaState: ...
 
 class T_tasks(Protocol):
     service: str
@@ -1560,6 +1582,8 @@ class T_session(Protocol):
     def call(self, method: Literal['games.uninstall_bridge'], params: T_session_T_games_2e_uninstall_5f_bridge_params = ..., *, provider: str | None = ..., cancel: Cancellation | None = ..., on_progress: Callable[[Any], object] | None = ...) -> T_session_T_games_2e_uninstall_5f_bridge_result: ...
     @overload
     def call(self, method: Literal['control'], params: T_session_T_control_params, *, provider: str | None = ..., cancel: Cancellation | None = ..., on_progress: Callable[[Any], object] | None = ...) -> list[Any]: ...
+    @overload
+    def call(self, method: Literal['check_uninstall_targets'], params: T_session_T_check_5f_uninstall_5f_targets_params, *, provider: str | None = ..., cancel: Cancellation | None = ..., on_progress: Callable[[Any], object] | None = ...) -> None: ...
 
 class T_translation_2e_live(Protocol):
     service: str
@@ -1802,6 +1826,10 @@ class T_builtin_2e_channel(Protocol):
     def call(self, method: Literal['budget.status'], params: T_builtin_2e_channel_T_budget_2e_status_params, *, provider: str | None = ..., cancel: Cancellation | None = ..., on_progress: Callable[[Any], object] | None = ...) -> T_builtin_2e_channel_T_budget_2e_status_result: ...
     @overload
     def call(self, method: Literal['budget.close'], params: T_builtin_2e_channel_T_budget_2e_close_params, *, provider: str | None = ..., cancel: Cancellation | None = ..., on_progress: Callable[[Any], object] | None = ...) -> None: ...
+    @overload
+    def call(self, method: Literal['quota.status'], params: T_builtin_2e_channel_T_quota_2e_status_params, *, provider: str | None = ..., cancel: Cancellation | None = ..., on_progress: Callable[[Any], object] | None = ...) -> dict[str, Any]: ...
+    @overload
+    def call(self, method: Literal['quota.retry'], params: T_builtin_2e_channel_T_quota_2e_retry_params, *, provider: str | None = ..., cancel: Cancellation | None = ..., on_progress: Callable[[Any], object] | None = ...) -> T_builtin_2e_channel_T_quota_2e_retry_result: ...
 
 class T_translation_2e_prefetch(Protocol):
     service: str
@@ -2101,5 +2129,11 @@ class ServiceConsumer:
     def subscribe(self, event: Literal['fonts.changed'], callback: Callable[[T_fonts_2e_changed_event], object]) -> Callable[[], None]: ...
     @overload
     def subscribe(self, event: Literal['translation.presentation.changed'], callback: Callable[[T_translation_2e_presentation_2e_changed_event], object]) -> Callable[[], None]: ...
+    @overload
+    def subscribe(self, event: Literal['builtin.quota.changed'], callback: Callable[[T_builtin_2e_quota_2e_changed_event], object]) -> Callable[[], None]: ...
+    @overload
+    def subscribe(self, event: Literal['translation.daily_quota.changed'], callback: Callable[[T_DailyQuotaState], object]) -> Callable[[], None]: ...
+    @overload
+    def subscribe(self, event: Literal['library.cleanup_progress'], callback: Callable[[T_CleanupProgress], object]) -> Callable[[], None]: ...
     def subscribe(self, event, callback): return self._subscribe(event, callback)
     def _subscribe(self, event, callback) -> Any: raise NotImplementedError

@@ -151,6 +151,15 @@ def main(arguments):
 
     def handle(method, params):
         nonlocal plugin
+        if method == 'service.poll_builtin':
+            metadata = params['context']
+            token = current_metadata.set({**metadata, 'operation':method})
+            try:
+                context = make_context(metadata, request_cancelled.get() or cancelled)
+                context.check_cancelled()
+                return context._invoke_service(params['service'], params['method'], params.get('params', {}))
+            finally:
+                current_metadata.reset(token)
         with operation_lock:
             current_metadata.set({**params['context'],'operation':method})
             # A process serves one operation at a time. Cancellation can arrive

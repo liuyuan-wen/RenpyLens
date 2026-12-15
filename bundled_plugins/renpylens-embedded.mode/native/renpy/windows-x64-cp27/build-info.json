@@ -1,0 +1,25 @@
+{
+  "plugin_id": "renpylens-embedded.renpy-guest",
+  "python": "2.7.18 (default, Oct 30 2021, 20:09:23)  [GCC 9.3-win32 20200320 64 bit (AMD64)]",
+  "platform": "windows-x64",
+  "cython": "0.29.37",
+  "source_sha256": "28f4eda5f8db1e7a64832436c0c550cfb3da2831c1f07d0d9fc707fdeaae1857",
+  "binary_sha256": "1c92c22bb7058bd961893ae3d790981f29c24b39aa6f011a079887d10871eabb",
+  "binary": "rl_renpy_embedded.pyd",
+  "runtime": {
+    "kind": "renpy-guest",
+    "python_abi": "cp27",
+    "bits": 64,
+    "maxunicode": 65535,
+    "extension_suffix": ".pyd",
+    "protocols": {
+      "story_cache": 1
+    }
+  },
+  "renpy": "Ren'Py 7.4.11.2266",
+  "python_dll_sha256": "387daf8d25fc7f761394e699955bf5071c14349ab712e6e5a197ecaf33496c52",
+  "header_source": {
+    "url": "https://codeload.github.com/python/cpython/zip/refs/tags/v2.7.18",
+    "sha256": "1264481385ecacf37e67cc2b68e40093b50b3c2aed9e82ff15ffa2e71c83ba19"
+  }
+}

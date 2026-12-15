@@ -31,6 +31,46 @@ except ImportError:
             self.__dict__.update(values)
 
 
+def normalize_speaker_name(value):
+    if value is None:
+        return ""
+
+    if isinstance(value, (list, tuple, set)):
+        parts = []
+        seen = set()
+        for item in value:
+            normalized = normalize_speaker_name(item)
+            if normalized and normalized not in seen:
+                seen.add(normalized)
+                parts.append(normalized)
+        if not parts:
+            return ""
+        if len(parts) == 1:
+            return parts[0]
+        return " / ".join(parts)
+
+    if not isinstance(value, string_types):
+        return ""
+
+    text = value.strip()
+    if not text or text in {"[]", "()", "{}", "None"}:
+        return ""
+
+    class_match = re.match(r"^<(?:class|type) ['\"](?:[^'\"]*\.)?([^.'\"]+)['\"]>$", text)
+    if class_match:
+        return ""
+
+    if re.search(r"\bobject at 0x[0-9a-f]+\b", text, re.IGNORECASE):
+        return ""
+    if re.match(r"^<(?:function|bound method|renpy\.)", text, re.IGNORECASE):
+        return ""
+    if len(text) > 120:
+        return ""
+
+    text = " ".join(text.split())
+    return text
+
+
 def unparse(node):
     if hasattr(ast, 'unparse'):
         return ast.unparse(node)

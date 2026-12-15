@@ -38,6 +38,7 @@ import {
   Switch,
   Collapsible,
   Textarea,
+  ReadOnlyText,
   PageHeader,
   ErrorState,
 } from "../../../desktop/src/ui";
@@ -1460,27 +1461,24 @@ export default function OcrPage({ services }: { services?: ModuleServices }) {
                           </div>
                           <div className="ocr-test-results">
                             <Field label={t("ocr.raw_text")} wide>
-                              <Textarea
+                              <ReadOnlyText
                                 aria-label={t("ocr.raw_text")}
-                                readOnly
-                                rows={3}
+                                multiline
                                 value={rawText}
                               />
                             </Field>
                             <div className="ocr-text-comparison">
                               <Field label={t("ocr.corrected_text")} wide>
-                                <Textarea
+                                <ReadOnlyText
                                   aria-label={t("ocr.corrected_text")}
-                                  readOnly
-                                  rows={5}
+                                  multiline
                                   value={correctedText}
                                 />
                               </Field>
                               <Field label={t("sdk.translation")} wide>
-                                <Textarea
+                                <ReadOnlyText
                                   aria-label={t("sdk.translation")}
-                                  readOnly
-                                  rows={5}
+                                  multiline
                                   value={translatedText}
                                 />
                               </Field>

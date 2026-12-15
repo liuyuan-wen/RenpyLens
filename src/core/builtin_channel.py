@@ -104,6 +104,8 @@ def operation(channel, method, params=None, *, client='', cancel=None, on_chunk=
                         'host_poll_ms':round(polling*1000),'host_longest_poll_ms':round(longest_poll*1000),
                         'host_stream_callback_ms':round(callbacks*1000),'host_stream_chunks':chunks}}
                 return value
+            if updates:
+                continue
             if cancel is not None and hasattr(cancel,'wait'):
                 cancel.wait(.01)
             else:

@@ -174,6 +174,10 @@ class PluginManagement:
         foundational = definition.restart_required if definition else item.get('restart_required',bool(item))
         if not foundational:
             self.reload(owner)
+        if owner in FEATURE_PLUGIN_IDS and values.get('enabled') is False:
+            session = (getattr(self.host, 'gameplay', None) or {}).get('session')
+            if session:
+                result = dict(result, game_hook=dict(session.hook_cleanup_status(), effect='capability_disabled'))
         return result
 
     def _save_values(self, owner, values):

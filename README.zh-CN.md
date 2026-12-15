@@ -48,13 +48,20 @@
 
 ## 🎮 快速上手
 
-1. **打开软件**：从 [Releases](https://github.com/liuyuan-wen/RenpyLens/releases) 下载 Windows 版本并运行 `RenpyLens.exe`（便携压缩包请先完整解压）。
+1. **打开软件**：从 [Releases](https://github.com/liuyuan-wen/RenpyLens/releases) 下载完整便携包 `RenpyLens_vX.Y.Z_windows_x64.zip`，完整解压到可写的固定目录，再运行 `RenpyLens.exe`。
 2. **拖入游戏**：把游戏拖到「主页」，选好源语言和目标语言，点击**装载 Hook 并启动游戏**（或使用**选择游戏窗口接入**）。
 3. **开始阅读**：进游戏后译文会出现在浮窗中（未显示时可点主页的**显示浮窗**），支持内嵌的游戏可在浮窗工具栏切换显示方式。
 
 > **模型建议：** 实时翻译更适合不会输出长篇思维链、或能够关闭思考的模型。如果服务商无法关闭这类输出，翻译延迟会增加，推理内容也可能混入译文。
 
 支持 Windows 10/11 x64（需要 [Microsoft Edge WebView2](https://developer.microsoft.com/en-us/microsoft-edge/webview2/)）；历史 macOS 构建可在 [Releases](https://github.com/liuyuan-wen/RenpyLens/releases) 中获取。
+
+### 如何更新（Windows）
+
+- **首次安装 / 从 v2.0.0 及更早版本升级**：从 [Releases](https://github.com/liuyuan-wen/RenpyLens/releases) 下载完整包 **`RenpyLens_vX.Y.Z_windows_x64.zip`**，全部解压到固定目录后运行 `RenpyLens.exe` 即可。旧版存放在 C 盘的数据会自动迁移到软件目录的 `data/` 文件夹（若旧版目录本身自带 `data/`，直接复制过来再启动）。
+- **v2.1.0 及之后版本**：直接在软件内打开 **「关于 → 检查更新」**，点击下载并在完成后 **重启并更新** 即可原地升级（无需手动覆盖，设置、游戏库与人工译文都会保留；若正在翻译游戏，先在软件内断开游戏接入即可，无需关闭游戏）。
+
+> **下载提示：** Releases 里的 `*_app_patch.zip`、`latest.json`、`latest.json.sig` 仅供软件内自动更新使用，手动下载时只需下载 `RenpyLens_vX.Y.Z_windows_x64.zip`。
 
 <a id="engine-support"></a>
 
@@ -88,6 +95,18 @@ RenpyLens 的界面、引擎适配、翻译通道、封面检索、OCR 与游戏
 [Discord](https://discord.gg/c4putqY5zs) · [问题反馈](https://github.com/liuyuan-wen/RenpyLens/issues) · QQ 交流群 `1058127921`
 
 ## 🆕 版本更新
+
+### v2.1.0（最新）
+
+- 新增 Windows 原地更新，支持完整包与应用增量包、断点续传、签名校验及失败回滚。
+- 改进流式对白与姓名对齐、当前对白请求优先级、剧情预取、首帧内嵌渲染及字体适配稳定性。
+- 字体预览支持自定义试句，增加缺字、回退字体及绘制状态反馈。
+- 增加每日额度重置时间、内置会员到期提醒，以及重试、升级会员和配置自带 API 的快捷入口。
+- 游戏库新增每页 50 项分页，并修复已移除安装仍可选择的问题。
+- 人物表支持按最近更新排序，工作台支持搜索游戏名与点击说话人跳转角色档案。
+- 清理游戏与批量清理作品新增分阶段进度展示，支持在当前项完成后停止。
+- 改进多引擎兼容、OCR、浮窗自动高度、游戏内自动前进与隐藏原文协同、插件同步及启动诊断。
+- 新配置默认翻译说话人姓名，已有保存设置保持不变。
 
 <details>
 <summary>展开 v2.0.0 至 v1.1.0 的更新记录</summary>

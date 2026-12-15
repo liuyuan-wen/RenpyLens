@@ -1,5 +1,6 @@
 """AVM1 native TextField display mirrors and its bounded form control wire."""
 import html
+import json
 from html.parser import HTMLParser
 from urllib.parse import urlencode
 
@@ -33,16 +34,34 @@ def rich_text(markup, translation, family=''):
 
 
 def control_packet(message):
+    from fonts.presentation import select_single_face
+    from renpylens_semantics.font_coverage import requires_glyph
     fields = {key:message.get(key,'') for key in ('session_id','request_id','action','mode')}
     units = message.get('units',[])
     fields['count'] = len(units)
     for index,unit in enumerate(units):
-        fonts = unit.get('fallback_fonts') or []
+        face = unit.get('single_face')
+        requested = unit.get('fallback_fonts') or []
+        fonts = [row for row in requested if not row.get('private')]
+        rejected = (face and face.get('private')) or len(fonts) != len(requested)
+        if face and face.get('private'):
+            face = None
+        if not face and fonts:
+            if all(row.get('path') for row in fonts):
+                face = select_single_face(unit['translation'],fonts)
+            else:
+                face = max(fonts,key=lambda row:row.get('coverage',{}).get('covered_count',-1))
+        family = face['family'] if face else ''
+        coverage = (face or {}).get('coverage') or ({} if rejected else unit.get('coverage',{}))
+        missing = coverage.get('missing_chars',[])
+        if rejected and not coverage:
+            missing = sorted(set(filter(requires_glyph, unit['translation'])))
+        fields['gap'+str(index)] = (json.dumps(unit['id'])+':'+json.dumps(missing)) if missing or coverage.get('needs_fallback') else ''
         for key in ('id','revision','source'):
             fields[key+str(index)] = unit[key]
-        fields['translation'+str(index)] = rich_text(unit['markup'],unit['translation'],fonts[0]['family'] if fonts else '') if unit.get('markup') else unit['translation']
+        fields['translation'+str(index)] = rich_text(unit['markup'],unit['translation'],family) if unit.get('markup') else unit['translation']
         fields['html'+str(index)] = 'true' if unit.get('markup') else 'false'
-        fields['font'+str(index)] = fonts[0]['family'] if fonts else ''
+        fields['font'+str(index)] = family
     return urlencode(fields).encode('ascii')
 
 
@@ -56,7 +75,6 @@ def presentation_actions(session_id):
         return set_member(root,name,member(root,name)+push(1)+action(0x47))
 
     def send(kind, fields=push('')):
-        import json
         prefix = json.dumps(dict(type=kind,engine='flash_avm1',protocol_version=3,session_id=session_id,graph_id=session_id),separators=(',',':'))[:-1]
         return increment('__renpylens_seq')+call(member(root,'__renpylens_socket'),'send',join(
             push(prefix+',"event_seq":'),member(root,'__renpylens_seq'),fields,push('}')))+action(0x17)
@@ -151,6 +169,7 @@ def presentation_actions(session_id):
     command.add(call(message,'decode',var('data'))+action(0x17))
     command.jump('done',member(message,'session_id')+push(session_id)+action(0x49)+action(0x12))
     command.add(local('kind',member(message,'action')))
+    command.add(local('gaps',push('')))
     command.jump('apply',var('kind')+push('apply')+action(0x49))
     command.jump('mode',var('kind')+push('mode')+action(0x49))
     command.jump('clear',var('kind')+push('clear')+action(0x49))
@@ -210,6 +229,11 @@ def presentation_actions(session_id):
     for name in ('_x','_y','_width','_height','_rotation','_xscale','_yscale','_visible'):
         command.add(set_member(mirror,name,member(field,name)))
     command.add(set_member(mirror,'_alpha',member(entry,'alpha')))
+    command.jump('next',param('gap')+action(0x12))
+    command.jump('gap',var('gaps')+push('')+action(0x49))
+    command.add(local('gaps',join(var('gaps'),push(','))))
+    command.label('gap')
+    command.add(local('gaps',join(var('gaps'),param('gap'))))
     command.label('next')
     command.add(local('i',var('i')+push(1)+action(0x47)))
     command.jump('apply_loop')
@@ -219,7 +243,7 @@ def presentation_actions(session_id):
     command.add(local('mode',push('embedded')))
     command.label('send')
     command.add(send('presentation_result',join(push(',"request_id_uri":"'),global_call('escape',member(message,'request_id')),
-        push('","error":"","mode":"'),var('mode'),push('"'))))
+        push('","error":"","mode":"'),var('mode'),push('","font_gaps":{'),var('gaps'),push('}'))))
     command.label('done')
     command.add(push(None)+action(0x3E))
 

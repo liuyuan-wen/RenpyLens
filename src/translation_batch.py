@@ -6,7 +6,7 @@ from typing import Protocol
 import re
 import uuid
 from core import logging as journal
-from request_policy import RequestPolicy, translation_error_kind
+from request_policy import RequestPolicy, recovery_reasoning, translation_error_kind
 from renpylens_sdk.translation_types import BatchRequest, BatchResult, TranslationHistoryEntry
 from renpylens_sdk.translation_quality import validate_translation
 from renpylens_sdk.names import checked_name_updates, checked_batch_name_updates
@@ -83,6 +83,7 @@ class BatchTranslator:
         source_lang, target_lang, game_title = request.source_lang, request.target_lang, request.game_title
         sl, tl = source_lang or self.source_lang, target_lang or self.target_lang
         outcome = BatchResult([""] * len(texts), pending=set(range(len(texts))))
+        delivered = set()
         work = []
         keep_person_names = request.entity_protocol == 'source-v1' and getattr(self, '_keep_names', False)
         projection_only = keep_person_names and not request.extract_names
@@ -108,12 +109,12 @@ class BatchTranslator:
                     else:
                         self.policy.options.quota.recoveries += 1
 
-        def split(indices):
+        def split(indices, recovery):
             recovery_event("split", len(indices))
             middle = len(indices) // 2
-            work.extend(((indices[middle:], False), (indices[:middle], False)))
+            work.extend(((indices[middle:], False, recovery), (indices[:middle], False, recovery)))
 
-        def visit(indices, retry_available=False):
+        def visit(indices, retry_available, recovery):
             self.policy.check_cancelled()
             if request.histories is not None:
                 runs = []
@@ -131,7 +132,7 @@ class BatchTranslator:
                         runs.append([])
                     runs[-1].append(index)
                 if len(runs) > 1:
-                    work.extend((run, retry_available) for run in reversed(runs))
+                    work.extend((run, retry_available, recovery) for run in reversed(runs))
                     return
             lookups = []
             entries = []
@@ -153,18 +154,18 @@ class BatchTranslator:
                                      source_lang=sl, target_lang=tl,
                                      history=request.histories[indices[0]] if request.histories is not None else request.history,
                                      histories=tuple(request.histories[index] for index in indices) if request.histories is not None else None)
-                with journal.batch_scope(subrequest), journal.scope(request_id=request_id,
+                with recovery_reasoning(recovery), journal.batch_scope(subrequest), journal.scope(request_id=request_id,
                         parent_request_id=journal.context_fields().get('request_id','')):
                     parsed = self._request_items(subrequest, on_progress=progress if on_progress else None)
             except CancelledError:
                 raise
             except Exception as error:
                 kind = translation_error_kind(error)
-                if kind == PAUSED:
+                if kind in (PAUSED, 'daily_quota'):
                     outcome.error = error
                     return
                 if kind == "too_large" and len(indices) > 1:
-                    split(indices)
+                    split(indices, recovery)
                     return
                 for index in indices:
                     outcome.failures[index] = kind
@@ -197,17 +198,17 @@ class BatchTranslator:
                     missing.append(index)
                     if on_progress:
                         on_progress(TranslationProgress(index, "", "reset"))
-                    if value:
-                        journal.emit("translation", "translation.quality_rejected", level="WARNING",
-                                     request_id=request_id,entry_id=request.entries[index].id,index=index,
-                                     reason=quality.reason, source_length=quality.source_length,
-                                     output_length=quality.translation_length)
+                    journal.emit("translation", "translation.quality_rejected", level="WARNING",
+                                 request_id=request_id,entry_id=request.entries[index].id,index=index,
+                                 reason=quality.reason, source_length=quality.source_length,
+                                 output_length=quality.translation_length)
             accepted = {position for position, index in enumerate(indices) if index not in missing}
             journal.stage('validated', event='translation.validated', count=len(indices),
                           accepted=len(accepted), rejected=len(missing),request_id=request_id,
                           entry_ids=[request.entries[index].id for index in indices if request.entries[index].id])
             validation = replace(subrequest, extract_names=True) if projection_only else subrequest
-            for update in checked_name_updates(getattr(parsed, 'name_updates', ()), validation, accepted):
+            updates = checked_name_updates(getattr(parsed, 'name_updates', ()), validation, accepted)
+            for update in updates:
                 target = indices[update.index]
                 if update.history_index is not None and request.histories is not None:
                     reference = subrequest.history[update.history_index]
@@ -219,8 +220,21 @@ class BatchTranslator:
                         continue
                     update = replace(update, history_index=history_index)
                 outcome.name_updates.append(replace(update, index=target))
-            if (on_progress and accepted and (missing or work)
-                    and self.policy.options.purpose in ('prefetch', 'branch_prefetch')):
+            if request.entity_protocol == 'source-v1' and not keep_person_names:
+                from renpylens_sdk.entities import localize_entity_names
+                for position in accepted:
+                    index = indices[position]
+                    entry = request.entries[index]
+                    if entry.character.get('entry_type') == 'interface':
+                        continue
+                    text, spans, speaker = localize_entity_names(
+                        outcome.translations[index], outcome.style_spans[index], entry.source, entry.character,
+                        updates, speaker_translation=outcome.speaker_translations.get(index, ''))
+                    if text != outcome.translations[index] and validate_translation(entry.source, text).valid:
+                        outcome.translations[index], outcome.style_spans[index] = text, spans
+                    if speaker and entry.character.get('entry_type', 'dialogue') == 'dialogue':
+                        outcome.speaker_translations[index] = speaker
+            if on_progress and accepted and (missing or work):
                 # Publish only checked rows before starting another subrequest. A
                 # numbered boundary from the streaming parser is still provisional.
                 completed = set(range(len(texts))) - outcome.pending - outcome.failures.keys()
@@ -228,6 +242,7 @@ class BatchTranslator:
                 for position in sorted(accepted):
                     index = indices[position]
                     text, spans = project(index, updates)
+                    delivered.add(index)
                     on_progress(TranslationProgress(index, text, 'validated', spans,
                                                    outcome.speaker_translations.get(index, '')))
             if not missing:
@@ -235,20 +250,19 @@ class BatchTranslator:
             if len(indices) == 1:
                 if retry_available:
                     recovery_event("recovery", len(missing))
-                    work.append((missing, False))
+                    work.append((missing, False, True))
                 else:
                     outcome.failures[indices[0]] = "quality"
                     outcome.pending.discard(indices[0])
             elif len(missing) < len(indices):
                 recovery_event("recovery", len(missing))
-                work.append((missing, False))
+                work.append((missing, False, True))
             else:
-                split(indices)
+                split(indices, True)
 
-        work.append((list(range(len(texts))), True))
+        work.append((list(range(len(texts))), True, False))
         while work:
-            indices, retry_available = work.pop()
-            visit(indices, retry_available)
+            visit(*work.pop())
             if outcome.error is not None and translation_error_kind(outcome.error) not in ("transient", "too_large"):
                 break
         accepted = {index for index, value in enumerate(outcome.translations)
@@ -261,6 +275,10 @@ class BatchTranslator:
                 if on_progress:on_progress(TranslationProgress(index,text,'boundary',spans))
         if projection_only:
             outcome.name_updates = []
+        if on_progress and self.policy.options.purpose == 'interface':
+            for index in sorted(accepted - delivered):
+                on_progress(TranslationProgress(index, outcome.translations[index], 'validated',
+                    outcome.style_spans.get(index, []), outcome.speaker_translations.get(index, '')))
         return outcome
 
 

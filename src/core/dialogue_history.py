@@ -1,7 +1,9 @@
 """A bounded record of actual dialogue visits, independent of translation completion."""
 from copy import deepcopy
+from collections import defaultdict
 from threading import RLock
 import uuid
+from renpylens_semantics.runtime_compat import normalize_speaker_name
 from core.dialogue_identity import canonical_line, context_line
 
 
@@ -9,6 +11,9 @@ class DialogueHistory:
     def __init__(self, limit=256):
         self.limit = limit
         self.rows = []
+        self._start = 0
+        self._ids = defaultdict(set)
+        self._anchors = defaultdict(set)
         self.cursor = -1
         self.rollback_pending = False
         self.complete = False
@@ -18,6 +23,7 @@ class DialogueHistory:
     def clear(self):
         with self._lock:
             self.rows.clear()
+            self._reindex()
             self.cursor = -1
             self.rollback_pending = False
             self.complete = False
@@ -26,6 +32,59 @@ class DialogueHistory:
     def rollback(self):
         with self._lock:
             self.rollback_pending = True
+
+    @staticmethod
+    def _anchor_keys(row):
+        text = row.get('display_text') or row.get('what')
+        who = row.get('who', '')
+        if native := row.get('_native_id'):
+            yield ('native', native, text, who)
+        for checkpoint in row['_checkpoints']:
+            yield ('checkpoint', checkpoint, text, who)
+
+    def _index(self, index, row):
+        self._ids[row['id']].add(index)
+        for key in self._anchor_keys(row):
+            self._anchors[key].add(index)
+
+    def _unindex(self, index, row):
+        for table, keys in ((self._ids, (row['id'],)), (self._anchors, self._anchor_keys(row))):
+            for key in keys:
+                table[key].discard(index)
+                if not table[key]:
+                    del table[key]
+
+    def _reindex(self):
+        self._start = 0
+        self._ids.clear()
+        self._anchors.clear()
+        for index, row in enumerate(self.rows):
+            self._index(index, row)
+
+    def confirm_story(self, rows):
+        """Fill confirmed identities from the observed prefix, including ambiguous anchors."""
+        with self._lock:
+            if self.rollback_pending:
+                return rows
+            result = []
+            for row in rows:
+                native, checkpoint = row.get('native_id'), row.get('checkpoint')
+                if row.get('story_key') or not (native or checkpoint):
+                    result.append(row)
+                    continue
+                label = row.get('display_text') or row.get('what'), normalize_speaker_name(row.get('who', ''))
+                candidates = self._anchors.get(('native', native, *label), ()) if native else ()
+                positions = set(candidates)
+                positions.update(index for index in self._anchors.get(('checkpoint', checkpoint, *label), ())
+                                 if not native or not self.rows[index - self._start].get('_native_id'))
+                matches = [self.rows[index - self._start] for index in positions
+                           if index - self._start <= self.cursor]
+                facts = {key: matches[0][key] for key in ('id', 'character_id', 'story_key', 'story_scope')
+                         if len(matches) == 1 and not matches[0].get('_native_only') and matches[0].get(key)
+                         and not row.get(key) and all(not row.get(k) or row[k] == matches[0].get(k)
+                                                      for k in ('id', 'character_id'))}
+                result.append({**row, **facts})
+            return tuple(result)
 
     @staticmethod
     def _signature(item):
@@ -55,17 +114,20 @@ class DialogueHistory:
 
     def _select(self, index, item, visit, checkpoint):
         row = self.rows[index]
+        self._unindex(self._start + index, row)
         row.update(deepcopy({k:v for k,v in item.items() if k != 'id'}))
         row['_native_only'] = False
         self._remember(row, '_visits', visit)
         self._remember(row, '_checkpoints', checkpoint)
+        self._index(self._start + index, row)
         self.cursor = index
         return row['id']
 
     def continuation_id(self, parent, item):
         """Link a forecast to the actual continuation already recorded on replay."""
         with self._lock:
-            index = next((i + 1 for i, row in enumerate(self.rows) if row['id'] == parent), len(self.rows))
+            positions = self._ids.get(parent)
+            index = min(positions) - self._start + 1 if positions else len(self.rows)
             if index < len(self.rows):
                 row = self.rows[index]
                 if (row.get('node_id', '') == item.get('node_id', '')
@@ -120,6 +182,7 @@ class DialogueHistory:
                     return self._restart_at(item, visit, checkpoint)
                 elif self.rows:
                     self.rows.clear()
+                    self._reindex()
                     self.cursor = -1
                     self.complete = False
             elif rolling_back:
@@ -134,15 +197,23 @@ class DialogueHistory:
         # Script nodes and text can repeat in loops. Without a known native
         # visit or parent anchor, they cannot identify a rollback destination.
         self.rows.clear()
+        self._reindex()
         self.cursor = -1
         self.complete = False
         return self._append(item, visit, checkpoint)
 
     def _append(self, item, visit, checkpoint):
+        for index in range(self.cursor + 1, len(self.rows)):
+            self._unindex(self._start + index, self.rows[index])
         del self.rows[self.cursor + 1:]
         self.rows.append({**item, 'id':item.get('id') or uuid.uuid4().hex, '_visits': [visit] if visit else [],
                           '_checkpoints': [checkpoint] if checkpoint else []})
+        self._index(self._start + len(self.rows) - 1, self.rows[-1])
         if len(self.rows) > self.limit:
+            excess = len(self.rows) - self.limit
+            for index in range(excess):
+                self._unindex(self._start + index, self.rows[index])
+            self._start += excess
             del self.rows[:-self.limit]
             self.complete = False
         self.cursor = len(self.rows) - 1
@@ -163,6 +234,7 @@ class DialogueHistory:
             continuation = 0 if self.complete and snapshot.get('complete') else None
             for raw in snapshot.get('entries', ())[-self.limit:]:
                 item = deepcopy(raw)
+                item['who'] = normalize_speaker_name(item.get('who'))
                 checkpoint = item.pop('checkpoint', '')
                 native = item.pop('native_id', '')
                 candidates = [(i, old[i]) for i in by_text.get(
@@ -210,13 +282,14 @@ class DialogueHistory:
             prefix_length = len(rows)
             tail = deepcopy(old[max(used) + 1:]) if used and match is not None else deepcopy(old) if not rows else []
             self.rows = (rows + tail)[-self.limit:]
+            self._reindex()
             self.cursor = max(-1, prefix_length - 1 - max(0, len(rows + tail) - self.limit))
             self.rollback_pending = False
             self.complete = bool(snapshot.get('complete')) and len(rows + tail) <= self.limit
 
     def observed_ids(self):
         with self._lock:
-            return {row['id'] for row in self.rows}
+            return set(self._ids)
 
     def snapshot(self, count, *, include_current=False):
         with self._lock:

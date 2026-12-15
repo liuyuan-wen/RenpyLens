@@ -8,7 +8,9 @@ import time
 from core import logging as journal
 from core.tasks import TaskCancelled
 from i18n import tr
-from request_policy import AdmissionState, RequestQuota, RequestOptions, translation_error_kind
+from request_policy import (
+    AdmissionState, RequestQuota, RequestOptions, admission_relevant, recovery_reasoning, request_preempted, translation_error_kind,
+)
 from renpylens_sdk.translation_types import BatchRequest, BatchResult
 from translation_errors import describe_translation_error
 
@@ -108,7 +110,19 @@ class BulkTranslation:
                       ids=[row.get("id", "") for row in batch],
                       token_values=[row.get("token_values", {}) for row in batch])
         texts = [row["source"] for row in batch]
-        return client.translate_batch(BatchRequest.from_texts(texts, **kwargs))
+        request = BatchRequest.from_texts(texts, **kwargs)
+        relevance = admission_relevant.set(self.valid)
+        try:
+            while True:
+                self.check()
+                try:
+                    return client.translate_batch(request)
+                except CancelledError as error:
+                    if not request_preempted(error) or self.quota.stopped.is_set():
+                        raise
+                    # Resume through the same destination queue and quota.
+        finally:
+            admission_relevant.reset(relevance)
 
     def _commit(self, batch, outcome):
         with self.commit_lock:
@@ -139,11 +153,12 @@ class BulkTranslation:
         self._progress(0, total, recovery)
         rows = iter(rows)
         pending, exhausted, done_count = {}, False, 0
+        daily_error = None
         concurrency = max(1, min(4, int(self.config.get("bulk_translate_concurrency", 2))))
         size = max(1, min(2000, int(self.config.get("bulk_translate_batch_size", 10))))
         while pending or not exhausted:
             self.check()
-            while not exhausted and len(pending) < concurrency:
+            while not exhausted and daily_error is None and len(pending) < concurrency:
                 batch = []
                 while len(batch) < size:
                     self.check()
@@ -180,9 +195,14 @@ class BulkTranslation:
                 done_count += len(batch)
                 self._progress(done_count, total, recovery)
                 if outcome.error is not None and translation_error_kind(outcome.error) not in ("transient", "too_large"):
-                    fatal = outcome.error
+                    if translation_error_kind(outcome.error)=='daily_quota':
+                        daily_error=outcome.error
+                        exhausted=True
+                    else:fatal = outcome.error
             if fatal is not None:
                 raise RuntimeError(describe_translation_error(fatal)) from fatal
+        if daily_error is not None:
+            raise RuntimeError(describe_translation_error(daily_error)) from daily_error
 
     def run(self, snapshot, *, retry_failed=False):
         total = len(snapshot)
@@ -198,7 +218,8 @@ class BulkTranslation:
                 if remaining:
                     self.automatic_recovery_rounds = 1
                     journal.emit("translation", "translation.batch_recovery", count=len(remaining))
-                    self._phase(pool, remaining, len(remaining), True)
+                    with recovery_reasoning(True):
+                        self._phase(pool, remaining, len(remaining), True)
             return {"count": total, **self.stats}
         finally:
             self.quota.stopped.set()

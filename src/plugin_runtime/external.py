@@ -4,9 +4,10 @@ from __future__ import annotations
 from functools import partial
 from .runtime import PluginDefinition, _call_chain
 from .process import PluginProcess
+from .feature_packages import BUILTIN_CHANNEL_ID
 from renpylens_sdk.contracts import ServiceError, CallIdentity, call_cancelled, call_progress, call_identity
 from renpylens_sdk.services_generated import SERVICES, CATALOG
-from renpylens_sdk.rpc import request_cancelled, request_progress
+from renpylens_sdk.rpc import RpcPeer, request_cancelled, request_progress
 from renpylens_sdk.contracts import CancellationSignal
 import threading
 import secrets
@@ -15,6 +16,61 @@ import queue
 
 
 external_call_guard = contextvars.ContextVar('external_call_guard', default=None)
+_read_registrations = contextvars.ContextVar('worker_read_registrations', default=None)
+
+
+def declare_worker_read(service, method, handler):
+    """Register a reentrant, cancellable snapshot reader during worker activation."""
+    methods = _read_registrations.get()
+    if methods is None:
+        raise RuntimeError('Worker reads can only be declared during activation')
+    methods[service, method] = handler
+
+
+class WorkerRpcPeer(RpcPeer):
+    """Internal worker transport. Legacy calls still run through its operation lock."""
+    def __init__(self, sock, handler, *args, **kwargs):
+        readers = {}
+        condition = threading.Condition()
+        active = 0
+        enabled = False
+
+        def dispatch(method, params):
+            nonlocal active, enabled
+            if method == 'activate':
+                token = _read_registrations.set(readers)
+                try:
+                    result = handler(method, params)
+                finally:
+                    _read_registrations.reset(token)
+                with condition:
+                    enabled = True
+                    return {**result, 'read_services': [list(key) for key in readers]}
+            if method in ('service.read', 'service.poll_builtin'):
+                key = params['service'], params['method']
+                with condition:
+                    builtin_poll = (method == 'service.poll_builtin' and enabled and
+                                    key == ('builtin.channel', 'operation.poll') and
+                                    params['context']['plugin_id'] == BUILTIN_CHANNEL_ID)
+                    read = readers.get(key) if enabled and method == 'service.read' else None
+                    if read is None and not builtin_poll:
+                        raise ServiceError('SERVICE_UNAVAILABLE', 'Worker read is not available')
+                    active += 1
+                try:
+                    if builtin_poll:
+                        return handler(method, params)
+                    return read(params.get('params', {}), request_cancelled.get())
+                finally:
+                    with condition:
+                        active -= 1
+                        condition.notify_all()
+            if method == 'deactivate':
+                with condition:
+                    enabled = False
+                    condition.wait_for(lambda: not active)
+            return handler(method, params)
+
+        super().__init__(sock, dispatch, *args, slow_methods={'service.read', 'service.poll_builtin'}, **kwargs)
 
 
 def requires_restart(manifest):
@@ -92,7 +148,7 @@ def external_definition(manifest, registry, config, *, data_barrier=False):
                         try: event_queue.put_nowait((params['event'],payload,call_identity.get()))
                         except queue.Full:
                             failed(ServiceError('EVENT_OVERFLOW','Plugin event receiver is not keeping up'))
-                    context.subscribe(params['event'], enqueue)
+                    context._subscribe(params['event'], enqueue, worker=True)
                     return None
                 if feature_handler is not None:
                     return feature_handler(method, params)
@@ -137,12 +193,23 @@ def external_definition(manifest, registry, config, *, data_barrier=False):
         expected = {name:sorted(service['methods']) for name,service in provides.items()}
         if activated.get('services', {}) != expected:
             raise ServiceError('SERVICE_METHODS', f'{manifest.id} registered methods that differ from its manifest')
+        reads = set()
+        for registration in activated.get('read_services', ()):
+            if (not isinstance(registration, list) or len(registration) != 2
+                    or not all(isinstance(value, str) for value in registration)):
+                raise ServiceError('SERVICE_METHODS', 'Invalid worker read declaration')
+            service, method = registration
+            if method not in expected.get(service, ()):
+                raise ServiceError('SERVICE_METHODS', 'Worker read is not a declared service method')
+            reads.add((service, method))
         context.runtime.features[manifest.id] = invoke
         context.defer(lambda:context.runtime.features.pop(manifest.id, None))
         def events():
-            while not context.scope.cancelled.is_set():
-                try: event, payload, publisher = event_queue.get(timeout=.1)
-                except queue.Empty: continue
+            while True:
+                item = event_queue.get()
+                if item is None or context.scope.cancelled.is_set():
+                    return
+                event, payload, publisher = item
                 token = call_identity.set(publisher)
                 try: invoke('event', {'event':event, 'payload':payload},timeout=metadata['timeout'])
                 except Exception as error:
@@ -150,11 +217,21 @@ def external_definition(manifest, registry, config, *, data_barrier=False):
                     return
                 finally: call_identity.reset(token)
         event_thread = threading.Thread(target=events, daemon=True, name='plugin-events-'+manifest.id)
+        def stop_events():
+            try: event_queue.put_nowait(None)
+            except queue.Full: pass  # A full queue already wakes the cancelled receiver.
+            if event_thread.is_alive():
+                event_thread.join(timeout=2)
+        context.defer(stop_events)
         event_thread.start()
-        context.defer(lambda:event_thread.join(timeout=2))
+        def service_lane(name, method):
+            if manifest.id == BUILTIN_CHANNEL_ID and (name, method) == ('builtin.channel', 'operation.poll'):
+                return 'service.poll_builtin'
+            return 'service.read' if (name, method) in reads else 'service'
         for name, service in provides.items():
             context.provide(name, {method: (lambda params, name=name, method=method:
-                invoke('service', {'service':name, 'method':method, 'params':params}, timeout=metadata['timeout']))
+                invoke(service_lane(name, method),
+                       {'service':name, 'method':method, 'params':params}, timeout=metadata['timeout']))
                 for method in service['methods']})
 
     return PluginDefinition(manifest.id, provides, requires, activate,
@@ -162,4 +239,5 @@ def external_definition(manifest, registry, config, *, data_barrier=False):
                             contributions=contributions, events=manifest.events,
                             subscribes=tuple(dict.fromkeys([*manifest.subscribes,'plugin.config.changed','plugin.task.changed','services.providers_changed'])),
                             optional_requires=optional,
-                            dependency_versions={**spec.get('optional_requires',{}),**spec.get('requires', {})})
+                            dependency_versions={**spec.get('optional_requires',{}),**spec.get('requires', {})},
+                            parallel_start=True)

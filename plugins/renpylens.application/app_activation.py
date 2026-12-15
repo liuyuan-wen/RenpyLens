@@ -16,11 +16,8 @@ def application(context, host):
     host.application = application
     context.defer(data['cache'].close)
     context.subscribe('session.status',lambda p:application._set_status(p['key'],**p['params']))
-    def selected(_):
-        game = application.session.state.target
-        if game:
-            from dataclasses import asdict
-            application.cache.set_game(game.exe_path,game_id=game.cache_id,register=False,preload=False)
+    def selected(payload):
+        application.cache.bind_session(payload['game_id'])
         host.registry.game_id = application.cache.game_id
     context.subscribe('session.selected',selected)
     application.settings.changed.connect(lambda fields:application.cache.set_target_language(application.config['target_lang']) if 'target_lang' in fields else None)

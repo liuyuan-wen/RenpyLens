@@ -2,7 +2,7 @@
 
 TABLES = {
     'library_works', 'library_versions', 'play_sessions', 'play_days',
-    'reading_state', 'reading_blocks', 'reading_seen',
+    'reading_state', 'reading_blocks', 'reading_seen', 'reading_catalog_size',
 }
 
 
@@ -17,6 +17,8 @@ def migrate(conn):
         "CREATE INDEX IF NOT EXISTS game_media_url ON game_media(json_extract(data,'$.url'))",
         "CREATE INDEX IF NOT EXISTS game_media_thumbnail_url ON game_media(json_extract(data,'$.thumbnail_url'))",
         "CREATE INDEX IF NOT EXISTS text_entries_scope_page ON text_entries(game_id,target_lang,last_seen_at DESC,source)",
+        "CREATE INDEX IF NOT EXISTS text_entries_scope_type ON text_entries(game_id,target_lang,entry_type)",
+        "CREATE TABLE IF NOT EXISTS text_writer_commit (writer_id TEXT PRIMARY KEY, sequence INTEGER NOT NULL)",
         "CREATE TABLE IF NOT EXISTS library_works (work_id TEXT PRIMARY KEY, title TEXT NOT NULL, "
         "favorite INTEGER NOT NULL DEFAULT 0, notes TEXT NOT NULL DEFAULT '', default_game_id TEXT NOT NULL DEFAULT '', "
         "cover_game_id TEXT NOT NULL DEFAULT '', cover_candidate_id TEXT NOT NULL DEFAULT '')",
@@ -32,6 +34,8 @@ def migrate(conn):
         "PRIMARY KEY(session_id,day))",
         "CREATE TABLE IF NOT EXISTS reading_state (game_id TEXT PRIMARY KEY, revision TEXT NOT NULL, "
         "status TEXT NOT NULL, updated_at REAL NOT NULL)",
+        "CREATE TABLE IF NOT EXISTS reading_catalog_size (game_id TEXT PRIMARY KEY, revision TEXT NOT NULL, "
+        "total INTEGER NOT NULL)",
         "CREATE TABLE IF NOT EXISTS reading_blocks (game_id TEXT NOT NULL, revision TEXT NOT NULL, "
         "block_id TEXT NOT NULL, speaker TEXT NOT NULL, signature TEXT NOT NULL, "
         "PRIMARY KEY(game_id,revision,block_id))",

@@ -163,7 +163,13 @@ def crop_frames(frames, region):
     scale = max(image.width()/rect.width() for rect,image in pieces)
     # Bound inference and IPC payloads while retaining an exact inverse transform.
     scale = min(scale,4096/max(region.width(),region.height()))
-    output = QImage(max(1,round(region.width()*scale)),max(1,round(region.height()*scale)),QImage.Format_RGB32)
+    width, height = max(1,round(region.width()*scale)), max(1,round(region.height()*scale))
+    if len(pieces) == 1:
+        rect, image = pieces[0]
+        if (rect == region and (image.width(), image.height()) == (width, height)
+                and image.format() == QImage.Format_RGB32 and image.devicePixelRatio() == 1):
+            return image
+    output = QImage(width,height,QImage.Format_RGB32)
     output.fill(Qt.black)
     painter = QPainter(output)
     for rect,image in pieces:

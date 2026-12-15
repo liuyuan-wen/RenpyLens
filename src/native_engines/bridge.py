@@ -112,7 +112,7 @@ class NativeBridge(FridaBridge):
                 and task['index'] is self.index and task['store'] is self.index.store
                 and task['revision'] == task['store'].fingerprint
                 and task['policy'] is self.prefetch_policy
-                and task['policy'].available
+                and task['count'] == self.prefetch_count and task['policy'].available
                 and task['generation'] == getattr(self.prefetch_policy,'generation',None)
                 and task['session'] == self.session_id and task['graph'] == self.graph_id
                 and self._runtime_resources_valid)
@@ -120,7 +120,7 @@ class NativeBridge(FridaBridge):
     def _schedule_forecast(self, current, payload, branches=None):
         self._invalidate_forecast()
         policy = self.prefetch_policy
-        if not self._runtime_resources_valid or policy is None or not policy.available:
+        if not self._runtime_resources_valid or policy is None or not self.prefetch_count or not policy.available:
             unavailable = dict(items=[],complete=False,stop_reason=(
                 'runtime_resources_changed' if not self._runtime_resources_valid else 'prefetch_plugin_unavailable'))
             current['prefetch_debug'] = unavailable

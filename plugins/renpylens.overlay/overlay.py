@@ -7,6 +7,8 @@ from core.service_clients.settings import SettingsClient
 from renpylens_sdk.runtime_repository import RuntimeRepositoryClient as RepositoryClient
 from core.service_clients.gameplay_client import SessionClient, LiveClient
 from config import DEFAULT_CONFIG
+from i18n import tr
+from overlay_format import reveal_caption
 
 
 OVERLAY_SETTING_FIELDS = (
@@ -41,11 +43,15 @@ def activate(context, host):
         if released:
             payload = normal['content'] if normal['scope'] == (cache.game_id,settings.values['target_lang']) else {'text':''}
             publish('translation',payload)
-            if overlay.process: overlay.process.notify('display',payload)
+            overlay.notify('display',payload)
     context.subscribe('ocr.state',ocr_state)
     def native_call(method, params):
         # The native overlay is a host surface. Its requests use the same
         # authenticated desktop gateway as the main Tauri window.
+        if method == 'translation.services.open':
+            result=host.host_call('main.show',{})
+            if host.publish:host.publish('open_translation_services',{})
+            return result
         if method.startswith('fonts.plan.'):
             return context.require('fonts').call(method.removeprefix('fonts.'),params)
         if method == 'translation.game_submission.set':
@@ -71,39 +77,53 @@ def activate(context, host):
         if picking: session.cancel_window_pick()
         context.emit('overlay.connection',{'connected':False})
         context.emit('overlay.disconnected',{})
-    def create_process(**kwargs):
-        process = host.overlay_factory(**kwargs)
-        process.notify('capabilities', capability_state())
-        process.notify('translation.game_submission', game_translation_state())
-        process.notify('presentation', context.require('translation.presentation').call('snapshot',{}))
-        context.emit('overlay.connection',{'connected':True})
-        return process
+    def presentation_payload(state):
+        fallback=host.components.get('presentation_fallback',{})
+        if state.get('overlay_fallback') and state.get('game_id')==fallback.get('game_id'):
+            return dict(state,fallback=fallback)
+        return state
+    def initial_state():
+        return {'capabilities':capability_state(), 'translation.game_submission':game_translation_state(),
+                'daily_quota':daily_quota,
+                'presentation':presentation_payload(context.require('translation.presentation').call('snapshot',{}))}
     def game_context():
         state = session.state.snapshot()
         return {'executable':state.executable or '', 'pid':state.process.pid if state.process else 0,
-                'game_id':state.target.cache_id if state.target else ''}
-    overlay = OverlayService(config=settings.values,factory=create_process if host.overlay_factory else None,call=native_call,publish=publish,
+                'game_id':state.target.cache_id if state.target else '', 'session_id':state.session_id,
+                'connected':bool(state.target and live.hook_session_ready)}
+    daily_quota={}
+    overlay = OverlayService(config=settings.values,factory=host.overlay_factory,call=native_call,publish=publish,
+        initial_state=initial_state, connected=lambda:context.emit('overlay.connection',{'connected':True}),
         game_context=game_context,refresh=live.refresh_current_display_from_cache,disconnected=disconnected)
     context.defer(overlay.close)
-    context.before_stop(lambda:overlay.process.flush() if overlay.process else None)
-    def selected(_):
-        game = session.state.target
-        if game: cache.set_game(game.exe_path,game_id=game.cache_id,register=False,preload=False)
-    context.subscribe('session.selected',selected)
+    def quota_changed(state):
+        daily_quota.clear();daily_quota.update(state)
+        overlay.notify('daily_quota',state)
+    from core.builtin_access import watch_daily_quota
+    watch_daily_quota(context,quota_changed)
+    def flush():
+        process = overlay.process
+        if process is not None:
+            process.flush()
+    context.before_stop(flush)
+    context.subscribe('session.selected',lambda p:cache.bind_session(p['game_id']))
     context.subscribe('session.overlay',lambda _:overlay.show())
     context.subscribe('session.overlay_context',lambda _:overlay.sync_game_context())
     context.subscribe('translation.presentation.changed',lambda state:
-        overlay.process.notify('presentation',state) if overlay.process else None)
+        overlay.notify('presentation',presentation_payload(state)))
     def capability_state():
         return {service:any(settings.values.get('plugins',{}).get(owner,{}).get('enabled',True)
                             for owner in context.require(service).providers())
                 for service in ('fonts.adaptation','presentation.embedded','ocr')}
     context.subscribe('services.providers_changed',lambda event:
-        overlay.process.notify('capabilities',capability_state()) if overlay.process and
+        overlay.notify('capabilities',capability_state()) if
         event['service'] in ('fonts.adaptation','presentation.embedded','ocr') else None)
     def reset_content(_):
         normal.update(content={'text':''},scope=None)
-        if overlay.process and not pane['owns_pane']: overlay.process.notify('reset_content',{})
+        if pane['owns_pane']:
+            overlay.cancel_pending_show()
+        else:
+            overlay.notify('reset_content',{})
     context.subscribe('session.invalidating',reset_content)
     context.subscribe('session.exited',reset_content)
     def display(value):
@@ -116,10 +136,11 @@ def activate(context, host):
         # The live row can be ready before its observation reaches disk.
         # Replacement providers may still expose the older snapshot shape.
         versions = data.get('entry_versions')
-        if versions is None and overlay.process and not partial:
+        connected = overlay.process is not None or overlay.state == 'starting'
+        if versions is None and connected and not partial:
             cache.flush()
         def editable(identity, source, translation, kind, **extra):
-            if not identity or not overlay.process or partial:
+            if not identity or partial or (versions is None and not connected):
                 return None
             if versions is None:
                 row = cache.lookup(cache.game_id,cache.target_lang,id=identity)
@@ -144,25 +165,28 @@ def activate(context, host):
             payload['diagnostic']=value['diagnostic']
         formatted,runs = snapshot['formatted_overlay_runs']
         if formatted == text and not is_status: payload['runs'] = runs
+        if data.get('retranslating'):
+            payload.update(text=str(tr('status.retranslating_current')), is_status=True, is_partial=True)
+            payload.pop('runs', None)
+        payload = reveal_caption(payload)
         normal.update(content=payload,scope=(cache.game_id,settings.values['target_lang']))
         context.emit('overlay.content',{'content':payload,'scope':[cache.game_id,settings.values['target_lang']]})
         if pane['owns_pane']: return
         publish('translation',payload)
-        if rate_limited and overlay.factory and (not overlay.process or overlay.process.closed):
+        if rate_limited and overlay.factory and overlay.state != 'starting' and (not overlay.process or overlay.process.closed):
             overlay.ensure(refresh=False)
-        if overlay.process:
-            overlay.process.notify('display',payload)
-            if value.get('diagnostic'):
-                from core import logging as journal
-                journal.emit('translation','translation.subtitle_submitted',**value['diagnostic'])
+        overlay.notify('display',payload)
+        if overlay.process and value.get('diagnostic'):
+            from core import logging as journal
+            journal.emit('translation','translation.subtitle_submitted',**value['diagnostic'])
     context.subscribe('translation.display',display)
     # fonts.invalidate already redraws the native document with its existing
     # runs. Reloading translations here would erase uncached stream previews.
     host.components.update(display_overlay=display,overlay_call=native_call)
     def changed(fields):
         if 'target_lang' in fields: cache.set_target_language(settings.values['target_lang'])
-        if overlay.process: overlay.process.notify('config',settings.values)
-        if overlay.process and 'plugins' in fields: overlay.process.notify('capabilities',capability_state())
+        overlay.notify('config',{**settings.values, '_changed_fields': sorted(fields)})
+        if 'plugins' in fields: overlay.notify('capabilities',capability_state())
     settings.changed.connect(changed)
     def shortcut(action):
         if action not in NATIVE_SHORTCUT_ACTIONS: raise ValueError('Unknown native shortcut action')
@@ -192,21 +216,20 @@ def activate(context, host):
     def reset(params):
         if not params.get('settings'):
             return overlay.reset()
-        if overlay.process and overlay.process.closed:
-            overlay.process.close()
-            overlay.process = None
-        if overlay.process:
-            overlay.process.command('flush_config')
+        overlay.discard_disconnected()
+        process = overlay.process
+        if process and not process.closed:
+            process.command('flush_config')
         settings.patch({key:deepcopy(DEFAULT_CONFIG[key]) for key in OVERLAY_SETTING_FIELDS})
-        if overlay.process and overlay.process.passthrough:
+        if process and not process.closed and process.passthrough:
             overlay.interaction(False)
     context.provide('overlay',{
         'overlay.toggle':lambda _:overlay.toggle(),'overlay.reset':reset,
         'overlay.shortcut':lambda p:shortcut(p.get('action','toggle_overlay')),
         'overlay.interaction':lambda p:overlay.interaction(p['passthrough']),
         'shortcuts.invoke':lambda p:shortcut(p['action']),'snapshot':snapshot,'ensure':lambda _:overlay.ensure(),
-        'show':lambda _:overlay.show(),'sync_game':lambda _:overlay.sync_game_context(),
-        'notify':lambda p:overlay.process.notify(p['method'],p['params']) if overlay.process else None,
+        'show':lambda _:overlay.show(wait=True),'sync_game':lambda _:overlay.sync_game_context(),
+        'notify':lambda p:overlay.notify(p['method'],p['params']),
         'command':lambda p:overlay.process.command(p['method'],p['params']) if overlay.process else None,
-        'flush':lambda _:overlay.process.flush() if overlay.process else None})
+        'flush':lambda _:flush()})
     host.components['overlay'] = overlay

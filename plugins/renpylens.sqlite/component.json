@@ -1,0 +1,24 @@
+{
+  "id": "renpylens.sqlite",
+  "entrypoint": "builtin_plugins.storage:storage",
+  "provides": [
+    "storage.database"
+  ],
+  "subscribes": [
+    "kernel.scope_stopped"
+  ],
+  "category": "core",
+  "name": "SQLite storage",
+  "optional": false,
+  "locales": {
+    "zh_CN": {
+      "name": "SQLite 存储",
+      "description": "保存游戏库、译文与游玩记录。"
+    }
+  },
+  "modules": [
+    "storage",
+    "sqlite_backend",
+    "storage_snapshot"
+  ]
+}

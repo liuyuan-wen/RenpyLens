@@ -21,6 +21,7 @@ def install(runtime, config, configuration=None):
     cached_identity, cached_policy = None, _UNAVAILABLE
     retry_at, expires_at = 0, 0
     checking, closed = False, False
+    renewal = None
     revision = 0
 
     def legacy():
@@ -30,7 +31,8 @@ def install(runtime, config, configuration=None):
     def identity():
         provider = runtime.selected.get('membership.features')
         scope = runtime.scopes.get(provider)
-        return (provider, scope.generation if scope else 0, revision,
+        state = runtime.states.get(provider) if provider else ''
+        return (provider, scope.generation if scope else 0, state, revision,
                 *(config.get(key) for key in _CREDENTIAL_FIELDS))
 
     def read_policy(values):
@@ -51,11 +53,45 @@ def install(runtime, config, configuration=None):
     def check_feature(service):
         if legacy():
             return  # Unchanged legacy artifacts have no feature-policy service.
+        nonlocal revision
+        with access_lock:
+            request_revision = revision
+            requested = cached_identity
+        started = time.monotonic()
         try:
             result = read_policy(config)
         except ServiceError as error:
-            raise ServiceError('FEATURE_UNAVAILABLE', 'Feature verification is unavailable', {'service':service}) from error
+            if error.code == 'CANCELLED':
+                raise
+            result = _UNAVAILABLE
+        with access_lock:
+            if request_revision != revision:
+                raise ServiceError('CANCELLED', 'Feature identity changed during verification')
+        if requested is not None and (result is _UNAVAILABLE or
+                result is not None and service not in result['features']):
+            # A direct check can see revocation before the discovery timer.
+            # Retire any older in-flight check before notifying subscribers.
+            changed = False
+            with access_lock:
+                if (requested == cached_identity == identity() and cached_policy is not _UNAVAILABLE
+                        and (cached_policy is None or service in cached_policy['features'])):
+                    revision += 1
+                    until = 0 if result is _UNAVAILABLE else started + result.get('valid_for', 0)
+                    store_policy(deepcopy(identity()), result if time.monotonic() < until else _UNAVAILABLE, until)
+                    changed = True
+            if changed:
+                access()
         require_feature(service, result)
+
+    def require_local_feature(service):
+        refresh()
+        policy = local_policy()
+        if policy is _UNAVAILABLE:
+            # Publish unavailability before renewal completes so ready game
+            # witnesses are replayed when the provider becomes usable again.
+            access()
+            policy = local_policy()
+        require_feature(service, policy)
 
     def authorize(service, method, params):
         if service not in FEATURE_OWNERS or runtime.selected.get(service) != FEATURE_OWNERS[service]:
@@ -63,7 +99,7 @@ def install(runtime, config, configuration=None):
         # Cleanup, cancellation and restoration must never require a subscription.
         if method == 'access':
             if not legacy():
-                require_feature(service, local_policy())
+                require_local_feature(service)
         elif not feature_cleanup(service, method, params):
             check_feature(service)
 
@@ -71,7 +107,7 @@ def install(runtime, config, configuration=None):
         for service, feature_owner in FEATURE_OWNERS.items():
             if owner == feature_owner:
                 if not legacy():
-                    require_feature(service, local_policy())
+                    require_local_feature(service)
                 return
 
     def local_policy():
@@ -80,15 +116,33 @@ def install(runtime, config, configuration=None):
                 return cached_policy
         return _UNAVAILABLE
 
+    def store_policy(requested, result, valid_until):
+        nonlocal cached_identity, cached_policy, retry_at, expires_at, renewal
+        cached_identity, cached_policy = requested, result
+        expires_at = valid_until
+        now = time.monotonic()
+        retry_at = valid_until if result is not _UNAVAILABLE else now + 30
+        if renewal:
+            renewal.cancel()
+            renewal = None
+        # Renew discovery before the hard deadline. Keep the authority's
+        # exact expiry even if the worker is late or cannot verify.
+        if result is not _UNAVAILABLE and result is not None and valid_until - now > 2:
+            retry_at -= min(40, (valid_until - now) / 2)
+            renewal = threading.Timer(retry_at - now, refresh)
+            renewal.daemon = True
+            renewal.start()
+
     def verify(requested, values):
-        nonlocal cached_identity, cached_policy, retry_at, expires_at, checking
+        nonlocal checking
         started = time.monotonic()
         result, valid_until = _UNAVAILABLE, 0
         try:
             response = read_policy(values)
-            # The authority supplies the remaining verified lease. Allow for
-            # the entire round trip before using it to authorize a toggle.
-            valid_until = started + (60 if response is None else response.get('valid_for', 0))
+            # A disabled policy has no lease. Reuse that result only while the
+            # provider generation and credentials still match. Signed grants
+            # retain the authority's expiry, including the round trip.
+            valid_until = float('inf') if response is None else started + response.get('valid_for', 0)
             if time.monotonic() < valid_until:
                 result = response
         except ServiceError:
@@ -98,9 +152,7 @@ def install(runtime, config, configuration=None):
             if closed:
                 return
             if requested == identity():
-                cached_identity, cached_policy = requested, result
-                expires_at = valid_until
-                retry_at = valid_until if result is not _UNAVAILABLE else time.monotonic() + 30
+                store_policy(requested, result, valid_until)
             else:
                 requested = None
         if requested is None:
@@ -115,6 +167,9 @@ def install(runtime, config, configuration=None):
 
     def refresh():
         if legacy() or runtime.states.get('kernel.gateway') != 'ready':
+            return
+        provider = runtime.selected.get('membership.features')
+        if provider and runtime.states.get(provider) == 'starting':
             return
         nonlocal checking
         with access_lock:
@@ -152,8 +207,12 @@ def install(runtime, config, configuration=None):
         return result
 
     def on_config(event):
+        nonlocal revision
         if any(key in event['fields'] for key in _CREDENTIAL_FIELDS):
-            refresh()
+            # A -> B -> A must also retire A's outstanding verification.
+            with access_lock:
+                revision += 1
+            access()
 
     def recheck():
         nonlocal revision
@@ -165,6 +224,8 @@ def install(runtime, config, configuration=None):
         nonlocal closed
         with access_lock:
             closed = True
+            if renewal:
+                renewal.cancel()
         if unsubscribe:
             unsubscribe()
 

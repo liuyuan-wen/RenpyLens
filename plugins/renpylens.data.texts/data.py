@@ -1,14 +1,98 @@
 """Domain storage plugin: database objects never leave this plugin's boundary."""
+import json
 import secrets
 import threading
 from contextlib import contextmanager
 
-from core.texts import TextRepository
+from core import logging as journal
+from core.texts import FIELDS, TextRepository
 from core.serialization import public_value as value
 from core.snapshots import TextSnapshot
 from renpylens_sdk.storage import StorageClient
 from renpylens_sdk.contracts import ServiceError, CallIdentity, call_identity, call_cancelled, call_progress
 from renpylens_sdk.services_generated import SERVICES
+
+
+def _initialize_manual_projection(conn):
+    conn.execute("""CREATE TABLE IF NOT EXISTS manual_projection_migration
+                   (version INTEGER PRIMARY KEY)""")
+    def migrated(version):
+        return conn.execute("SELECT 1 FROM manual_projection_migration WHERE version=?", (version,)).fetchone()
+
+    if migrated(4):
+        return
+    with conn:
+        conn.execute("BEGIN IMMEDIATE")
+        if migrated(4):
+            return
+        for name in ('insert','update','insert_edit','update_edit','delete_remove','update_remove'):
+            conn.execute(f'DROP TRIGGER IF EXISTS manual_projection_{name}')
+        if not (migrated(2) or migrated(3)):
+            # v1 only queued upserts. Rebuild those from authoritative rows.
+            # Keep every v2 removal, including records no longer in the table.
+            conn.execute('DROP TABLE IF EXISTS manual_projection_pending')
+            conn.execute("""CREATE TABLE manual_projection_pending (
+                revision INTEGER PRIMARY KEY AUTOINCREMENT, operation TEXT NOT NULL,
+                payload TEXT NOT NULL)""")
+
+        def payload(prefix):
+            return "json_array(" + ",".join(prefix + field for field in FIELDS.split(',')) + ")"
+
+        def tracked(prefix):
+            return f"""{prefix}.is_manual=1 AND (
+                json_extract({prefix}.metadata,'$.story_key')<>''
+                OR ({prefix}.entry_type='interface'
+                    AND json_type({prefix}.metadata,'$.number_structure')='array'))"""
+
+        def enqueue(action, prefix, predicate):
+            return f"""INSERT INTO manual_projection_pending(operation,payload)
+                       SELECT '{action}',{payload(prefix+'.')} WHERE {predicate};"""
+
+        remove = tracked('OLD') + """ AND (NEW.is_manual=0 OR OLD.id<>NEW.id
+            OR OLD.entry_type<>NEW.entry_type OR OLD.source<>NEW.source
+            OR json_extract(NEW.metadata,'$.number_structure') IS NOT json_extract(OLD.metadata,'$.number_structure')
+            OR OLD.game_id<>NEW.game_id OR OLD.target_lang<>NEW.target_lang
+            OR json_extract(NEW.metadata,'$.story_key') IS NOT json_extract(OLD.metadata,'$.story_key')
+            OR json_extract(NEW.metadata,'$.story_scope') IS NOT json_extract(OLD.metadata,'$.story_scope'))"""
+        # Within an update, retire the old projection *before* publishing the
+        # new one. Ordering between separate SQLite triggers is unspecified.
+        conn.execute(f"""CREATE TRIGGER manual_projection_insert AFTER INSERT ON text_entries
+            WHEN NEW.is_manual=1 BEGIN {enqueue('edit','NEW',tracked('NEW'))} END""")
+        conn.execute(f"""CREATE TRIGGER manual_projection_delete AFTER DELETE ON text_entries
+            WHEN OLD.is_manual=1 BEGIN {enqueue('remove','OLD',tracked('OLD'))} END""")
+        conn.execute(f"""CREATE TRIGGER manual_projection_update AFTER UPDATE OF
+            row_version,metadata,is_manual,translation,id,game_id,target_lang,entry_type,source ON text_entries
+            WHEN OLD.is_manual=1 OR NEW.is_manual=1 BEGIN
+            {enqueue('remove','OLD',remove)}
+            {enqueue('edit','NEW',tracked('NEW'))} END""")
+        conn.execute(f"""INSERT INTO manual_projection_pending(operation,payload)
+            SELECT 'edit',{payload('')} FROM text_entries WHERE {tracked('text_entries')}""")
+        conn.execute("INSERT INTO manual_projection_migration VALUES (4)")
+
+
+def _backfill_manual_projection(primary, directory, config):
+    from core.runtime_story import RuntimeStory
+
+    with primary.connection() as conn:
+        _initialize_manual_projection(conn)
+        render = None
+        try:
+            while True:
+                revisions = conn.execute("""SELECT revision,operation,payload FROM manual_projection_pending
+                                            ORDER BY revision LIMIT 128""").fetchall()
+                if not revisions:
+                    return
+                if render is None:
+                    render = RuntimeStory(directory)
+                for revision, operation, payload in revisions:
+                    row = primary._normalize_entry(json.loads(payload))
+                    apply = render.remove_edit if operation == 'remove' else render.edit
+                    apply(row['game_id'], row['target_lang'], row, config)
+                with conn:
+                    conn.execute("DELETE FROM manual_projection_pending WHERE revision<=?", (revisions[-1][0],))
+        finally:
+            if render is not None:
+                render.close()
 
 
 def activate(context, host):
@@ -32,6 +116,16 @@ def activate(context, host):
     context.subscribe('kernel.scope_stopped',revoke)
     primary = TextRepository(settings.values['target_lang'], db_path=host.db_path, connection_factory=factory, names_policy=names)
     context.defer(primary.close)
+    projection_lock = threading.Lock()
+
+    def drain_projection():
+        registry = getattr(host, 'registry', None)
+        if not registry:
+            return
+        with projection_lock:
+            _backfill_manual_projection(primary, registry.config_dir / 'story-runtime', settings.values)
+
+    drain_projection()
     from builtin_plugins.domain_snapshot import DomainSnapshots
     transfer = DomainSnapshots(primary, 'store.texts')
     context.defer(transfer.close)
@@ -61,7 +155,8 @@ def activate(context, host):
         if row:
             keys = ('id','source','entry_type','speaker','character_id','speaker_translation','translation',
                     'version','is_manual','story_scope','story_key','number_structure','style_spans',
-                    'purpose','context_key','disambiguation','ui_name_ref')
+                    'purpose','context_key','disambiguation','ui_name_ref','story_context','context','choice_path',
+                    'story_slot','story_parent','history_binding','token_values','display_prefix','display_suffix')
             context.emit('translation.index_changed',dict(game_id=game_id,target_lang=target_lang,
                 row={key:row[key] for key in keys if key in row},removed=removed))
 
@@ -157,16 +252,27 @@ def activate(context, host):
             params['register'] = False
         if method in ('texts.render_rows','texts.render_rows_encoded') and params.get('ids') is None:
             local_worker = context.runtime.selected.get('storage.database') == 'renpylens.sqlite'
+            if local_worker and target.game_id and params.get('graph_id'):
+                # Collect pending rows locally when the disk scope is empty.
+                local_worker = target.read_one(
+                    'SELECT 1 FROM text_entries WHERE game_id=? AND target_lang=? LIMIT 1',
+                    (target.game_id, target.target_lang)) is not None
             return value(target.render_rows(**params,local_worker=local_worker,
                                             encoded=method=='texts.render_rows_encoded'))
         if method in ('texts.delete_game', 'texts.delete_games'):
             params['remove_from_library'] = False
+            progress = call_progress.get()
+            if progress and journal.context_fields().get('cleanup_id'):
+                params['on_version'] = lambda position: progress({'current':position}) if position > 1 else None
             result = getattr(target, name)(**params)
-            if params.get('delete_translations',True) or params.get('delete_manual',True):
+            names = params.get('delete_characters',True)
+            if params.get('delete_translations',True) or params.get('delete_manual',True) or names:
                 games = params.get('game_ids',[params.get('game_id')])
-                context.emit('translation.index_changed',dict(game_ids=games,target_lang=None,
-                    machine=params.get('delete_translations',True),manual=params.get('delete_manual',True)))
-                invalidate_ui(games,None)
+                with journal.cleanup_stage('index_invalidate'):
+                    context.emit('translation.index_changed',dict(game_ids=games,target_lang=None,
+                        machine=params.get('delete_translations',True),manual=params.get('delete_manual',True),names=names))
+                with journal.cleanup_stage('ui_invalidate'):
+                    invalidate_ui(games,None)
             return result
         removed = (target.lookup(params['game_id'],params['target_lang'],id=params['id'])
                    if method=='texts.delete_entry' else None)
@@ -180,7 +286,8 @@ def activate(context, host):
                 index_changed(repository.game_id,repository.target_lang,result)
             else:
                 context.emit('translation.index_changed',dict(game_ids=[repository.game_id],
-                    target_lang=repository.target_lang,machine=True,manual=params.get('include_manual',False)))
+                    target_lang=repository.target_lang,machine=True,manual=params.get('include_manual',False),
+                    names=params.get('include_names',False)))
             invalidate_ui([repository.game_id],repository.target_lang)
         return result
 
@@ -202,7 +309,15 @@ def activate(context, host):
                 if owner != call_identity.get(): raise ServiceError('RESOURCE_OWNER', 'Snapshot belongs to another plugin')
                 if method == 'snapshot.read': return value(snapshot.read(params['offset'], params['limit']))
                 snapshots.pop(params['snapshot']); snapshot.close(); return None
-            return operation(method, params)
+            result = operation(method, params)
+            if method in ('texts.delete_games','texts.delete_game'):
+                with journal.cleanup_stage('manual_projection'):
+                    drain_projection()
+            elif (method in ('texts.save_edit','texts.save_manual_translation','texts.delete_entry',
+                             'texts.clear','texts.move_to_names')
+                    or method=='texts.commit_machine' and params.get('replace_manual')):
+                drain_projection()
+            return result
         context.provide(service, {method:(lambda params, method=method:invoke(method, params))
                                   for method in SERVICES[service]['methods']})
     def close():

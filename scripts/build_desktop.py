@@ -15,9 +15,12 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "src"))
-from desktop_launcher import source_environment
+from desktop_launcher import source_environment, source_target_directory
 from scripts.portable_layout import assemble
 from scripts.portable_resources import PUBLIC_GUEST_ASSETS
+from scripts.update_packages import online_archives, assert_plain_updater
+from scripts.update_signing import load_signing_key
+from update_manifest import read_json, version as stable_version
 
 
 def project_version(root):
@@ -92,12 +95,14 @@ def preflight(root, python, noupx):
     # compression switch itself is read by runtime.spec from this environment.
     env.pop("UPX", None)
     env.pop("RENPYLENS_BUILD_UPX_DIR", None)
+    env.pop("RENPYLENS_BUILD_UPX_CACHE", None)
     if not noupx:
         upx = root / "upx.exe"
         if not upx.is_file():
             raise ValueError("upx.exe was not found in the project directory. Restore it, or use --noupx.")
         subprocess.check_output([str(upx), "-V"], env=env, stderr=subprocess.STDOUT)
         env["RENPYLENS_BUILD_UPX_DIR"] = str(root)
+        env["RENPYLENS_BUILD_UPX_CACHE"] = str(source_target_directory(root, env).with_name("upx-cache"))
     target_dir = Path(env.get("CARGO_TARGET_DIR", root / "desktop/src-tauri/target"))
     if not target_dir.is_absolute():
         target_dir = root / target_dir
@@ -143,15 +148,38 @@ def create_archive(package, archive):
                 output.write(path, path.relative_to(package.parent))
 
 
-def build(root, output, version, python, node, target, env, *, dry_run=False):
+def build(root, output, version, python, node, target, env, *, dry_run=False,
+          online_release=False, minimum_installed_version=None, mirror_base_urls=(), notes_file=None,
+          signing_passphrase_env=None):
     output = output.resolve()
     name = output_name(output, version)
+    if online_release:
+        stable_version(version)
+        # Signed manifests and updater_protocol establish compatibility. A version
+        # floor is only needed when a release deliberately excludes an older base.
+        minimum_installed_version = minimum_installed_version or 'v0.0.0'
+        stable_version(minimum_installed_version)
+        reserved = (f'RenpyLens_{version}_windows_x64_app_patch.zip', 'latest.json', 'latest.json.sig')
+        if name != f'RenpyLens_{version}_windows_x64' or any((output/asset).exists() for asset in reserved):
+            raise ValueError('Choose an empty online release output directory; stable assets cannot be overwritten')
     if dry_run:
         print(json.dumps({"version":version, "python":python, "target":target,
             "steps":["protocol check", "TypeScript check", "Vite build", "Tauri release build",
-                     "shared PyInstaller runtime", "host DLL collection", "portable directory", "ZIP"],
-            "directory":str(output/name), "archive":str(output/f"{name}.zip")}, indent=2))
+                     "shared PyInstaller runtime", "host DLL collection", "Rust updater", "portable directory", "ZIP"],
+            "directory":str(output/name), "archive":str(output/f"{name}.zip"),
+            "signed_updates":online_release,
+            "minimum_installed_version":minimum_installed_version}, indent=2))
         return output / name
+    signing = None
+    if online_release:
+        trust = read_json((root/'assets/update-trust.json').read_bytes())
+        phrase = env.get(signing_passphrase_env) if signing_passphrase_env else None
+        signing = load_signing_key(trust, environ=env, passphrase=phrase)
+    env = dict(env)
+    for secret in ('RENPYLENS_UPDATE_SIGNING_KEY_FILE', 'RENPYLENS_UPDATE_SIGNING_KEY_B64', signing_passphrase_env):
+        if secret:
+            env.pop(secret, None)
+    notes = read_json(Path(notes_file).read_bytes()) if notes_file else {'default': ''}
     output.mkdir(parents=True, exist_ok=True)
     log_path = output / "build-desktop.log"
     desktop = root / "desktop"
@@ -175,12 +203,12 @@ def build(root, output, version, python, node, target, env, *, dry_run=False):
         upx_options = ["--upx-dir", env["RENPYLENS_BUILD_UPX_DIR"]] if env.get("RENPYLENS_BUILD_UPX_DIR") else []
         protocol_check = "generate_protocol.py" if (root/"protocol/desktop.json").is_file() else "generate_plugin_ui.py"
         commands = [
-            ("1/6 Protocol", [python, str(root/"scripts"/protocol_check), "--check"], root),
-            ("2/6 TypeScript", [node, str(modules/"typescript/bin/tsc"), "-b", "--pretty", "false"], desktop),
-            ("3/6 Web", [node, str(modules/"vite/bin/vite.js"), "build", "--outDir", str(web)], desktop),
-            ("4/6 Desktop", [node, str(modules/"@tauri-apps/cli/tauri.js"), "build", "--no-bundle", "--ci",
+            ("1/7 Protocol", [python, str(root/"scripts"/protocol_check), "--check"], root),
+            ("2/7 TypeScript", [node, str(modules/"typescript/bin/tsc"), "-b", "--pretty", "false"], desktop),
+            ("3/7 Web", [node, str(modules/"vite/bin/vite.js"), "build", "--outDir", str(web)], desktop),
+            ("4/7 Desktop", [node, str(modules/"@tauri-apps/cli/tauri.js"), "build", "--no-bundle", "--ci",
                               "--target", target, "--config", str(config), "--", "--locked"], desktop),
-            ("5/6 Runtime", [python, "-m", "PyInstaller", "--noconfirm", "--clean",
+            ("5/7 Runtime", [python, "-m", "PyInstaller", "--noconfirm", "--clean",
                               "--distpath", str(stage/"runtime-dist"), "--workpath", str(stage/"runtime-build"),
                               *upx_options,
                               str(root/"scripts/runtime.spec")], root),
@@ -189,9 +217,9 @@ def build(root, output, version, python, node, target, env, *, dry_run=False):
         runtime = stage / "runtime-dist/RenpyLensRuntime"
         try:
             for title, command, cwd in commands:
-                options = {"require_upx":bool(upx_options)} if title == "5/6 Runtime" else {}
+                options = {"require_upx":bool(upx_options)} if title == "5/7 Runtime" else {}
                 run_step(title, command, cwd=cwd,
-                         env=native_env if title == "4/6 Desktop" else env, log=log, **options)
+                          env=native_env if title == "4/7 Desktop" else env, log=log, **options)
             required = [host, web/"index.html", runtime/"RenpyLensRuntime.exe",
                         *(runtime/"_internal/assets"/name for name in PUBLIC_GUEST_ASSETS),
                         runtime/"_internal/assets/renpylens_semantics/__init__.py",
@@ -202,16 +230,36 @@ def build(root, output, version, python, node, target, env, *, dry_run=False):
                 if not path.is_file():
                     raise FileNotFoundError(f"Build output is incomplete: {path}")
             report = stage / "host-libraries.json"
-            run_step("6/6 Host libraries", [python, str(root/"scripts/collect_host_dependencies.py"),
+            run_step("6/7 Host libraries", [python, str(root/"scripts/collect_host_dependencies.py"),
                      str(host), str(report)], cwd=root, env=native_env, log=log)
             libraries = json.loads(report.read_text(encoding="utf-8"))
+            cargo = shutil.which('cargo', path=native_env['PATH'])
+            run_step('7/7 Updater', [cargo or 'cargo', 'build', '--release', '--locked', '--manifest-path',
+                     str(root/'desktop/updater/Cargo.toml'), '--target', target], cwd=root, env=native_env, log=log)
+            updater = Path(env['CARGO_TARGET_DIR']) / target / 'release/renpylens-updater.exe'
+            if not updater.is_file():
+                raise FileNotFoundError(f'Build output is incomplete: {updater}')
+            # Cargo hard-links release executables to its dependency outputs.
+            # Give portable validation independent files without changing Cargo's cache.
+            native_inputs = stage / 'native-inputs'
+            native_inputs.mkdir()
+            host = Path(shutil.copy2(host, native_inputs / host.name))
+            updater = Path(shutil.copy2(updater, native_inputs / updater.name))
+            assert_plain_updater(updater)
             package = stage / name
-            assemble("windows-x64", host, runtime, package, version, host_libraries=libraries, project_root=root)
-            archive = stage / f"{name}.zip"
-            create_archive(package, archive)
+            assemble("windows-x64", host, runtime, package, version, host_libraries=libraries,
+                     project_root=root, updater=updater)
+            if online_release:
+                outputs = online_archives(package, minimum_version=minimum_installed_version,
+                    mirrors=mirror_base_urls, notes=notes, key_id=signing[0], key=signing[1], trust=trust)
+            else:
+                archive = stage / f"{name}.zip"
+                create_archive(package, archive)
+                outputs = [archive]
             # Publish only complete outputs; previous builds keep their names.
             package.rename(output / name)
-            archive.rename(output / archive.name)
+            for artifact in outputs:
+                artifact.rename(output / artifact.name)
         except Exception as error:
             log.write(f"\n[ERROR] {error}\n")
             raise
@@ -225,11 +273,24 @@ def main(arguments=None, *, root=ROOT):
     parser.add_argument("--noupx", action="store_true", help="Disable runtime UPX compression")
     parser.add_argument("--output-dir", type=Path, default=root/"dist", help="Parent directory for portable outputs (default: dist)")
     parser.add_argument("--dry-run", action="store_true", help="Check prerequisites and show outputs without building")
+    updates = parser.add_mutually_exclusive_group()
+    updates.add_argument('--online-release', dest='online_release', action='store_true',
+                         help='Generate signed full and application patch assets (default)')
+    updates.add_argument('--offline', dest='online_release', action='store_false',
+                         help='Build an unsigned local package without online update assets')
+    parser.set_defaults(online_release=True)
+    parser.add_argument('--minimum-installed-version', help='Oldest verified compatible stable version')
+    parser.add_argument('--mirror-base-url', action='append', default=[], help='Additional HTTPS directory for identical assets')
+    parser.add_argument('--notes-file', type=Path, help='JSON object with locale keys and plain release summaries')
+    parser.add_argument('--signing-passphrase-env', help='Environment variable containing the private key passphrase')
     args = parser.parse_args(arguments)
     try:
         version = project_version(root)
         python, node, target, env = preflight(root, args.python, args.noupx)
-        build(root, args.output_dir, version, python, node, target, env, dry_run=args.dry_run)
+        build(root, args.output_dir, version, python, node, target, env, dry_run=args.dry_run,
+              online_release=args.online_release, minimum_installed_version=args.minimum_installed_version,
+              mirror_base_urls=args.mirror_base_url, notes_file=args.notes_file,
+              signing_passphrase_env=args.signing_passphrase_env)
         return 0
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         print(f"[ERROR] {error}\nBuild log (if compilation started): {args.output_dir.resolve()/'build-desktop.log'}", file=sys.stderr)

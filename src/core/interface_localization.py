@@ -1,10 +1,12 @@
 """Localize engine-identified standard interface values without model requests."""
 from functools import lru_cache
+import json
+import re
 from babel import Locale
 from babel.dates import get_day_names, get_era_names, get_month_names
 from renpylens_sdk.standard_ui import official_target_language, startup_labels
 from renpylens_semantics.file_time import render_file_time
-from renpylens_semantics.render_pack import ui_name_key
+from renpylens_semantics.render_pack import ui_name_key, ui_source
 
 
 DATE_LOCALES = dict(zip(
@@ -15,13 +17,44 @@ DATE_LOCALES = dict(zip(
 _DISCLAIMER = {'简体中文':'免责声明','繁體中文':'免責聲明','日本語':'免責事項','한국어':'면책 고지'}
 
 
+_SPEAKER_IDENTITY_TAG = re.compile(r'\s+\(([A-Za-z0-9_.:-]+)\)\Z')
+
+
 def translated_speaker(value, source, character_id=''):
     """Ignore source labels and prompt identity annotations echoed by a model."""
     value = str(value or '').strip()
+    source_clean = str(source or '').strip()
+    source_key = source_clean.casefold()
+    identity = str(character_id or '').strip()
+    if identity:
+        suffix = f' ({identity})'
+        if (value.casefold().endswith(suffix.casefold())
+                and not source_key.endswith(suffix.casefold())):
+            value = value[:-len(suffix)].strip()
     echo = value.casefold()
-    source = source.strip().casefold()
-    annotated = f'{source} ({character_id.casefold()})' if character_id else source
-    return '' if echo in (source, annotated) else value
+    annotated = f'{source_key} ({identity.casefold()})' if identity else source_key
+    if echo in (source_key, annotated):
+        return ''
+    if source_key:
+        match = _SPEAKER_IDENTITY_TAG.search(value)
+        if match and value[:match.start()].strip().casefold() == source_key:
+            return ''
+    return value
+
+
+def exact_speaker(profile, source):
+    """Only an explicitly translated spelling can supersede a line label."""
+    if not source or not profile:
+        return ''
+    if source == profile.get('display_name'):
+        return str(profile.get('translated_name') or '').strip()
+    matches = [alias.get('translation') for alias in profile.get('aliases') or ()
+               if alias.get('source') == source]
+    return str(matches[0] or '').strip() if len(matches) == 1 else ''
+
+
+def speaker_label(source, character_id, manual, confirmed, machine, fallback=''):
+    return (manual or confirmed or translated_speaker(machine, source, character_id) or fallback)
 
 
 def localized_notice_heading(source, target_lang, profile):
@@ -49,20 +82,56 @@ def localized_file_time(entry, target_lang):
 
 def ui_name_labels(config, profiles):
     labels = {}
-    if config.get('keep_original_names', True):
+    if config.get('keep_original_names', False):
         return labels
+    all_by_source = {}
+    name_only_sources = set()
     for profile in profiles:
         if profile.get('entity_type') != 'person' or not profile.get('character_id'):
             continue
         identity = profile['character_id']
+        variables = tuple(profile.get('variable_ids') or (identity,))
+        has_confirmed_var = any(variable and not str(variable).startswith('name:') for variable in variables)
         spellings = {profile['display_name']:profile.get('translated_name')}
         spellings.update((alias['source'], alias.get('translation')) for alias in profile.get('aliases', ()))
         spellings.update(profile.get('observed_name_translations', {}))
         for source, value in spellings.items():
             name = translated_speaker(value, source, identity)
             if name:
-                for variable in profile.get('variable_ids', (identity,)):
+                for variable in variables:
                     labels[ui_name_key(variable, source)] = name
+                cleaned = ui_source(source)
+                if cleaned:
+                    all_by_source.setdefault(cleaned, set()).add(name)
+                    if not has_confirmed_var:
+                        name_only_sources.add(cleaned)
+    for source in name_only_sources:
+        names = all_by_source.get(source, ())
+        if len(names) == 1:
+            labels[ui_name_key('', source)] = next(iter(names))
+    return labels
+
+
+def story_name_labels(config, profiles):
+    labels = ui_name_labels(config, profiles)
+    if config.get('keep_original_names'):
+        return labels
+    exact = {}
+    for profile in profiles:
+        identity = profile.get('character_id')
+        if profile.get('entity_type') != 'person' or not identity:
+            continue
+        variables = profile.get('variable_ids') or ()
+        spellings = [profile['display_name'], *(a['source'] for a in profile.get('aliases', ()))]
+        # UI interpolation uses normalized keys. Dialogue must distinguish
+        # case, punctuation and qualifiers even after a cached story restart.
+        for source in spellings:
+            name = exact_speaker(profile, source)
+            if name:
+                for variable in set(variables) | {identity, ''}:
+                    key = json.dumps(['speaker', variable, source], ensure_ascii=True)
+                    exact.setdefault(key, set()).add(name)
+    labels.update({key: next(iter(values)) for key, values in exact.items() if len(values) == 1})
     return labels
 
 

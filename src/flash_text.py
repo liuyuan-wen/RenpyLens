@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from bisect import bisect_left
-from collections import defaultdict
+from collections import defaultdict, OrderedDict
+from concurrent.futures import CancelledError
+from renpylens_sdk.contracts import call_cancelled
 from dataclasses import dataclass, replace
 from html.parser import HTMLParser
 from pathlib import Path
@@ -410,10 +412,23 @@ class FlashTextIndex:
     def __init__(self, exe_path, *, policy=None):
         self.prefetch_policy = policy
         self.exe_path = Path(exe_path)
+        self._file_revision = None
+        self._predictions = OrderedDict()
         self._screens = None
         self._occurrences = defaultdict(list)
 
+    @staticmethod
+    def _check():
+        signal = call_cancelled.get()
+        if signal is not None and signal.is_set():
+            raise CancelledError('Flash forecast changed')
+
+    def _revision(self):
+        stat = self.exe_path.stat()
+        return stat.st_size, stat.st_mtime_ns
+
     def _load(self):
+        revision = self._revision()
         data = self.exe_path.read_bytes()
         if data[:2] == b"MZ":
             size = struct.unpack_from("<I", data, len(data) - 4)[0]
@@ -423,11 +438,13 @@ class FlashTextIndex:
         fonts, text, edit_text = {}, {}, {}
         for tags in timelines.values():
             for code, payload in tags:
+                self._check()
                 if code in (13, 62, 48, 75):
                     symbol, chars = _font_codes(code, payload)
                     fonts[symbol] = chars
         for tags in timelines.values():
             for code, payload in tags:
+                self._check()
                 if code in (11, 33):
                     text[_u16(payload)] = _static_glyphs(code, payload, fonts)
                 elif code == 37:
@@ -437,6 +454,7 @@ class FlashTextIndex:
         controls = _control_labels(timelines)
 
         def render(symbol, frame, active):
+            self._check()
             if symbol in active or symbol in controls:
                 return "", False
             if symbol in edit_text:
@@ -468,17 +486,23 @@ class FlashTextIndex:
                 boundary = boundary or obstructed
             return "\n".join(part for part in parts if part), boundary
 
-        self._screens, self._branch_frames = {}, {}
+        pages, boundaries, occurrences = {}, {}, defaultdict(list)
         for symbol, timeline in frames.items():
             rows = [render(symbol, index + 1, set()) for index in range(len(timeline))]
-            self._screens[symbol] = [_normalize(source) for source, _ in rows]
-            self._branch_frames[symbol] = [index for index, (_, boundary) in enumerate(rows) if boundary]
-        self.resource_revision = hashlib.sha256(json.dumps([self._screens, self._branch_frames], ensure_ascii=False,
+            pages[symbol] = [_normalize(source) for source, _ in rows]
+            boundaries[symbol] = [index for index, (_, boundary) in enumerate(rows) if boundary]
+        fingerprint = hashlib.sha256(json.dumps([pages, boundaries], ensure_ascii=False,
             sort_keys=True).encode('utf-8')).hexdigest()
-        for symbol, screens in self._screens.items():
+        for symbol, screens in pages.items():
             for index, source in enumerate(screens):
                 if source:
-                    self._occurrences[source].append((symbol, index))
+                    occurrences[source].append((symbol, index))
+        self._check()
+        if revision != self._revision():
+            raise ValueError('Flash resource changed during indexing')
+        self._screens, self._branch_frames, self._occurrences = pages, boundaries, occurrences
+        self.resource_revision, self._file_revision = fingerprint, revision
+        self._predictions.clear()
 
     def native_resource(self, request):
         if self._screens is None:
@@ -500,12 +524,21 @@ class FlashTextIndex:
         raise ValueError('Unknown Flash resource request')
 
     def lookahead(self, source: str, root_frame: int, count: int) -> list[dict]:
-        if self.prefetch_policy is None or not self.prefetch_policy.available:
+        if not count or self.prefetch_policy is None or not self.prefetch_policy.available:
             return []
-        if self._screens is None:
+        if self._file_revision != self._revision():
             self._load()
-        return self.prefetch_policy.engine('flash', dict(source=_normalize(source), frame=root_frame, count=count),
-            self.resource_revision, self.native_resource) or []
+        key = self.prefetch_policy.generation, _normalize(source), root_frame, count
+        if key not in self._predictions:
+            result = self.prefetch_policy.engine('flash', dict(source=key[1], frame=root_frame, count=count),
+                self.resource_revision, self.native_resource, self._check)
+            self._check()
+            if result is None or self._file_revision != self._revision():
+                return []
+            self._predictions[key] = result
+            if len(self._predictions) > 32:
+                self._predictions.popitem(last=False)
+        return self._predictions[key]
 
     def all_texts(self):
         if self._screens is None:

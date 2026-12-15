@@ -4,6 +4,8 @@ mod media;
 mod runtime;
 mod tray;
 mod windows;
+mod updates;
+mod startup;
 
 use serde_json::{json, Value};
 use tauri::{Emitter, Manager, WebviewWindow};
@@ -27,6 +29,11 @@ async fn core_call(
     request_id: Option<String>,
 ) -> Result<Value, String> {
     trusted(&window)?;
+    updates::authorize(window.label(), &method)?;
+    app.state::<updates::Updates>().guard(&method)?;
+    if method == "updates.apply" {
+        return updates::apply(&app, params["job_id"].as_str().ok_or("Update job missing")?).await;
+    }
     if method.starts_with("logs.") {
         let store = app.state::<logging::LogStore>();
         let result = store.call(&app, &method, params).await;
@@ -52,7 +59,7 @@ async fn core_call(
     if method == "plugins.configure" || method == "plugins.reload" || method == "plugins.uninstall" {
         windows::close_plugin_windows(&app, params["plugin_id"].as_str());
     }
-    Ok(result)
+    Ok(if method == "updates.status" {app.state::<updates::Updates>().merge_status(result)} else {result})
 }
 
 #[tauri::command]
@@ -132,31 +139,45 @@ async fn plugin_call(
 
 fn main() {
     use std::hash::{Hash, Hasher};
+    let started = std::time::Instant::now();
     let root = if cfg!(debug_assertions) {
         std::env::var_os("RENPYLENS_SOURCE_ROOT").map(std::path::PathBuf::from)
             .unwrap_or_else(|| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
     } else {
-        let executable = std::env::current_exe().expect("Executable location missing");
-        let directory = executable.parent().expect("Executable directory missing");
+        let executable = match std::env::current_exe() {
+            Ok(value) => value,
+            Err(error) => { startup::failure(std::path::Path::new("."), "profile.startup_failed", &error.to_string()); return; }
+        };
+        let Some(directory) = executable.parent() else { return; };
         if cfg!(target_os = "macos") { directory.join("../../..") } else { directory.to_path_buf() }
     };
-    std::env::set_var("RENPYLENS_APP_DIR", root);
-    let profile = match runtime::prepare_profile() {
+    let update_state = match updates::bootstrap(&root) {
+        Ok(Some(state)) => state,
+        Ok(None) => return,
+        Err(error) => {startup::failure(&root, "profile.startup_failed", &error);return;}
+    };
+    if let Err(key) = startup::check_layout(&root, !cfg!(debug_assertions), std::env::var_os("RENPYLENS_CONFIG_DIR").is_some_and(|value| !value.is_empty())) {
+        startup::failure(&root, &key, ""); return;
+    }
+    std::env::set_var("RENPYLENS_APP_DIR", &root);
+    let preparing = std::time::Instant::now();
+    let profile = match runtime::prepare_profile(&update_state) {
         Ok(Some(profile)) => profile,
         Ok(None) => return,
         Err(error) => {
-            eprintln!("Unable to prepare portable data directory: {error}");
+            startup::failure(&root, "profile.startup_failed", &error);
             return;
         }
     };
+    let profile_ms = preparing.elapsed().as_millis();
     std::env::set_var("RENPYLENS_CONFIG_DIR", &profile);
-    std::fs::create_dir_all(&profile).expect("Unable to open the configuration directory");
+    let profile = match profile.canonicalize() {
+        Ok(value) => value,
+        Err(error) => { startup::failure(&root, "profile.startup_failed", &error.to_string()); return; }
+    };
     let config_directory = ConfigDirectory(profile.clone());
     let log_store = logging::LogStore::new(&profile);
     log_store.install_panic_hook();
-    let profile = profile
-        .canonicalize()
-        .expect("Unable to resolve the configuration directory");
     let mut hash = std::collections::hash_map::DefaultHasher::new();
     let identity = profile.to_string_lossy();
     if cfg!(windows) {
@@ -170,16 +191,21 @@ fn main() {
     context.set_default_window_icon(Some(tauri::include_image!("../../assets/app-icon.png")));
     context.config_mut().identifier =
         format!("{}.p{:x}", context.config().identifier, hash.finish());
-    for window in &mut context.config_mut().app.windows {
-        window.data_directory = Some(profile.join("webview"));
-    }
+    let webview_directory = profile.join("webview");
+    context.config_mut().app.app_directories_override = Some(tauri::utils::config::AppDirectoriesOverride::Directories(
+        tauri::utils::config::AppDirectoryOverrides { local_data: Some(webview_directory.clone()), ..Default::default() }
+    ));
+    #[cfg(windows)]
+    std::env::set_var("WEBVIEW2_USER_DATA_FOLDER", &webview_directory);
     let app = tauri::Builder::default()
         .manage(config_directory)
         .manage(log_store)
         .manage(runtime::Host::default())
+        .manage(update_state)
         .manage(windows::Windows::default())
         .manage(tray::Tray::default())
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+            if app.state::<updates::Updates>().blocked() {return;}
             app.state::<logging::LogStore>().event(
                 "INFO",
                 "system",
@@ -237,8 +263,20 @@ fn main() {
                 });
             }
         })
-        .setup(|app| {
+        .setup(move |app| {
+            let config = app.config().app.windows.iter().find(|window| window.label == "main")
+                .ok_or("Main window configuration missing")?.clone();
+            tauri::WebviewWindowBuilder::from_config(app.handle(), &config)?
+                .data_directory(windows::webview_directory(app.handle())).build()?;
             app.state::<logging::LogStore>().start(app.handle().clone());
+            let launch_ms = |key| std::env::var(key).ok().and_then(|s| s.parse::<u64>().ok());
+            app.state::<logging::LogStore>().record(json!({
+                "level":"INFO", "module":"system", "source":"host", "event":"host.startup_timing",
+                "details":{"profile_ms":profile_ms, "host_setup_ms":started.elapsed().as_millis(),
+                    "interpreter_check_ms":launch_ms("RENPYLENS_LAUNCH_ABI_MS"),
+                    "launcher_setup_ms":launch_ms("RENPYLENS_LAUNCH_SETUP_MS"),
+                    "dependency_probe_ms":launch_ms("RENPYLENS_LAUNCH_PROBE_MS")}
+            }));
             tray::initialize(app.handle());
             app.state::<logging::LogStore>().event(
                 "INFO",
@@ -252,6 +290,7 @@ fn main() {
                 ),
             );
             let handle = app.handle().clone();
+            updates::start_health(&handle);
             tauri::async_runtime::spawn(async move {
                 if let Err(error) = runtime::start(&handle).await {
                     handle.state::<logging::LogStore>().event(
@@ -271,8 +310,11 @@ fn main() {
             });
             Ok(())
         })
-        .build(context)
-        .expect("Unable to start RenpyLens desktop");
+        .build(context);
+    let app = match app {
+        Ok(value) => value,
+        Err(error) => { startup::failure(&root, "profile.startup_failed", &error.to_string()); return; }
+    };
     app.run(|app, event| {
         if let tauri::RunEvent::ExitRequested {
             code: None, api, ..

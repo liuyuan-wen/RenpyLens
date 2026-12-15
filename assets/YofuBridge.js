@@ -11,8 +11,11 @@ const __rlYofu = (() => {
     let outbox = [], sending = false;
     const prepared = new Map();
     const fontResources = new Map();
+    let fontSerial = 0;
     const originalFonts = new Map();
     const visibleFonts = new Set();
+    const slotFonts = new Map();
+    const fontRetries = new Map();
     let fontFrame = 0;
     let sourceFontFrame = 0;
     const raw = value => value?.[original] ?? value;
@@ -40,22 +43,78 @@ const __rlYofu = (() => {
         return ranges.join(',');
     }
 
+    const fontIdentity = row => JSON.stringify([row.resource, row.exclude]);
+
+    function selectedFont(identity) {
+        for (const plan of slotFonts.values()) {
+            const row = plan.find(candidate => candidate.resource && fontIdentity(candidate) === identity);
+            if (row) return row;
+        }
+    }
+
+    function scheduleFontRetry(identity, resource) {
+        if (fontRetries.has(identity) || !selectedFont(identity)) return;
+        const timer = setTimeout(() => {
+            fontRetries.delete(identity);
+            const row = selectedFont(identity);
+            if (row && fontResources.get(identity) === resource) rendererFamily(row);
+        }, Math.max(0, resource.retryAt - Date.now()));
+        fontRetries.set(identity, timer);
+    }
+
     function rendererFamily(row) {
         if (!row.resource) return row.family;
-        const identity = JSON.stringify([row.resource, row.exclude]);
-        if (!fontResources.has(identity)) {
-            const alias = `RenpyLens YOFU ${fontResources.size + 1}`;
+        const identity = fontIdentity(row);
+        const resource = fontResources.get(identity);
+        if (resource?.state === 'ready') return resource.alias;
+        if (resource?.state === 'pending') return;
+        if (resource?.state === 'failed' && Date.now() < resource.retryAt) {
+            scheduleFontRetry(identity, resource);
+            return;
+        }
+        const delay = Math.min((resource?.delay || 250) * 2, 8000);
+        fontResources.set(identity, {state:'pending'});
+        void loadFont(identity, row, delay);
+    }
+
+    async function loadFont(identity, row, delay) {
+        const alias = `RenpyLens YOFU ${++fontSerial}`;
+        let face;
+        try {
             const options = {display:'swap'};
             if (row.exclude) options.unicodeRange = availableRanges(row.exclude);
-            const face = new FontFace(alias, `url("${address}/fonts/${row.resource}")`, options);
+            face = new FontFace(alias, `url("${address}/fonts/${row.resource}")`, options);
+            await face.load();
             document.fonts.add(face);
-            face.load().then(refreshLayout, () => document.fonts.delete(face));
-            fontResources.set(identity, alias);
+        } catch {
+            const failure = {state:'failed', delay, retryAt:Date.now() + delay};
+            fontResources.set(identity, failure);
+            if (face) document.fonts.delete(face);
+            scheduleFontRetry(identity, failure);
+            return;
         }
-        return fontResources.get(identity);
+        fontResources.set(identity, {state:'ready', alias});
+        for (const [slot, plan] of slotFonts) {
+            if (plan.some(candidate => candidate.resource === row.resource && candidate.exclude === row.exclude)) {
+                applyFont(slot, plan);
+                refreshLayout();
+            }
+        }
     }
 
     function setFont(slot, plan = []) {
+        if (plan.length) slotFonts.set(slot, plan);
+        else slotFonts.delete(slot);
+        for (const [identity, timer] of fontRetries) {
+            if (!selectedFont(identity)) {
+                clearTimeout(timer);
+                fontRetries.delete(identity);
+            }
+        }
+        applyFont(slot, plan);
+    }
+
+    function applyFont(slot, plan) {
         const style = document.documentElement.style;
         const name = '--rl-yofu-' + slot;
         const families = Array.from(new Set(plan.map(rendererFamily).filter(Boolean)));
@@ -72,7 +131,7 @@ const __rlYofu = (() => {
     }
 
     function clearFonts(choicesOnly = false) {
-        for (const slot of visibleFonts) {
+        for (const slot of slotFonts.keys()) {
             if (!choicesOnly || slot.startsWith('choice-')) setFont(slot);
         }
     }
@@ -176,7 +235,8 @@ const __rlYofu = (() => {
 
     function snapshot() {
         emit({type:'presentation_snapshot', version:stamp(), units:page?.units ?? [],
-              overlay_required:!!page && !page.units.length});
+              page_captured:!!(page?.row || page?.choices?.length),
+              page_writable:!page || page.writable, overlay_required:!!page && !page.writable});
     }
 
     function originalTypography(slot) {
@@ -229,6 +289,8 @@ const __rlYofu = (() => {
                   location:row?.location, history_position:{visit:String(revision)},
                   ...pageTypography(),
                   menu_active:!!choices, prefetch:row ? nextRows(page) : []});
+        } else {
+            emit({type:'route_invalidated',reason:'page-source-unavailable',event_seq:stamp(),state_version:revision});
         }
         snapshot();
     }
@@ -239,7 +301,7 @@ const __rlYofu = (() => {
             typography:originalTypography(typographySlot(role,index)),
             id:`${revision}/${role}/${index}`, revision, state_version:revision});
         const units = [];
-        if (value.row) {
+        if (value.row && value.writable) {
             const {node_id, source, who} = value.row;
             units.push(unit('dialogue', source, 0, {node_id}));
             if (who) units.push(unit('speaker', who, 0));
@@ -345,7 +407,8 @@ const __rlYofu = (() => {
                     enabled = sessionStorage.getItem(snapshotKey + '-mode') === epoch;
                     emit({type:'hook_ready'});
                     emit({type:'runtime_ready'});
-                    emit({type:'presentation_ready', prepared_pages:true});
+                    emit({type:'presentation_ready', prepared_pages:true,can_capture:true,can_write:true,
+                          actual_mode:enabled ? 'embedded' : 'overlay',overlay_required:true});
                     for (const control of controls) handle(control);
                     report();
                 } else {
@@ -381,14 +444,16 @@ const __rlYofu = (() => {
             const following = previous && cursor && previous.commands === cursor.commands &&
                 previous.generation === cursor.generation && previous.index < cursor.index &&
                 cursor.commands.slice(previous.index + 1, cursor.index).every(command => mediaCommands.has(command.cmd));
-            const cached = enabled && row && following ? prepared.get(key(row)) : null;
+            const writable = !!row && (!!options?.wid || !!options?.__rlSource ||
+                dialogueCommands.has(cursor?.commands[cursor.index]?.cmd));
+            const cached = enabled && writable && following ? prepared.get(key(row)) : null;
             if (!following) prepared.clear();
             clearFonts(true);
             setFont('dialogue', cached?.fallback_fonts);
             setFont('speaker', cached?.speaker?.fallback_fonts);
             dialogue = {speaker, body};
             const result = native(cached?.speaker?.translation || speaker, cached?.translation || body, options);
-            setPage({row, cursor});
+            setPage({row, cursor, writable});
             return result;
         };
         box.setState({
@@ -406,7 +471,7 @@ const __rlYofu = (() => {
                 prepared.clear();
                 clearFonts(true);
                 const result = showChoices(options, meta);
-                setPage({menu, choices, options});
+                setPage({menu, choices, options, writable:choices.length > 0 && choices.length === options.length});
                 return result;
             },
             advance() {
@@ -420,6 +485,7 @@ const __rlYofu = (() => {
                     if (choice) emit({type:'menu_selected', event_seq:stamp(), state_version:page.revision,
                         node_id:page.menu, choice_index:index, choice_segment:choice});
                     page.open = false;
+                    clearFonts(true);
                 }
                 return pick(selected);
             },

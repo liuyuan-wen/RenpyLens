@@ -6,7 +6,7 @@
 python -m renpylens_sdk inspect library.media.source
 python -m renpylens_sdk inspect --all
 </code></pre>
-<nav class="contents" aria-label="目录"><strong>目录</strong><ul><li><a href="#section-2">日常业务能力</a></li><li><a href="#section-21">基础服务替换（进阶）</a></li><li><a href="#section-40">官方功能兼容性</a></li><li><a href="#section-47">事件</a></li><li><a href="#section-74">界面位置</a></li></ul></nav><h2 id="section-2">日常业务能力</h2>
+<nav class="contents" aria-label="目录"><strong>目录</strong><ul><li><a href="#section-2">日常业务能力</a></li><li><a href="#section-21">基础服务替换（进阶）</a></li><li><a href="#section-40">官方功能兼容性</a></li><li><a href="#section-47">事件</a></li><li><a href="#section-75">界面位置</a></li></ul></nav><h2 id="section-2">日常业务能力</h2>
 <h3 id="section-3">library — 游戏库操作</h3>
 <p>通过宿主管理、选择和启动游戏。</p>
 <p>上下文: <code>application</code>. 请求和句柄归属插件代次；固定仓库同时绑定游戏与语言。</p>
@@ -112,12 +112,12 @@ python -m renpylens_sdk inspect --all
 </tr>
 <tr>
 <td><code>games.delete</code></td>
-<td><code>{ game_id: string, delete_translations?: boolean, delete_manual?: boolean, delete_characters?: boolean, uninstall_hook?: boolean, remove_from_library?: boolean }</code></td>
+<td><code>{ game_id: string, delete_translations?: boolean, delete_manual?: boolean, delete_characters?: boolean, uninstall_hook?: boolean, remove_from_library?: boolean, cleanup_id?: string }</code></td>
 <td><code>null</code></td>
 </tr>
 <tr>
 <td><code>games.delete_all</code></td>
-<td><code>{ delete_translations?: boolean, delete_manual?: boolean, delete_characters?: boolean, uninstall_hook?: boolean, remove_from_library?: boolean }</code></td>
+<td><code>{ delete_translations?: boolean, delete_manual?: boolean, delete_characters?: boolean, uninstall_hook?: boolean, remove_from_library?: boolean, cleanup_id?: string }</code></td>
 <td><code>null</code></td>
 </tr>
 <tr>
@@ -162,7 +162,7 @@ python -m renpylens_sdk inspect --all
 </tr>
 <tr>
 <td><code>games.works.delete</code></td>
-<td><code>{ work_id: string, delete_translations: boolean, delete_manual: boolean, delete_characters?: boolean, uninstall_hook: boolean, remove_from_library: boolean }</code></td>
+<td><code>{ work_id: string, delete_translations: boolean, delete_manual: boolean, delete_characters?: boolean, uninstall_hook: boolean, remove_from_library: boolean, cleanup_id?: string }</code></td>
 <td><code>{ deleted: boolean }</code></td>
 </tr>
 <tr>
@@ -184,6 +184,11 @@ python -m renpylens_sdk inspect --all
 <td><code>games.media.reorder</code></td>
 <td><code>{ game_ids: string[] }</code></td>
 <td><code>null</code></td>
+</tr>
+<tr>
+<td><code>games.cleanup_status</code></td>
+<td><code>{ cleanup_id: string }</code></td>
+<td><code>CleanupProgress / null</code></td>
 </tr>
 </tbody></table>
 <h3 id="section-4">settings — 应用设置服务</h3>
@@ -2447,7 +2452,11 @@ python -m renpylens_sdk inspect --all
 <p>字体资源、游戏分类或预览就绪状态变化。</p>
 <p>订阅随插件代次结束。</p>
 <p><code>{ game_id: string }</code></p>
-<h2 id="section-74">界面位置</h2>
+<h3 id="section-74">library.cleanup_progress — 游戏清理进度</h3>
+<p>按 cleanup_id 观察清理阶段与结果；同一操作内序号递增。</p>
+<p>订阅随插件代次结束。</p>
+<p><code>CleanupProgress</code></p>
+<h2 id="section-75">界面位置</h2>
 <table>
 <thead>
 <tr>

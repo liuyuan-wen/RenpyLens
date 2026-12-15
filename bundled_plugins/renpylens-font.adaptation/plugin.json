@@ -1,0 +1,58 @@
+{
+  "id": "renpylens-font.adaptation",
+  "name": "Font Adaptation",
+  "version": "1.0.0",
+  "description": "Game font classification, style mapping and glyph-aware font plans.",
+  "entrypoint": "rl_font_adaptation:Plugin",
+  "services": {
+    "provides": {
+      "fonts.adaptation": {}
+    },
+    "optional_requires": {
+      "settings": ">=1.0.0,<2.0.0"
+    },
+    "requires": {
+      "membership.features": ">=1.0.0,<2.0.0"
+    }
+  },
+  "platforms": [
+    "windows-x64"
+  ],
+  "runtime": {
+    "kind": "python",
+    "python_abi": "cp312"
+  },
+  "usage": "Enable adaptation in Translation settings, then choose presets or local fonts. Ordinary font selection remains available.",
+  "locales": {
+    "en_US": {
+      "name": "Font Adaptation",
+      "description": "Match handwriting, pixel and other game font styles with presets and local corrections.",
+      "usage": "Enable adaptation in Translation settings, then choose presets or local fonts. Ordinary font selection remains available."
+    },
+    "zh_CN": {
+      "name": "字体适配",
+      "description": "识别并映射手写、像素等原作字体风格，配合预设和本地纠正。",
+      "usage": "在翻译设置中开启适配并选择预设或本地字体；普通字体选择始终可用。"
+    },
+    "zh_TW": {
+      "name": "字型適配",
+      "description": "辨識並映射手寫、像素等原作字型風格，配合預設和本機修正。",
+      "usage": "在翻譯設定中開啟適配並選擇預設或本機字型；一般字型選擇始終可用。"
+    },
+    "ja_JP": {
+      "name": "フォント適応",
+      "description": "手書きやピクセルなど原作の書体に合わせ、プリセットと個別修正を適用します。",
+      "usage": "翻訳設定で適応を有効にし、プリセットやローカルフォントを選びます。通常のフォント選択も利用できます。"
+    },
+    "ko_KR": {
+      "name": "글꼴 맞춤",
+      "description": "손글씨·픽셀 등 원작의 글꼴 분위기를 프리셋과 개별 보정으로 맞춥니다.",
+      "usage": "번역 설정에서 맞춤을 켜고 프리셋이나 로컬 글꼴을 선택하세요. 일반 글꼴 선택도 계속 사용할 수 있습니다."
+    },
+    "ru_RU": {
+      "name": "Адаптация шрифтов",
+      "description": "Подбирает рукописные, пиксельные и другие стили с помощью наборов и локальных исправлений.",
+      "usage": "Включите адаптацию в настройках перевода и выберите наборы или локальные шрифты. Обычный выбор шрифта доступен всегда."
+    }
+  }
+}

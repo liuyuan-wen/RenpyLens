@@ -1,5 +1,6 @@
 """The kernel's single writer for config.json and its committed revisions."""
 from collections import deque
+from concurrent.futures import Future
 from copy import deepcopy
 from threading import RLock
 
@@ -19,33 +20,60 @@ class ConfigurationStore:
         self._subscribers = []
         self._notifications = deque()
         self._notifying = False
+        self._writing = None
 
     def snapshot(self):
         with self._lock:
-            return {'values':deepcopy(self._values), 'revision':self._revision}
+            values, revision = self._values, self._revision
+        return {'values':deepcopy(values), 'revision':revision}
 
     def commit(self, fields, *, expected_revision, kernel=False):
         fields = json_value(fields)
         if not kernel and KERNEL_FIELDS.intersection(fields):
             raise ServiceError('CONFIG_READ_ONLY', 'Service bindings are managed by the kernel')
-        with self._lock:
-            if expected_revision != self._revision:
-                raise ServiceError('CONFIG_CONFLICT', 'Configuration has changed; read a new snapshot',
-                                   {'expected_revision':expected_revision, 'revision':self._revision})
-            fields = {key:value for key,value in fields.items() if key not in self._values or value != self._values[key]}
-            if not fields:
-                return self.snapshot()
-            candidate = {**self._values, **deepcopy(fields)}
+        while True:
+            with self._lock:
+                values, revision = self._values, self._revision
+                if expected_revision != revision:
+                    raise ServiceError('CONFIG_CONFLICT', 'Configuration has changed; read a new snapshot',
+                                       {'expected_revision':expected_revision, 'revision':revision})
+                changes = {key:value for key,value in fields.items() if key not in values or value != values[key]}
+                if not changes:
+                    break
+                if self._writing is None:
+                    written = Future()
+                    self._writing = (changes, written)
+                    break
+                in_flight, written = self._writing
+                same_write = changes == in_flight
+            if same_write:
+                values, revision = written.result()
+                return {'values':deepcopy(values), 'revision':revision}
+            # A different write retains compare-and-swap semantics. If the
+            # writer fails, the original committed revision is still usable.
+            written.exception()
+        if not changes:
+            return {'values':deepcopy(values), 'revision':revision}
+
+        candidate = {**values, **changes}
+        try:
             self._persist(deepcopy(candidate))
+        except BaseException as error:
+            with self._lock:
+                self._writing = None
+                written.set_exception(error)
+            raise
+        with self._lock:
             self._values = candidate
-            self._revision += 1
-            result = self.snapshot()
-            self._notifications.append(({'fields':fields, 'revision':self._revision}, tuple(self._subscribers)))
+            self._revision = revision + 1
+            self._writing = None
+            written.set_result((candidate, self._revision))
+            self._notifications.append(({'fields':changes, 'revision':self._revision}, tuple(self._subscribers)))
             notify = not self._notifying
             self._notifying = True
         if notify:
             self._notify()
-        return result
+        return {'values':deepcopy(candidate), 'revision':revision + 1}
 
     def _notify(self):
         # Deliver in commit order, without holding the persistence lock during

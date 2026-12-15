@@ -131,6 +131,7 @@ def read_manifest(path):
 
 class PluginRegistry:
     def __init__(self, config_dir=None):
+        self.use_profile_bundles = config_dir is None
         self.config_dir = Path(config_dir or application_data_dir())
         self.root = self.config_dir / "plugins"
         self.data_root = self.config_dir / "plugin_data"
@@ -218,7 +219,53 @@ class PluginRegistry:
             self._workers.add(worker)
 
     def bind_runtime(self, runtime):
+        if runtime is self.runtime:
+            return
         self.runtime = runtime
+        if not runtime.definitions:
+            return
+        from plugin_runtime.feature_packages import FEATURE_OWNERS
+        from plugin_runtime.source_packages import LoadedHostDiagnostics
+        from plugin_runtime.bundled import MONITORED_PACKAGES
+        from plugin_runtime.diagnostics import diagnostics
+
+        # Observe notifications already being published. Subscribing another service
+        # to session.message would copy every dialogue and prediction payload.
+        publish = runtime.publish
+        last_guest = {}
+        loaded_hosts = LoadedHostDiagnostics(self.config_dir)
+
+        def publish_with_fingerprints(topic, payload):
+            if topic == 'plugins.lifecycle' and payload.get('state') == 'ready':
+                owner = payload['plugin_id']
+                if owner in MONITORED_PACKAGES:
+                    with self._lock:
+                        workers = [(w.manifest, process) for w in self._workers
+                                   if w.manifest.id == owner and not w.closed and (process := w.process)]
+                    for manifest, process in workers:
+                        loaded_hosts.submit(manifest, process)
+            elif (topic == 'plugins.event' and payload.get('name') == 'session.message'
+                  and payload.get('plugin_id') == 'renpylens.gameplay'):
+                message = payload['payload'].get('message')
+                if isinstance(message, dict) and (
+                        'native_guests' in message or 'prediction_plugin' in message or 'embedded_plugin' in message):
+                    statuses = message.get('native_guests')
+                    for capability, field, service in (('prefetch', 'prediction_plugin', 'translation.prefetch'),
+                                                       ('embedded', 'embedded_plugin', 'presentation.embedded')):
+                        status = (statuses.get(capability) if isinstance(statuses, dict) else None) or message.get(field)
+                        if not isinstance(status, dict) or status.get('available') is not True:
+                            continue
+                        sha = status.get('sha256')
+                        if not isinstance(sha, str) or len(sha) != 64 or any(c not in '0123456789abcdef' for c in sha):
+                            continue
+                        key = (message.get('session_id'), sha)
+                        if last_guest.get(capability) != key:
+                            last_guest[capability] = key
+                            diagnostics.emit('plugins', 'plugin.guest.loaded', plugin_id=FEATURE_OWNERS[service],
+                                             capability=capability, guest_sha256=sha)
+            return publish(topic, payload)
+
+        runtime.publish = publish_with_fingerprints
 
     def invoke(self, manifest, method, params, *, handler=None, timeout=None, cancel=None):
         """All feature calls share the activated plugin generation's worker."""

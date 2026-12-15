@@ -691,6 +691,16 @@
       "lifecycle": "Subscription ends with the plugin generation.",
       "lifecycle_zh": "订阅随插件代次结束。",
       "example": ""
+    },
+    "library.cleanup_progress": {
+      "title": "Game cleanup progress",
+      "context": "application",
+      "description": "Observe cleanup stages and results by cleanup_id; sequences are increasing within one operation.",
+      "lifecycle": "Subscription ends with the plugin generation.",
+      "example": "",
+      "title_zh": "游戏清理进度",
+      "description_zh": "按 cleanup_id 观察清理阶段与结果；同一操作内序号递增。",
+      "lifecycle_zh": "订阅随插件代次结束。"
     }
   },
   "placements": {

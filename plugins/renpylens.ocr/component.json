@@ -13,7 +13,8 @@
   ],
   "subscribes": [
     "settings.changed",
-    "overlay.disconnected"
+    "overlay.disconnected",
+    "translation.daily_quota.changed"
   ],
   "events": {
     "ocr.texts": {
@@ -53,5 +54,8 @@
     "ocr_workflow",
     "ocr_service",
     "ocr_preview"
+  ],
+  "optional_requires": [
+    "translation"
   ]
 }

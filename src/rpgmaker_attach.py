@@ -78,13 +78,25 @@ def attach_scripts(target, parameters, request_path, result_path):
 
 
 def attach_running_game(target, parameters, *, timeout=10.0, pid=None, guest_sources=()):
+    from injector import _deployment_generation
+    from renpylens_sdk.native_guests import DIRECTORY, _game_transaction, _plan_guests
+    deployed = (f'{DIRECTORY}/index.json', 'js/plugins.js', 'js/plugins/RenpyLensBridge.js')
+    with _game_transaction(target.content_dir, 'attach RPG Maker') as transaction:
+        processes = game_processes(target.exe_path, pid=pid)
+        if not processes:
+            raise ProcessLookupError(str(tr("status.game_exited")))
+        _plan_guests(transaction, guest_sources, target.content_dir, 'nwjs-guest')
+        transaction.commit()
+        generation = _deployment_generation(transaction, deployed)
+    process = _attach_renderers(target, dict(parameters, nativeRoot=str(target.content_dir)), processes, timeout)
+    with _game_transaction(target.content_dir, 'confirm RPG Maker attachment') as transaction:
+        if _deployment_generation(transaction, deployed) != generation:
+            raise RuntimeError('RPG Maker deployment changed during attachment')
+    return process
+
+
+def _attach_renderers(target, parameters, processes, timeout):
     import frida
-    processes = game_processes(target.exe_path, pid=pid)
-    if not processes:
-        raise ProcessLookupError(str(tr("status.game_exited")))
-    from guest_plugins import install_guests
-    install_guests(guest_sources, target.content_dir, kind='nwjs-guest')
-    parameters = dict(parameters, nativeRoot=str(target.content_dir))
     device = frida.get_local_device()
     deadline = time.monotonic() + timeout
     for index, process in enumerate(processes):

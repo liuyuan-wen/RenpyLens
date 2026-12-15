@@ -1,0 +1,13 @@
+{
+  "plugin_id": "renpylens-channel.builtin",
+  "python": "3.12.12",
+  "platform": "windows-x64",
+  "cython": "3.2.4",
+  "binary_sha256": "5c738570e7366a72c40d17cedfa26e95125d0808ef7f67a62b67546435680a1b",
+  "binary": "rl_builtin_channel.cp312-win_amd64.pyd",
+  "source_inputs": {
+    "rl_builtin_channel.pyx": "88346916baf68635cfb1eae28de39d502d37d5e896a44ce14878f85c53834df6",
+    "rl_builtin_channel.py": "9959a90eeed9426d1768b2f9b82233cd027ea9f706ad745fe4063fec83f103da"
+  },
+  "source_sha256": "dfadd27e768fe9337e5627d0919354f89832a1b14659b99659c8ad8dc19b4833"
+}

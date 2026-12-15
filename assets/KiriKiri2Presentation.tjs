@@ -171,7 +171,7 @@ class RenpyLensDisplay {
             setFont(image,op.font);image.face=op.face;
             if(op.name=='drawText' && typeof translated[string(op.id)]!='undefined') {
                 var update=translated[string(op.id)];args[2]=update.translation;
-                if(update.fallback_fonts.count) image.font.face=update.fallback_fonts[0].family;
+                if(update.single_face) image.font.face=update.single_face.family;
             }
             var source=void;
             if(op.journal!==void) {
@@ -259,8 +259,26 @@ class RenpyLensDisplay {
         busy=false;
         signature=void;
     }
+    function selectFace(update,gaps) {
+        var best=update.single_face,score=-2;
+        if(!best && update.fallback_fonts) {
+            for(var i=0;i<update.fallback_fonts.count;i++) {
+                var face=update.fallback_fonts[i];
+                var covered=face.coverage ? face.coverage.covered_count : -1;
+                if(covered>score) {best=face;score=covered;}
+            }
+        }
+        update.single_face=best;
+        var coverage=best && best.coverage ? best.coverage : update.coverage;
+        if(coverage && (coverage.needs_fallback || coverage.missing_chars.count)) {
+            var chars=[];
+            for(var i=0;i<coverage.missing_chars.count;i++) chars.add(quote(coverage.missing_chars[i]));
+            gaps.add(quote(update.id)+':['+chars.join(',')+']');
+        }
+        return update;
+    }
     function command(message) {
-        var error='',applied=[];
+        var error='',applied=[],gaps=[];
         try {
             if(message.action=='mode') {
                 if(message.mode=='overlay') clear();
@@ -275,7 +293,7 @@ class RenpyLensDisplay {
                         for(var j=0;j<message.units.count;j++) {
                             var update=message.units[j];
                             if(item.id==update.id && item.revision==update.revision && item.source==update.source && visible(item.layer) && !item.layer.Butt_imageLoaded) {
-                                item.update=update;renderButton(item);applied.add(quote(update.id));
+                                item.update=selectFace(update,gaps);renderButton(item);applied.add(quote(update.id));
                             }
                         }
                     }
@@ -284,7 +302,7 @@ class RenpyLensDisplay {
                         for(var j=0;j<message.units.count;j++) {
                             var update=message.units[j];
                             if(item.id==update.id && item.revision==update.revision && item.source==update.source && visible(item.layer)) {
-                                item.update=update;renderMessage(item);applied.add(quote(update.id));
+                                item.update=selectFace(update,gaps);renderMessage(item);applied.add(quote(update.id));
                             }
                         }
                     }
@@ -297,7 +315,7 @@ class RenpyLensDisplay {
                             for(var k=0;k<item.allUnits.count;k++) {
                                 var unit=item.allUnits[k];
                                 if(unit.id==update.id && unit.source==update.source) {
-                                    item.updates[unit.id]=update;changed.add(quote(unit.id));break;
+                                    item.updates[unit.id]=selectFace(update,gaps);changed.add(quote(unit.id));break;
                                 }
                             }
                         }
@@ -311,7 +329,7 @@ class RenpyLensDisplay {
             }
         } catch(e) {error=e.message;}
         events.add('{"type":"presentation_result","request_id":'+quote(message.request_id)+
-            ',"mode":'+quote(enabled?'embedded':'overlay')+',"applied_unit_ids":['+applied.join(',')+'],"error":'+quote(error)+'}');
+            ',"mode":'+quote(enabled?'embedded':'overlay')+',"applied_unit_ids":['+applied.join(',')+'],"font_gaps":{'+gaps.join(',')+'},"error":'+quote(error)+'}');
     }
     function poll() {
         installMessageMethods();
@@ -374,7 +392,7 @@ class RenpyLensDisplay {
         item.raw=copy(layer);
         try {
             layer.Butt_caption=update.translation;
-            if(update.fallback_fonts.count) layer.font.face=update.fallback_fonts[0].family;
+            if(update.single_face) layer.font.face=update.single_face.family;
             // The standard drawState paints only the native button surface.
             // Button actions and stored captions are never replaced.
             (item.original incontextof layer)(item.state);
@@ -530,7 +548,7 @@ class RenpyLensDisplay {
         for(var i=0;i<layers.count;i++) item.frames.add(%[layer:layers[i],image:copy(layers[i]),visible:layers[i].visible]);
         var x=item.startX,y=item.startY,style=item.chars.count?item.chars[0].font:fontOf(layer.lineLayer);
         setFont(image,style);
-        if(update.fallback_fonts.count) image.font.face=update.fallback_fonts[0].family;
+        if(update.single_face) image.font.face=update.single_face.family;
         var step=layer.lineSize+layer.lineSpacing;
         for(var i=0;i<update.translation.length;i++) {
             var ch=update.translation[i],width=image.font.getTextWidth(ch);

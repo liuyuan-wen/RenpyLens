@@ -26,12 +26,13 @@ from renpylens_sdk.contracts import call_cancelled
 
 
 class WorkbenchService:
-    def __init__(self, *, config, cache, translation, session, tasks, failures,
+    def __init__(self, *, config, cache, library, translation, session, tasks, failures,
                  media, publish, host_call, state_lock, db_path, plugin_registry=None, engines=None):
         self.detect_game = engines.detect if engines else detect_game
         self.engine_adapter = engines.adapter if engines else engine_adapter
         self.plugin_registry = plugin_registry or PluginRegistry()
         self.config, self.cache, self.translation = config, cache, translation
+        self.library = library
         self.session, self.tasks, self.translation_failures = session, tasks, failures
         self.media, self.publish = media, publish
         self.host_call, self.state_lock, self._db_path = host_call, state_lock, db_path
@@ -41,6 +42,7 @@ class WorkbenchService:
         self._previews = {}
         self._requests = set()
         self._command_contexts = {}
+        self._task_start_lock = threading.Lock()
         self._closing = False
 
     def on_game_exit(self):
@@ -102,6 +104,14 @@ class WorkbenchService:
             for cancelled in self._requests:
                 cancelled.set()
 
+    @state_operation
+    def bind_session(self, game_id):
+        # A separately selected historical game survives an unrelated detach.
+        previous = self.cache.game_id
+        self.cache.bind_session(game_id)
+        if game_id or self.selected_game == previous:
+            self.selected_game = game_id
+
     def scope(self):
         return {"game_id":self.selected_game or self.cache.game_id, "target_lang":self.config["target_lang"],
                 "generation":self._scope_generation}
@@ -117,22 +127,26 @@ class WorkbenchService:
             preview["snapshot"].close()
 
     def refresh(self, *args, **kwargs):
-        self.publish("texts", self.scope())
-        self.publish("characters", {"game_id":self.cache.game_id})
+        scope = self.scope()
+        self.publish("texts", scope)
+        self.publish("characters", {"game_id":scope["game_id"]})
 
     def repository(self, scope):
         repository = self.cache.fork(scope["target_lang"])
         repository.set_game("",game_id=scope["game_id"])
         return repository
 
+    def _scan_target(self, game_id):
+        target = self.session.state.target
+        if target is None or target.cache_id != game_id:
+            saved = self.cache.get_game_target(game_id)
+            target = self.detect_game(saved["exe_path"]) if saved else None
+        return target
+
     def scan(self, task, repository):
         task.stage("scan")
         task.check()
-        target = self.session.state.target if repository.game_id == self.cache.game_id else None
-        if target is None:
-            saved = repository.get_game_target(repository.game_id)
-            if saved:
-                target = self.detect_game(saved["exe_path"])
+        target = self._scan_target(repository.game_id)
         if target is None:
             raise ValueError("This game has no available scan target")
         if not (target.capabilities.offline_scan or target.capabilities.runtime_scan):
@@ -233,9 +247,31 @@ class WorkbenchService:
             repository.close()
 
     def start_task(self, kind, params):
+        with self._task_start_lock:
+            return self._start_task(kind, params)
+
+    def _start_task(self, kind, params):
         scope = self.scope()
         if not scope["game_id"]:
             raise ValueError("Select a game first")
+        if kind in ("scan", "full_translate"):
+            target = self._scan_target(scope["game_id"])
+            if target and target.capabilities.runtime_scan and not self.engine_adapter(target.engine).scan:
+                selected = self.session.state.target
+                if selected is None or selected.cache_id != scope["game_id"]:
+                    path = self.library.launch_path(scope["game_id"])
+                    with self.state_lock:
+                        if scope != self.scope():
+                            raise TaskCancelled()
+                        if self.tasks.active:
+                            raise ValueError("A workbench task is already running")
+                    # Selection invalidates the old scope. Create this task only
+                    # after it completes so it cannot cancel its own scan.
+                    self.session.select_game(path)
+                    selected_scope = self.scope()
+                    if any(selected_scope[key] != scope[key] for key in ("game_id", "target_lang")):
+                        raise TaskCancelled()
+                    scope = selected_scope
         config = deepcopy(self.config)
         options = RequestOptions(batch_service=self.translation.batch_service, plugin_registry=self.plugin_registry, admission=self.translation.admission, priority="background", purpose="workbench")
         def operation(task):

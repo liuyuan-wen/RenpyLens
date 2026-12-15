@@ -36,6 +36,7 @@ import {
   SettingsProvider,
   useApplication,
   useCoreEvents,
+  useDailyQuota,
   useSettings,
   useText,
 } from "./state";
@@ -48,13 +49,15 @@ import { useModules, ModulePage, SaveRegistry } from "./features";
 import { orderNavigation, usePluginModules } from "./features/plugin-navigation";
 import { RuntimeSettings } from "./features/runtime-settings";
 
-import { useDesktopClose } from "./useDesktopClose";
+import { useDesktopClose, UpdateApplyContext } from "./useDesktopClose";
 import {
   ShortcutProvider,
   useShortcutHandlers,
   useShortcutTitle,
 } from "./shortcuts";
 import "./styles.css";
+import { DailyQuotaNotice } from "./components/DailyQuotaNotice";
+import { BuiltinExpiryDialog, useBuiltinExpiry } from "./components/BuiltinExpiryDialog";
 
 const query = new QueryClient({
   defaultOptions: {
@@ -62,6 +65,7 @@ const query = new QueryClient({
   },
 });
 function App() {
+  const dailyQuota=useDailyQuota();
   usePluginModules();
   const modules = orderNavigation(useModules());
   const navigation = modules.filter((module) => module.nav !== "hidden" && module.nav !== "bottom").map((module) => [module.id, module.icon, module.label] as const);
@@ -143,7 +147,8 @@ function App() {
     },
     [],
   );
-  useCoreEvents(disconnect, notify);
+  const expiry = useBuiltinExpiry(data, separate);
+  useCoreEvents(disconnect, notify, expiry.onExpired);
   const trayChecked = useRef(false);
   useEffect(() => {
     if (separate || !isTauri() || trayChecked.current) return;
@@ -233,12 +238,18 @@ function App() {
       off?.();
     };
   }, [notify]);
-  const { requestClose, dialogs: closeDialogs } = useDesktopClose({
+  const { requestClose, applyUpdate, dialogs: closeDialogs } = useDesktopClose({
     separate,
     disconnected,
     workbenchFlush: pageFlush,
     notify,
   });
+  const bootReady = useRef(false);
+  useEffect(() => {
+    if (!data || separate || !isTauri() || bootReady.current) return;
+    bootReady.current = true;
+    void native.window("update_boot_ready", {}).catch((error) => notify(String(error)));
+  }, [data, separate, notify]);
   const navigationHandler = useRef<(next: string) => Promise<void>>(
     async () => {},
   );
@@ -365,6 +376,16 @@ function App() {
     setPage(next);
     sessionStorage.setItem("page", next);
   };
+  const openTranslationServices=useRef(()=>{});
+  openTranslationServices.current=()=>{
+    if (separate) void native.window("navigate_main","services");
+    else void navigate("services",{provider:"builtin"});
+  };
+  useEffect(()=>{
+    const open=()=>openTranslationServices.current();
+    window.addEventListener("open-translation-services",open);
+    return ()=>window.removeEventListener("open-translation-services",open);
+  },[]);
   useShortcutHandlers({
     goto_application: {
       enabled: Boolean(data) && !disconnected,
@@ -520,6 +541,7 @@ function App() {
     ? <div className="page-scroll"><RuntimeSettings recovery /></div>
     : <ModulePage id={page} services={moduleServices} />;
   return (
+    <UpdateApplyContext.Provider value={applyUpdate}>
     <Tooltip.Provider delayDuration={400}>
       <div
         className="shell"
@@ -588,6 +610,9 @@ function App() {
           </div>
         </main>
         <footer className="statusbar">
+          <DailyQuotaNotice state={dailyQuota.data} compact>
+            <Button size="small" onClick={()=>openTranslationServices.current()}>{t("desktop.nav.services")}</Button>
+          </DailyQuotaNotice>
           <div className="status-left">
             <span
               className={"status-dot " + (error || disconnected ? "error" : "")}
@@ -609,6 +634,8 @@ function App() {
           />
         </footer>
       </div>
+      <BuiltinExpiryDialog open={expiry.open} onClose={expiry.close}
+        onServices={() => openTranslationServices.current()} />
       {(notification || (!separate && !settingsRecoveryDismissed && data.settings_recovery)) && (
         <div className="notification" role="status">
           <span className="feedback-message">
@@ -630,6 +657,7 @@ function App() {
       )}
       {closeDialogs}
     </Tooltip.Provider>
+    </UpdateApplyContext.Provider>
   );
 }
 function ApplicationUi() {

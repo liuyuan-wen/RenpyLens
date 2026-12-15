@@ -7,6 +7,7 @@ from .call_semantics import CallPlanError, evaluate_call, formal_entries, plan_c
 from .function_effects import BoundFunction, UnknownEffects, summarize_call
 from .function_source import function_syntax
 from .text_sources import filtered_text, say_segment
+from renpylens_semantics.renpy_adapter import prediction_statement, statement_handler
 
 
 def _debug_value(value, limit=160):
@@ -1097,12 +1098,12 @@ def predict(
             transform_value(tree)
 
     def passive_statement(statement):
-        parsed = getattr(statement, "parsed", None)
+        parsed = prediction_statement(renpy, statement)
         if not parsed:
             raise Stop("unparsed-user-statement")
         name = tuple(parsed[0])
         if name in (("show", "screen"), ("hide", "screen"), ("call", "screen")):
-            execute = renpy.statements.get("execute", parsed)
+            execute = statement_handler(renpy, "execute", parsed)
             code = getattr(execute, "__code__", getattr(execute, "func_code", None))
             filename = code_filename(code)
             if not filename.endswith("renpy/common/000statements.rpy"):
@@ -1175,7 +1176,7 @@ def predict(
                 raise Stop("unsupported-screen-selection")
             return
         if name in (("window", "show"), ("window", "hide"), ("window", "auto")):
-            execute = renpy.statements.get("execute", parsed)
+            execute = statement_handler(renpy, "execute", parsed)
             code = getattr(execute, "__code__", getattr(execute, "func_code", None))
             filename = code_filename(code)
             if not filename.endswith("renpy/common/000window.rpy"):
@@ -1199,7 +1200,7 @@ def predict(
                         ("play", "music"), ("play", "sound"), ("queue", "music"),
                         ("queue", "sound"), ("stop", "music"), ("stop", "sound"), ("voice",)):
             raise Stop("unsupported-user-statement:" + " ".join(name))
-        execute = renpy.statements.get("execute", parsed)
+        execute = statement_handler(renpy, "execute", parsed)
         code = getattr(execute, "__code__", getattr(execute, "func_code", None))
         filename = code_filename(code)
         if not filename.endswith(("renpy/common/000statements.rpy", "renpy/common/00voice.rpy")):

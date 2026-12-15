@@ -19,8 +19,11 @@ def activate(context, host):
     repository = TextRepository(settings.values['target_lang'], db_path=host.db_path,
         connection_factory=StorageClient(context.require('storage.database')).connect)
     context.defer(repository.close)
+    def game_active():
+        session = (getattr(host, 'gameplay', None) or {}).get('session')
+        return session is not None and session.state.running
     library = GameLibrary(repository, detector=EngineClient(context).detect,
-        source_games=lambda:context.require('store.texts').call('inventory'))
+        source_games=lambda:context.require('store.texts').call('inventory'), game_active=game_active)
     from core.media_sources import MediaSources
     sources = MediaSources(context)
     media = GameMedia(library,settings.values,host.publish or (lambda *_:None), providers=sources)
@@ -61,8 +64,10 @@ def activate(context, host):
             return None
         if method == 'library.scan':
             progress = call_progress.get()
-            params.update(check=check,on_directory=lambda path:progress({'directory':path}) if progress else None,
-                on_game=lambda game:progress({'game':game}) if progress else None)
+            params['check'] = check
+            if progress is not None:
+                params.update(on_directory=lambda path:progress({'directory':path}),
+                              on_game=lambda game:progress({'game':game}))
         if method == 'media.submit':
             caller = call_identity.get().plugin_id
             if caller != params['plugin_id'] and not context.runtime.definitions[caller].builtin:

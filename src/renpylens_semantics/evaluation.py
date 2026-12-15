@@ -5,6 +5,10 @@ Future statement execution and route policy belong to the native guest.
 """
 from .function_source import function_syntax
 from .text_sources import character_properties
+import re
+
+# Bound width and precision before calling the built-in formatter.
+_SCALAR_FORMAT = re.compile(r'^(?:[^{}\[\]\n]?[<>=^])?[+ -]?#?0?[0-9]{0,3}[,_]?(?:\.[0-9]{1,3})?[bcdeEfFgGnosxX%]?\Z')
 
 def _default_format_text(renpy, source, resolve):
     if "[" not in source:
@@ -288,6 +292,8 @@ def make_evaluation(renpy, services=None, max_steps=1500, time_budget=0.05):
             if name.startswith("persistent."):
                 shadow[name] = clone(renpy.store.persistent.__dict__.get(name[11:], None))
             else:
+                if name not in renpy.store.__dict__:
+                    raise Stop("missing-variable")
                 shadow[name] = clone(renpy.store.__dict__[name])
         if shadow[name] is missing:
             raise Stop("missing-variable")
@@ -1224,7 +1230,7 @@ def make_evaluation(renpy, services=None, max_steps=1500, time_budget=0.05):
         character = renpy.store.__dict__.get(name) if name not in shadow else None
         properties = character_properties(renpy, character)
         if properties is None:
-            return str(expression(tree))
+            return expression(tree)
         tick()
         require_known_object(character, name)
         if id(character) in character_substitutions:
@@ -1263,10 +1269,12 @@ def make_evaluation(renpy, services=None, max_steps=1500, time_budget=0.05):
 
         def resolve(code, conversion, spec):
             flags = conversion or ""
-            if spec or any(flag not in "tsqulc" for flag in flags):
+            if any(flag not in "tsqulc" for flag in flags):
                 raise Stop("unsupported-substitution-format")
             value = substitution_value(code)
-            if "s" in flags and type(value) not in string_types:
+            if spec and (type(value) not in scalar_types or not _SCALAR_FORMAT.match(spec)):
+                raise Stop("unsupported-substitution-format")
+            if (flags or not spec) and type(value) not in string_types:
                 value = str(value)
             if "t" in flags:
                 value = translate_readonly(value)
@@ -1278,15 +1286,39 @@ def make_evaluation(renpy, services=None, max_steps=1500, time_budget=0.05):
                 value = value.lower()
             if "c" in flags:
                 value = value[:1].capitalize() + value[1:]
+            if spec:
+                try:
+                    return builtin.format(value, spec)
+                except (TypeError, ValueError, OverflowError):
+                    raise Stop("unsupported-substitution-format")
             return value
         # Share syntax handling, while evaluating only in the shadow store.
         try:
             source = _translator_format_text(renpy, source, resolve)
         except ValueError as error:
             raise Stop(str(error))
+        except (SyntaxError, TypeError, LookupError, ArithmeticError):
+            raise Stop("unsupported-substitution-expression")
         if not preserve_styles:
             source = _translator_strip_text_tags(source)
         return source.strip() if strip else source
+
+    def simple_display_fields(source):
+        """A failed display-only field must not hide a call, getter or recursive substitution."""
+        def check(code, conversion, spec):
+            tree = ast.parse(code.strip(), mode='eval').body
+            if (not isinstance(tree, ast.Name) or any(c not in 'stqulc' for c in conversion or '')
+                    or any(c in (spec or '') for c in '{}[]')):
+                raise Stop('dynamic-display-field')
+            value = shadow.get(tree.id, renpy.store.__dict__.get(tree.id))
+            if type(value) not in scalar_types:
+                raise Stop('dynamic-display-field')
+            return ''
+        try:
+            _translator_format_text(renpy, source, check)
+            return True
+        except (Stop, ValueError, SyntaxError):
+            return False
 
 
     context = _EvaluationContext()
@@ -1305,6 +1337,7 @@ def make_evaluation(renpy, services=None, max_steps=1500, time_budget=0.05):
     context.pure_function_call = pure_function_call
     context.character_name = character_name
     context.text_value = text_value
+    context.simple_display_fields = simple_display_fields
     context.substitution_value = substitution_value
     context.memo = memo
     context.shadow = shadow
