@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import importlib
 import io
 import os
@@ -61,6 +63,7 @@ def main(arguments):
     cancelled = threading.Event()
     operation_lock = threading.Lock()
     plugin = None
+    load_evidence = None
     registrations = {}
     subscriptions = {}
     http_client=HttpClient()
@@ -150,7 +153,7 @@ def main(arguments):
                                {'errors':[{'type':type(error).__name__, 'message':str(error)} for error in disposal_errors]})
 
     def handle(method, params):
-        nonlocal plugin
+        nonlocal plugin, load_evidence
         if method == 'service.poll_builtin':
             metadata = params['context']
             token = current_metadata.set({**metadata, 'operation':method})
@@ -183,6 +186,14 @@ def main(arguments):
                     sys.pycache_prefix = str(context.data_dir / ".source-only")
                     module_name, class_name = entrypoint.split(":")
                     module = importlib.import_module(f"{namespace}.{module_name}")
+                    entry = Path(module.__file__).resolve()
+                    if not entry.is_relative_to(root):
+                        raise ServiceError('INVALID_ENTRYPOINT', 'Loaded module escapes plugin root')
+                    load_evidence = {'plugin_id': params['context']['plugin_id'],
+                        'generation': params['context']['generation'],
+                        'manifest_version': json.loads((root/'plugin.json').read_text('utf-8-sig'))['version'],
+                        'entry_relative_path': entry.relative_to(root).as_posix(),
+                        'entry_sha256': hashlib.sha256(entry.read_bytes()).hexdigest()}
                     plugin = getattr(module, class_name)()
                     if callable(getattr(plugin, 'activate', None)):
                         try: plugin.activate(context)
@@ -193,7 +204,7 @@ def main(arguments):
                                     {'activation':str(activation_error),'cleanup':str(cleanup_error)}) from activation_error
                             raise
                 if method == 'activate':
-                    return {'ready': True, 'services':{name:sorted(methods) for name,methods in registrations.items()}}
+                    return {'ready': True, 'load_evidence': load_evidence, 'services':{name:sorted(methods) for name,methods in registrations.items()}}
                 if method == 'event':
                     for callback in tuple(subscriptions.get(params['event'], ())):
                         callback(params['payload'])

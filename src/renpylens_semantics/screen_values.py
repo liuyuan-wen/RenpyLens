@@ -6,7 +6,7 @@ import types
 from .call_arguments import bind_call, expand_call
 from .expressions import source
 from .function_source import function_syntax
-from .runtime_compat import plain_class, static_attribute
+from .runtime_compat import literal_node, plain_class, static_attribute, string_literal
 from .static_values import constant_value
 
 
@@ -76,7 +76,7 @@ def record_constructor(text, registry):
     if not isinstance(syntax, ast.FunctionDef) or not syntax.args.args:
         return None
     if any(not isinstance(item, (ast.Assign, ast.Pass)) and not (
-            isinstance(item, ast.Expr) and isinstance(item.value, ast.Str)) for item in syntax.body):
+            isinstance(item, ast.Expr) and string_literal(item.value) is not None) for item in syntax.body):
         return None
     return cls, syntax
 
@@ -121,7 +121,7 @@ def expand_source(text, registry, bindings=None):
         fields._screen_record = True
         scope[receiver] = fields
         for statement in syntax.body:
-            if isinstance(statement, ast.Pass) or isinstance(statement, ast.Expr) and isinstance(statement.value, ast.Str):
+            if isinstance(statement, ast.Pass) or isinstance(statement, ast.Expr) and string_literal(statement.value) is not None:
                 continue
             if not isinstance(statement, ast.Assign) or len(statement.targets) != 1:
                 return None
@@ -138,7 +138,7 @@ def expand_source(text, registry, bindings=None):
             if isinstance(target, ast.Name) and not any(isinstance(part, ast.Name) and part.id == receiver for part in ast.walk(statement.value)):
                 scope[target.id] = value
             elif isinstance(target, ast.Attribute) and isinstance(target.value, ast.Name) and target.value.id == receiver:
-                fields.keys.append(ast.Str(s=target.attr)); fields.values.append(value)
+                fields.keys.append(literal_node(target.attr)); fields.values.append(value)
             else:
                 return None
         for key, value in reversed(list(zip(fields.keys, fields.values))):
@@ -178,7 +178,7 @@ def expand_source(text, registry, bindings=None):
         if isinstance(result, ast.Attribute):
             if isinstance(result.value, ast.Dict) and getattr(result.value, '_screen_record', False):
                 for key, value in reversed(list(zip(result.value.keys, result.value.values))):
-                    if isinstance(key, ast.Str) and key.s == result.attr:
+                    if string_literal(key) == result.attr:
                         return value
             if isinstance(result.value, ast.Call):
                 value = field(result.value, result.attr, depth + 1)
@@ -189,11 +189,11 @@ def expand_source(text, registry, bindings=None):
             if candidate is builtins.len and len(result.args) == 1 and not result.keywords:
                 values = sequence(result.args[0])
                 if values is not None:
-                    return ast.Num(n=len(values))
+                    return literal_node(len(values))
             if candidate is builtins.enumerate and len(result.args) == 1 and not result.keywords:
                 values = sequence(result.args[0])
                 if values is not None and len(values) <= 256:
-                    return ast.List(elts=[ast.Tuple(elts=[ast.Num(n=index), value], ctx=ast.Load())
+                    return ast.List(elts=[ast.Tuple(elts=[literal_node(index), value], ctx=ast.Load())
                                           for index, value in enumerate(values)], ctx=ast.Load())
         if isinstance(result, ast.Compare) and len(result.ops) == 1 and isinstance(result.ops[0], (ast.Is, ast.IsNot)):
             left, right = result.left, result.comparators[0]

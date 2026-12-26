@@ -1,0 +1,71 @@
+{
+  "id": "renpylens.agent",
+  "entrypoint": "builtin_plugins.agent:activate",
+  "provides": [],
+  "requires": [
+    "kernel.configuration"
+  ],
+  "optional_requires": [
+    "settings",
+    "application",
+    "engines",
+    "store.library",
+    "store.records",
+    "plugin.session",
+    "session",
+    "translation.schedule",
+    "presentation.embedded",
+    "translation.presentation",
+    "workbench",
+    "texts"
+  ],
+  "subscribes": [
+    "session.text",
+    "session.selected",
+    "session.invalidating",
+    "session.exited",
+    "session.message"
+  ],
+  "category": "core",
+  "name": "External AI access",
+  "optional": true,
+  "restart_required": false,
+  "modules": [
+    "agent",
+    "agent_server",
+    "agent_access",
+    "agent_queries",
+    "agent_detection",
+    "agent_diagnostics",
+    "agent_observation",
+    "agent_control",
+    "agent_workbench",
+    "agent_characters"
+  ],
+  "locales": {
+    "zh_CN": {
+      "name": "外部 AI 访问",
+      "description": "允许本机 AI 工具读取游戏信息和使用获准的游戏操作。"
+    },
+    "en_US": {
+      "name": "External AI access",
+      "description": "Connect local AI tools with explicitly permitted game operations."
+    },
+    "zh_TW": {
+      "name": "外部 AI 存取",
+      "description": "允許本機 AI 工具讀取遊戲資訊並使用獲准的遊戲操作。"
+    },
+    "ja_JP": {
+      "name": "外部 AI アクセス",
+      "description": "ローカル AI ツールによるゲーム情報の読み取りと、許可されたゲーム操作を提供します。"
+    },
+    "ko_KR": {
+      "name": "외부 AI 접근",
+      "description": "로컬 AI 도구가 게임 정보를 읽고 허용된 게임 작업을 수행하도록 합니다."
+    },
+    "ru_RU": {
+      "name": "Доступ внешнего ИИ",
+      "description": "Доступ локальных ИИ-инструментов к информации об игре и разрешённым игровым действиям."
+    }
+  }
+}

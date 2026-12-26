@@ -3,9 +3,10 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict
 from provider_registry import provider_connection_fields_changed
 import threading
+from types import SimpleNamespace
 
 from core.game_state import GameState
-from .game_session import GameSession
+from .game_session import GameSession, session_command, _control_admission
 from core.builtin_access import auto_plus_eligible, ensure_builtin_access, request_auto_plus_trial
 from .translation_service import TranslationService
 from renpylens_sdk.contracts import ServiceError
@@ -14,6 +15,88 @@ from renpylens_sdk.runtime_repository import clients
 from core.service_clients.engine_client import EngineClient
 from core.service_clients.gameplay_client import SessionClient, LiveClient, SessionState, target
 from injector import GameLaunchSpec, renpy_semantics_current
+
+
+def _install_session_guests(session, game, session_id, sources, directory, kind):
+    """Admit asynchronous deployment against its original session under the command lock."""
+    from guest_plugins import install_guests
+    with session._commands:
+        if (session.state.target != game or session.state.session_id != session_id):
+            return False
+        if not session.deployment_allowed(game.cache_id, session_id):
+            raise ServiceError('BRIDGE_INSTALL_REQUIRED', 'bridge_update_required')
+        install_guests(sources, directory, kind=kind)
+        return True
+
+
+class AgentGameControl:
+    """Private, provider-scoped controls. Admission runs after acquiring the GUI lock."""
+    def __init__(self, session, available):
+        self.session, self.available = session, available
+        self._commands = session._commands
+
+    @session_command
+    def session_state(self):
+        if not self.available():
+            raise ServiceError('PROVIDER_UNAVAILABLE', '')
+        import hashlib
+        state = self.session.state
+        game_id = state.target.cache_id if state.target else ''
+        ref = hashlib.sha256((game_id + '\0' + state.session_id).encode()).hexdigest() if state.session_id else ''
+        return dict(game_id=game_id, session_ref=ref, running=bool(state.running),
+                    connected=bool(self.session.translation.hook_session_ready or state.bridge and state.bridge.connected))
+
+    def _admit(self, params, check, *, selected=True):
+        check()
+        if not self.available():
+            raise ServiceError('PROVIDER_UNAVAILABLE', '')
+        current = self.session_state()
+        if params['expected_session'] != current['session_ref']:
+            raise ServiceError('STALE_SESSION', '')
+        if selected and params['game_id'] != current['game_id']:
+            raise ServiceError('INVALID_ARGUMENT', 'Only the selected game may be controlled')
+
+    @session_command
+    def select_existing(self, params, check):
+        self._admit(params, check, selected=False)
+        try:
+            path = self.session.library.launch_path(params['game_id'])
+        except ValueError:
+            raise ServiceError('GAME_NOT_FOUND', '') from None
+        # Validate the library entry still resolves to the requested identity.
+        launch = __import__('injector').resolve_game_launch(path)
+        game = self.session.detect_game(launch.executable if launch else path)
+        if not game or game.cache_id != params['game_id']:
+            raise ServiceError('GAME_NOT_FOUND', '')
+        check()
+        self.session.select_game(path)
+        return self.session_state()
+
+    def _run_controlled(self, check, method, *args, **kwargs):
+        token = _control_admission.set(getattr(check, 'continuing', check))
+        try:
+            return method(*args, **kwargs)
+        finally:
+            _control_admission.reset(token)
+
+    @session_command
+    def start_selected(self, params, check):
+        self._admit(params, check)
+        self._run_controlled(check, self.session.start_game, allow_bridge_install=False)
+        return self.session_state()
+
+    @session_command
+    def attach_selected(self, params, check):
+        self._admit(params, check)
+        if 'pid' in params:
+            self._run_controlled(check, self.session.attach_process, params['pid'], allow_bridge_install=False,
+                                        expected_game_id=params['game_id'])
+        else:
+            self.session._bridge_preflight('attach', False)
+            self.session._admit_bridge_operation(False)
+            self.session.prepare_translation()
+            self._run_controlled(check, self.session.attach_running, allow_bridge_install=False)
+        return self.session_state()
 
 
 def activate(context, host):
@@ -104,6 +187,22 @@ def activate(context, host):
             engines=engines,cancelled=context.scope.cancelled,runtime_story=runtime_story,on_game_opened=schedule_auto_plus)
         context.defer(lambda:session.close(preserve_hook=host.preserve_hook))
         prefetch_deployment = None
+        def guest_deployment_required():
+            game = state.target
+            if not (live and game and live.prefetch_wire_modes and live.prefetch_policy.mode == 'advanced'
+                    and game.engine in ('renpy', 'rpgmaker_mv', 'rpgmaker_mz')):
+                return False
+            runtime = context.runtime
+            scope = runtime.scopes.get(runtime.selected.get('translation.prefetch'))
+            return (game.content_dir, state.session_id, scope.generation if scope else None) != prefetch_deployment
+        session.guest_deployment_required = guest_deployment_required
+        control = AgentGameControl(session, lambda: not context.scope.cancelled.is_set()
+                                   and context.runtime.selected.get('session') == context.id)
+        host.components['agent_game_control'] = control
+        def release_control():
+            if host.components.get('agent_game_control') is control:
+                host.components.pop('agent_game_control')
+        context.defer(release_control)
         def snapshot(_):
             snapshots = {}
             def process(value):
@@ -141,7 +240,6 @@ def activate(context, host):
                 deployment = (game.content_dir, state.session_id, scope.generation if scope else None)
                 if deployment != prefetch_deployment:
                     from engine_adapters import renpy_hook_directory
-                    from guest_plugins import install_guests
                     from plugin_runtime.native_guests import selected_guest_sources
                     from core import logging as journal
                     kind = 'renpy-guest' if game.engine == 'renpy' else 'nwjs-guest'
@@ -151,7 +249,9 @@ def activate(context, host):
                                      reason='semantic-kernel-update-requires-restart')
                         return
                     try:
-                        install_guests(selected_guest_sources(host.registry, runtime), directory, kind=kind)
+                        if not _install_session_guests(session, game, deployment[1],
+                                selected_guest_sources(host.registry, runtime), directory, kind):
+                            return
                     except (OSError, ValueError) as error:
                         journal.emit('game','hook.prefetch_deployment_failed',reason=str(error))
                     else:
@@ -395,6 +495,17 @@ def activate(context, host):
                 live.sync_prefetch_settings()
         if session and story_scope_changed:
             jobs.submit(session.update_story_scope)
+    if session is not None and live is not None:
+        def observed_snapshot(*args, **kwargs):
+            control.session_state()
+            return live.observed_snapshot(*args, **kwargs)
+        reader = SimpleNamespace(observed_history=observed_snapshot, observed_snapshot=observed_snapshot,
+                                 session_state=control.session_state)
+        host.components['agent_session_reader'] = reader
+        def release_reader():
+            if host.components.get('agent_session_reader') is reader:
+                host.components.pop('agent_session_reader')
+        context.defer(release_reader)
     settings.changed.connect(changed)
     host.gameplay = {'session':session,'translation':live}
     if session: session.start(start_bridge=host.start_bridge)

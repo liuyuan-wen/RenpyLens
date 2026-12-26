@@ -1847,6 +1847,7 @@
   "rate.daily_tokens_cache": "캐시된 번역은 계속 볼 수 있습니다.",
   "rate.daily_tokens_limit": "일일 한도는 {limit}토큰입니다.",
   "rate.daily_quota_upgrade": "Standard로 업그레이드",
+  "rate.daily_quota_gift_note": "업그레이드하면 일일 무료 한도와 속도 제한이 해제되며, Patreon은 자동 갱신 없는 일회성 선물 구매도 지원합니다.",
   "rate.daily_quota_own_api": "내 API 설정",
   "rate.daily_quota_retry": "한 번 다시 시도",
   "cleanup.running": "정리 중…",
@@ -1863,5 +1864,15 @@
   "cleanup.unconfirmed": "연결이 끊어졌습니다. 정리 결과 확인 중…",
   "cleanup.stop_after_current": "현재 항목 완료 후 중지",
   "cleanup.stopped": "중지됨. {current}/{total}개 완료",
-  "cleanup.unknown": "정리 결과를 확인할 수 없습니다. 확인한 후 다시 시도하세요."
+  "cleanup.unknown": "정리 결과를 확인할 수 없습니다. 확인한 후 다시 시도하세요.",
+  "settings.group.external_ai": "외부 AI 접근",
+  "settings.agent_access_enabled": "외부 AI 접근 활성화",
+  "settings.agent_access_enabled_hint": "로컬 AI 도구가 게임 상태, 현재 대사, 최근 스토리 및 플레이 통계를 읽도록 허용합니다.",
+  "settings.agent_control_enabled": "게임 조작 및 번역 수정 허용",
+  "settings.agent_control_enabled_hint": "AI가 게임을 선택, 실행, 연결하고 대상 언어와 표시 모드를 변경하며 작업대에서 기계 번역을 수정할 수 있습니다. 수동 번역은 제외됩니다. 게임 구성 요소는 직접 설치해야 합니다.",
+  "settings.group.local_development": "로컬 개발 도구",
+  "settings.plugin_development_enabled": "로컬 플러그인 개발 서비스 활성화",
+  "settings.plugin_development_enabled_hint": "로컬 개발 도구가 플러그인 코드를 마운트하고 실행하도록 허용합니다.",
+  "settings.allow_local_plugin_install": "로컬 개발 도구의 플러그인 설치 및 활성화 허용",
+  "settings.allow_local_plugin_install_hint": "현재 프로필에 플러그인을 영구적으로 설치하도록 허용합니다."
 }

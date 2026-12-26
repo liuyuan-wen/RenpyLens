@@ -1,6 +1,10 @@
 """Authenticated local authoring connection; mounts are process-lifetime overlays."""
 from copy import deepcopy
 import json
+import hashlib
+import re
+import shutil
+import tempfile
 import os
 from pathlib import Path
 import secrets
@@ -12,34 +16,58 @@ from renpylens_sdk.developer import check_plugin
 from renpylens_sdk.rpc import RpcPeer, receive, send
 from renpylens_sdk.ui import validate_value
 from .diagnostics import diagnostics
+from .private_descriptor import remove_owned_descriptor, write_private_descriptor
 
 
 class DevelopmentServer:
-    def __init__(self, host):
+    def __init__(self, host, *, autostart=True):
         self.host, self.mounts = host, {}
         self.lock = threading.RLock()
         self.closed = threading.Event()
         self.peers = set()
+        self.pending = set()
+        self.sequences = {}
+        self.log_lock = threading.RLock()
         self.listener = socket.socket()
-        self.listener.bind(('127.0.0.1',0))
-        self.listener.listen(8)
-        self.listener.settimeout(.2)
-        self.token = secrets.token_urlsafe(32)
         self.path = host.registry.config_dir/'plugin-development.json'
-        self.path.parent.mkdir(parents=True,exist_ok=True)
-        self.descriptor = {'port':self.listener.getsockname()[1],'token':self.token,'protocol':PROTOCOL,
-            'host_version':host.config['version'],'pid':os.getpid()}
-        self.path.write_text(json.dumps(self.descriptor),encoding='utf-8')
-        os.chmod(self.path,0o600)
+        self.instance_id = secrets.token_hex(16)
+        self.token = secrets.token_urlsafe(32)
+        diagnostics.register_secrets({'token': self.token})
+        self.thread = threading.Thread(target=self.accept, name='plugin-development', daemon=True)
         self.release_logs = diagnostics.subscribe(self.log)
-        self.thread = threading.Thread(target=self.accept,name='plugin-development',daemon=True)
+        try:
+            self.listener.bind(('127.0.0.1', 0))
+            self.listener.listen(8)
+            self.listener.settimeout(.2)
+            self.descriptor = dict(port=self.listener.getsockname()[1], token=self.token, protocol=PROTOCOL,
+                host_version=host.config['version'], pid=os.getpid(), instance_id=self.instance_id)
+            write_private_descriptor(
+                self.path, self.descriptor, busy_message='Profile already has an active development server',
+            )
+            if autostart:
+                self.start()
+        except BaseException:
+            self.close()
+            raise
+
+    def start(self):
+        self._require_open()
         self.thread.start()
+
+    def _require_open(self, peer=None):
+        if self.closed.is_set() or (peer is not None and peer.closed.is_set()):
+            raise ServiceError('HOST_UNAVAILABLE', 'Development connection closed')
 
     def accept(self):
         while not self.closed.is_set():
             try:connection,_ = self.listener.accept()
             except socket.timeout:continue
             except OSError:return
+            with self.lock:
+                if self.closed.is_set():
+                    connection.close()
+                    return
+                self.pending.add(connection)
             threading.Thread(target=self.connection,args=(connection,),daemon=True,name='plugin-developer').start()
 
     def connection(self, connection):
@@ -55,47 +83,191 @@ class DevelopmentServer:
             def dispatch(method, params):
                 ready.wait()
                 return self.dispatch(peer,method,params)
-            peer=RpcPeer(connection,dispatch)
-            ready.set()
-            self.peers.add(peer)
+            with self.lock:
+                self._require_open()
+                peer=RpcPeer(connection,dispatch)
+                self.pending.discard(connection)
+                self.peers.add(peer)
+                ready.set()
             peer.closed.wait()
         except (OSError,EOFError,ValueError,ServiceError):pass
         finally:
-            if peer:
+            with self.lock:
+                self.pending.discard(connection)
                 self.peers.discard(peer)
-                for owner,row in list(self.mounts.items()):
+                mounts = list(self.mounts.items()) if not self.closed.is_set() else []
+            if peer:
+                for owner,row in mounts:
                     if row['peer'] is peer:
-                        try:self.unmount(owner)
+                        try:self.unmount(owner, missing_ok=True, expected_peer=peer)
                         except Exception as error:
                             diagnostics.exception('plugins','plugin.dev_cleanup_failed',error,plugin_id=owner)
                 peer.close()
+                with self.log_lock:self.sequences.pop(peer, None)
             connection.close()
 
     def dispatch(self, peer, method, params):
-        if method=='inspect':return self.host.components['plugin_api'].describe()
+        self._require_open(peer)
+        if method=='inspect':
+            return {**self.host.components['plugin_api'].describe(), 'development_capabilities': {
+                'verify':1, 'install':1, 'plugin_status':1, 'log_sequence':1, 'mount_status':1,
+                'install_allowed':self.install_allowed()}}
+        if method=='install':return self.install(peer, params)
+        if method=='plugin_status':return self.plugin_status(params.get('plugin_id'))
         if method=='mount':return self.mount(peer,Path(params['directory']),params.get('replace',False))
         owner=params.get('plugin_id','')
-        if owner not in self.mounts or self.mounts[owner]['peer'] is not peer:
-            raise ServiceError('RESOURCE_OWNER','This connection does not own the development mount')
-        if method=='unmount':return self.unmount(owner)
+        with self.lock:
+            self._require_open(peer)
+            row = self.mounts.get(owner)
+            if not row or row['peer'] is not peer:
+                raise ServiceError('RESOURCE_OWNER','This connection does not own the development mount')
+            if method == 'mount_status':
+                runtime = self.host.registry.runtime
+                scope = runtime.scopes.get(owner)
+                result = {'plugin_id': owner, 'state': runtime.states.get(owner, 'stopped'),
+                          'generation': scope.generation if scope else None}
+                if runtime.errors.get(owner):
+                    result['error'] = str(runtime.errors[owner])
+                return result
+            directory = self.host.registry.development[owner].path
+        if method=='unmount':return self.unmount(owner, expected_peer=peer)
         if method=='reload':
             # All syntax and manifest checks finish before stopping the active generation.
-            check_plugin(self.host.registry.development[owner].path)
+            check_plugin(directory)
             from plugin_manager import read_manifest
-            manifest=read_manifest(self.host.registry.development[owner].path)
+            manifest=read_manifest(directory)
             if manifest.id!=owner:raise ServiceError('INVALID_MANIFEST','Plugin ID changed; stop and mount again')
             from .external import requires_restart
             if requires_restart(manifest):raise ServiceError('RESTART_REQUIRED','Development mounts must support hot reload')
             self.prepare(owner)
-            self.host.registry.development[owner]=manifest
-            return self.host.management.reload(owner)
+            with self.host.registry.runtime.lifecycle_lock, self.lock:
+                self._require_open(peer)
+                if self.mounts.get(owner) is not row:
+                    raise ServiceError('RESOURCE_OWNER', 'Development mount changed')
+                self.host.registry.development[owner]=manifest
+                return self.host.management.reload(owner)
         if method=='command':return self.host.components['plugin_api'].command(owner,params)
         if method=='task':return self.host.components['plugin_api'].task(owner,params['task_id'],params.get('cancel',False))
         raise ServiceError('UNKNOWN_METHOD','Unknown development operation')
 
+    def install_allowed(self):
+        values = self.host.configuration.snapshot()['values']
+        return (not self.closed.is_set() and values.get('plugin_development_enabled') is True
+                and values.get('allow_local_plugin_install') is True)
+
+    def require_install(self, peer):
+        self._require_open(peer)
+        if not self.install_allowed():
+            raise ServiceError('INSTALL_DISABLED', 'Local plugin installation is disabled in host settings')
+
+    def custom_owner(self, owner):
+        from .feature_packages import NATIVE_PLUGIN_IDS, GAME_TOOL_PLUGIN_IDS
+        if not isinstance(owner, str) or not re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9_.-]*', owner):
+            raise ServiceError('INVALID_ARGUMENT', 'Invalid plugin ID')
+        if (owner.startswith(('renpylens.', 'kernel.')) or owner in NATIVE_PLUGIN_IDS
+                or owner in GAME_TOOL_PLUGIN_IDS or owner in self.host.management.components):
+            raise ServiceError('RESERVED_PLUGIN', 'Official components cannot be installed through development tools')
+        return owner
+
+    def install(self, peer, params):
+        from renpylens_sdk.packaging import verify_archive, digest
+        self.require_install(peer)
+        owner = self.custom_owner(params.get('plugin_id'))
+        archive, expected = params.get('archive'), params.get('package_sha256')
+        replacement = params.get('replacement')
+        if (not isinstance(archive, str) or not archive or
+                not isinstance(expected, str) or not re.fullmatch(r'[0-9a-f]{64}', expected) or
+                type(params.get('enable')) is not bool or not isinstance(replacement, dict) or
+                replacement and (set(replacement) != {'id','installed','incoming'} or
+                    any(not isinstance(v, str) or not v for v in replacement.values()) or replacement['id'] != owner)):
+            raise ServiceError('INVALID_ARGUMENT', 'Archive, hash, enable and explicit replacement are required')
+        with tempfile.TemporaryDirectory(prefix='renpylens-host-install-') as temporary:
+            verified = Path(temporary)/'verified.zip'
+            shutil.copyfile(Path(archive).expanduser(), verified)
+            if digest(verified) != expected:
+                raise ServiceError('PACKAGE_HASH_MISMATCH', 'Package bytes differ from the expected SHA-256')
+            def check(root):
+                data = json.loads((root/'plugin.json').read_text('utf-8-sig'))
+                if data.get('id') != owner:
+                    raise ServiceError('PLUGIN_ID_MISMATCH', 'Package ID differs from requested plugin')
+                self.custom_owner(data['id'])
+                if (data.get('runtime', {}).get('kind', 'python') != 'python' or
+                        data.get('runtime', {}).get('python_abi') or data.get('native_guests') or
+                        any(p.suffix.lower() in ('.pyd','.dll','.so','.dylib','.exe') for p in root.rglob('*'))):
+                    raise ServiceError('RESERVED_PLUGIN', 'Development installation accepts custom source plugins only')
+                return check_plugin(root)
+            verify_archive(verified, checker=check)
+            runtime = self.host.registry.runtime
+            with self.lock:
+                row = self.mounts.get(owner)
+                if row and row['peer'] is not peer:
+                    raise ServiceError('RESOURCE_OWNER', 'Another connection owns this development mount')
+            if row:
+                self.prepare(owner)
+            with runtime.lifecycle_lock:
+                if self.mounts.get(owner) is not row:
+                    raise ServiceError('RESOURCE_OWNER', 'Development mount changed during installation')
+                if row:
+                    self.require_install(peer)
+                    self.unmount(owner, prepare=False, expected_peer=peer)
+                self.require_install(peer)
+                self.host.management.install(verified, replacement=replacement)
+                try:
+                    if params['enable']:
+                        self.require_install(peer)
+                        self.host.management.configure({'plugin_id':owner, 'values':{'enabled':True}})
+                except Exception as error:
+                    result = self.plugin_status(owner)
+                    result.update(package_sha256=expected, partial_success=True,
+                        enable_error={'code':getattr(error, 'code', 'PLUGIN_ENABLE_FAILED'), 'message':str(error)})
+                    return result
+                result = self.plugin_status(owner)
+                result['package_sha256'] = expected
+                return result
+
+    def plugin_status(self, owner):
+        from .external import requires_restart
+        from renpylens_sdk.packaging import digest
+        self.custom_owner(owner)
+        runtime = self.host.registry.runtime
+        with runtime.lifecycle_lock:
+            # Discover the installed layer separately from a temporary development overlay.
+            from plugin_manager import read_manifest
+            manifests = (read_manifest(path.parent) for path in self.host.registry.root.glob('*/plugin.json'))
+            installed = next((manifest for manifest in manifests if manifest.id == owner), None)
+            scope = runtime.scopes.get(owner)
+            state = runtime.states.get(owner, 'stopped')
+            evidence = getattr(scope, 'load_evidence', None) if scope and state == 'ready' and not scope.closed else None
+            if evidence and evidence.get('generation') != scope.generation:
+                evidence = None
+            installed_hash = None
+            if installed and installed.runtime.get('kind', 'python') == 'python':
+                module = installed.entrypoint.split(':')[0].replace('.', '/')
+                relative = evidence['entry_relative_path'] if evidence else (module+'.py'
+                    if (installed.path/(module+'.py')).is_file() else module+'/__init__.py')
+                path = (installed.path/relative).resolve()
+                if path.is_relative_to(installed.path.resolve()) and path.is_file():
+                    installed_hash = digest(path)
+            loaded_hash = evidence.get('entry_sha256') if evidence else None
+            restart = bool(installed and requires_restart(installed))
+            enabled = bool(self.host.configuration.snapshot()['values'].get('plugins', {}).get(owner, {}).get('enabled'))
+            return {'plugin_id':owner, 'installed':installed is not None, 'enabled':enabled,
+                'state':state, 'restart_required':restart,
+                'restart_pending':restart and enabled != self.host.management.start_enabled.get(owner, False),
+                'development':owner in self.mounts,
+                'installed_version':installed.version if installed else None,
+                'loaded_version':evidence.get('manifest_version') if evidence else None,
+                'generation':scope.generation if scope else None, 'package_sha256':None,
+                'installed_path':str(installed.path) if installed else None,
+                'installed_entry_sha256':installed_hash, 'loaded_entry_sha256':loaded_hash,
+                'matches_installed':(loaded_hash == installed_hash and evidence.get('manifest_version') == installed.version)
+                    if evidence and installed_hash and installed else None,
+                'verification':'loaded' if evidence else 'unavailable'}
+
     def mount(self, peer, directory, replace=False):
         from plugin_manager import read_manifest
         from .external import requires_restart
+        self._require_open(peer)
         directory=directory.expanduser().resolve()
         check_plugin(directory)
         manifest=read_manifest(directory)
@@ -108,6 +280,7 @@ class DevelopmentServer:
         runtime=self.host.registry.runtime
         self.prepare(owner)
         with runtime.lifecycle_lock,self.lock:
+            self._require_open(peer)
             if owner in self.mounts:raise ServiceError('PLUGIN_CONFLICT','Plugin is already mounted for development')
             installed=next((row for row in self.host.registry.discover() if row.id==owner),None)
             if installed and not replace:raise ServiceError('PLUGIN_CONFLICT','Plugin is installed; use --replace to temporarily replace it')
@@ -115,6 +288,7 @@ class DevelopmentServer:
             if definition and (definition.builtin or definition.restart_required):
                 raise ServiceError('RESTART_REQUIRED','This installed plugin cannot be temporarily replaced')
             runtime.check_cleanup({owner},dependencies=True)
+            self._require_open(peer)
             self.mounts[owner]={'peer':peer,'installed':installed,'definition':definition}
             self.host.registry.development[owner]=manifest
             try:self.host.management.reload(owner)
@@ -130,11 +304,15 @@ class DevelopmentServer:
         if self.host.host_call:
             self.host.host_call('plugins.prepare',{'plugin_id':owner})
 
-    def unmount(self, owner, *, prepare=True):
+    def unmount(self, owner, *, prepare=True, missing_ok=False, expected_peer=None):
         runtime=self.host.registry.runtime
         if prepare:self.prepare(owner)
         with runtime.lifecycle_lock,self.lock:
-            if owner not in self.mounts:raise ServiceError('UNKNOWN_PLUGIN','Development mount is unavailable')
+            if owner not in self.mounts:
+                if missing_ok:return {'plugin_id':owner,'stopped':True}
+                raise ServiceError('UNKNOWN_PLUGIN','Development mount is unavailable')
+            if expected_peer is not None and self.mounts[owner]['peer'] is not expected_peer:
+                raise ServiceError('RESOURCE_OWNER', 'Development mount ownership changed')
             runtime.check_cleanup({owner},dependencies=True)
             affected=runtime.dependents(owner)
             runtime.stop_plugins({owner})
@@ -197,22 +375,42 @@ class DevelopmentServer:
         return config
 
     def log(self, event):
-        row=self.mounts.get(event.get('plugin_id'))
-        if row:
-            try:row['peer'].notify('log',json.loads(diagnostics.redact(json.dumps(event,ensure_ascii=False))))
-            except OSError:pass
+        with self.log_lock:
+            row=self.mounts.get(event.get('plugin_id'))
+            if row:
+                peer = row['peer']
+                seq = self.sequences.get(peer, 0) + 1
+                self.sequences[peer] = seq
+                generation = event.get('generation')
+                if type(generation) is not int or generation <= 0:
+                    scope = self.host.registry.runtime.scopes.get(event['plugin_id'])
+                    generation = scope.generation if scope else None
+                payload = {**event, 'seq':seq, 'generation':generation}
+                try:peer.notify('log',json.loads(diagnostics.redact(json.dumps(payload,ensure_ascii=False))))
+                except OSError:pass
 
     def close(self):
-        failures=[]
-        for owner in list(self.mounts):
-            try:self.unmount(owner,prepare=False)
-            except Exception as error:failures.append(error)
         self.closed.set()
         self.listener.close()
+        if self.thread.is_alive():
+            self.thread.join()
+        failures=[]
+        # Drain any commit that passed its admission check before revocation.
+        with self.host.registry.runtime.lifecycle_lock, self.lock:
+            owners = list(self.mounts)
+        for owner in owners:
+            try:self.unmount(owner,prepare=False,missing_ok=True)
+            except Exception as error:failures.append(error)
+        with self.lock:
+            peers, pending = list(self.peers), list(self.pending)
+        for peer in peers:
+            peer.close()
+        for connection in pending:
+            try:
+                connection.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+            connection.close()
         self.release_logs()
-        for peer in list(self.peers):peer.close()
-        self.thread.join(timeout=1)
-        try:
-            if json.loads(self.path.read_text('utf-8')).get('token')==self.token:self.path.unlink()
-        except FileNotFoundError:pass
+        remove_owned_descriptor(self.path, self.instance_id, pid=os.getpid())
         if failures:raise ExceptionGroup('Development plugins could not stop',failures)

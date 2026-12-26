@@ -128,6 +128,11 @@ export default function Workbench({
   const [characterFilters, setCharacterFilters] = useState(initialCharacterFilters);
   const {
     saveError,
+    focusTranslation,
+    changeTranslation,
+    startComposition,
+    endComposition,
+    blurTranslation,
     saveTimer,
     composing,
     retranslationPreview,
@@ -202,8 +207,10 @@ export default function Workbench({
       view.selected &&
       view.draft !== view.selected.translation &&
       !composing.current
-    )
+    ) {
+      clearTimeout(saveTimer.current);
       saveTimer.current = setTimeout(() => void flushTranslation(), 600);
+    }
     return () => clearTimeout(saveTimer.current);
   }, [hydrated, view.selected, view.draft, flushTranslation]);
   useEffect(
@@ -413,7 +420,9 @@ export default function Workbench({
       return true;
     }
     const selected =
-      currentView.current.selected?.id === entry.id
+      currentView.current.selected?.id === entry.id &&
+      currentView.current.selected.game_id === entry.game_id &&
+      currentView.current.selected.target_lang === entry.target_lang
         ? currentView.current.selected
         : entry;
     const locatedTab = entry.entry_type === "interface" ? "interface" : "translation";
@@ -1100,20 +1109,11 @@ export default function Workbench({
                           : view.draft
                       }
                       disabled={busy}
-                      onChange={(e) => update({ draft: e.target.value })}
-                      onBlur={() => void flushTranslation()}
-                      onCompositionStart={() => {
-                        composing.current = true;
-                        clearTimeout(saveTimer.current);
-                      }}
-                      onCompositionEnd={(e) => {
-                        composing.current = false;
-                        update({ draft: e.currentTarget.value });
-                        saveTimer.current = setTimeout(
-                          () => void flushTranslation(),
-                          600,
-                        );
-                      }}
+                      onFocus={focusTranslation}
+                      onChange={(e) => changeTranslation(e.target.value)}
+                      onBlur={() => void blurTranslation()}
+                      onCompositionStart={startComposition}
+                      onCompositionEnd={(e) => endComposition(e.currentTarget.value)}
                     />
                   </div>
                 ) : (

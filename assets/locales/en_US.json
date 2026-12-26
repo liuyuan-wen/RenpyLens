@@ -1761,6 +1761,7 @@
   "rate.daily_tokens_cache": "Cached translations are still available.",
   "rate.daily_tokens_limit": "The daily allowance is {limit} tokens.",
   "rate.daily_quota_upgrade": "Upgrade to Standard",
+  "rate.daily_quota_gift_note": "Upgrade to remove daily free limits; Patreon also supports one-time gift purchases without auto-renewal.",
   "rate.daily_quota_own_api": "Set up your own API",
   "rate.daily_quota_retry": "Retry once",
   "cleanup.running": "Cleaning up…",
@@ -1777,5 +1778,15 @@
   "cleanup.unconfirmed": "Connection lost. Checking the cleanup result…",
   "cleanup.stop_after_current": "Stop after the current item",
   "cleanup.stopped": "Stopped. Completed {current}/{total} items",
-  "cleanup.unknown": "The cleanup result could not be confirmed. Check before retrying."
+  "cleanup.unknown": "The cleanup result could not be confirmed. Check before retrying.",
+  "settings.group.external_ai": "External AI access",
+  "settings.agent_access_enabled": "Enable external AI access",
+  "settings.agent_access_enabled_hint": "Allow local AI tools to read game status, current dialogue, recent story and play statistics.",
+  "settings.agent_control_enabled": "Allow game controls and translation edits",
+  "settings.agent_control_enabled_hint": "Allow AI to select, launch and connect to games, change the target language and display mode, and edit machine translations in the workbench. Human translations are protected. Game components must still be installed manually.",
+  "settings.group.local_development": "Local development tools",
+  "settings.plugin_development_enabled": "Enable local plugin development service",
+  "settings.plugin_development_enabled_hint": "Allow local development tools to mount and run plugin code.",
+  "settings.allow_local_plugin_install": "Allow local development tools to install and enable plugins",
+  "settings.allow_local_plugin_install_hint": "Allow permanent plugin installation in the current profile."
 }

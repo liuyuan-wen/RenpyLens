@@ -5,7 +5,7 @@ import sqlite3
 import threading
 import json
 import time
-from cache import TranslationCache, normalize_speaker_name, TEXT_FIELDS
+from cache import matches_translation_policy, TranslationCache, normalize_speaker_name, TEXT_FIELDS
 from core import logging as journal
 from core.dialogue_identity import rpgmaker_reuse_slot
 from core.interface_names import InterfaceNames, entity_evidence, interface_usage, project_interface_name, usable_name_text
@@ -16,6 +16,25 @@ from config import DEFAULT_CONFIG
 from renpylens_sdk.contracts import EditConflictError, ServiceError, call_cancelled, check_cancelled
 
 FIELDS = TEXT_FIELDS
+
+
+class BatchConflictError(EditConflictError):
+    def __init__(self, conflicts):
+        super().__init__('The batch cannot be committed')
+        self.conflicts = conflicts
+
+
+def machine_conflict(current, quality, *, shared, replace_machine, replace_manual=False, policy=None):
+    if not quality.valid:
+        return 'INVALID_TRANSLATION'
+    if shared:
+        return 'SHARED_NAME_PROTECTED'
+    if current and not replace_manual:
+        if current['is_manual']:
+            return 'MANUAL_PROTECTED'
+        if current['translation'] and not replace_machine and matches_translation_policy(current, policy):
+            return 'VERSION_CONFLICT'
+    return None
 
 
 class TextRepository(TranslationCache):
@@ -265,13 +284,67 @@ class TextRepository(TranslationCache):
             exact_ids=len(missing), fingerprints=len(fingerprints),
             reused_rows=sum(map(len,reusable.values())))
 
+    def _machine_current(self, item, identity):
+        if item.get('id'):
+            published = self._mem_entries.published.get(identity)
+            current = self._with_pending_entry(identity, self._entry_by_id(identity))
+            if published is not None and self._mem_entries.published.get(identity) is not published:
+                # A sibling may have committed its queued observation
+                # between our hot read and the pending-write lookup.
+                current = self._with_pending_entry(identity, self._entry_by_id(identity))
+        else:
+            current=self.get_entry(identity)
+        return current
+
+    def _validate_machine_batch(self, items, expected_versions, create_missing, replace_machine, replace_manual):
+        checked = {}
+        conflicts = []
+        for item in items:
+            identity = item.get('id') or item['source']
+            key = (self.game_id, self.target_lang, identity)
+            observed = item.get('_observation_version')
+            current = self._machine_current(item, identity)
+            expected = (expected_versions or {}).get(identity, item.get('version'))
+            creating = (not current and create_missing and item.get('id') and expected is None
+                        and (key not in self._deleted or observed is not None))
+            source = current['source'] if current else item.get('source', '').strip()
+            quality = validate_translation(source, item.get('translation', ''))
+            if identity in checked:
+                code = 'INVALID_ARGUMENT'
+            elif (observed is not None and observed <= self._deleted_versions.get(key, -1)
+                  or not current and not creating
+                  or replace_manual and expected is None
+                  or current and (expected is not None or identity in (expected_versions or {}))
+                  and str(current['_write_version']) != str(expected)):
+                code = 'VERSION_CONFLICT'
+            elif not source:
+                code = 'INVALID_TRANSLATION'
+            elif creating and (self.get_entry(identity) or {}).get('is_manual'):
+                code = 'MANUAL_PROTECTED'
+            else:
+                code = machine_conflict(current, quality, shared=current and self._current_interface_name(current),
+                    replace_machine=replace_machine, replace_manual=replace_manual, policy=getattr(self, 'name_policy', None))
+            if code:
+                conflicts.append({'id': identity, 'code': code})
+            checked[identity] = (current, source, quality, creating)
+        if conflicts:
+            raise BatchConflictError(conflicts)
+        return checked
+
     def commit_machine(self, items, *, scope, replace_machine=False, replace_manual=False,
                        expected_versions=None, strict_versions=False, preserve_metadata=False, valid=lambda: True,
-                       create_missing=False, on_progress=None, _background=False):
+                       create_missing=False, on_progress=None, _background=False, require_all=False):
         with self.locked():
-            if scope != self.scope_token() or not valid():
+            if require_all:
+                items = list(items)
+                if scope != self.scope_token() or not valid():
+                    raise BatchConflictError([{'id': item.get('id') or item['source'], 'code': 'STALE_SCOPE'}
+                                              for item in items])
+                checked = self._validate_machine_batch(items, expected_versions, create_missing,
+                                                       replace_machine, replace_manual)
+            elif scope != self.scope_token() or not valid():
                 raise EditConflictError('The text scope has changed')
-            if strict_versions:
+            if strict_versions and not require_all:
                 for identity, expected in (expected_versions or {}).items():
                     if self.entry_version(identity) != (None if expected is None else str(expected)):
                         raise EditConflictError('This entry has changed; reload before saving')
@@ -280,57 +353,52 @@ class TextRepository(TranslationCache):
             for item in items:
                 identity=item.get('id') or item['source']
                 key = (self.game_id, self.target_lang, identity)
-                observed = item.get('_observation_version')
-                if observed is not None and observed <= self._deleted_versions.get(key,-1):
-                    continue
-                if item.get('id'):
-                    published = self._mem_entries.published.get(identity)
-                    current = self._with_pending_entry(identity, self._entry_by_id(identity))
-                    if published is not None and self._mem_entries.published.get(identity) is not published:
-                        # A sibling may have committed its queued observation
-                        # between our hot read and the pending-write lookup.
-                        current = self._with_pending_entry(identity, self._entry_by_id(identity))
+                if require_all:
+                    current, source, quality, creating = checked[identity]
                 else:
-                    current=self.get_entry(identity)
-                source=current['source'] if current else item['source'].strip()
-                quality=validate_translation(source,item.get('translation',''))
-                if not source or not quality.valid:continue
-                # Captured tasks can only update the registered record and version.
-                expected=(expected_versions or {}).get(identity)
-                creating = (create_missing and item.get('id') and expected_versions is not None
-                    and identity in expected_versions and expected is None and current is None
-                    and (key not in self._deleted or observed is not None))
-                if creating:
-                    # The legacy manual API accepts either an ID or source.
-                    # An edit arriving before registration can therefore be
-                    # stored under this ID as its source; retain its priority.
-                    manual = self.get_entry(identity)
-                    if manual and manual['is_manual']:
+                    observed = item.get('_observation_version')
+                    if observed is not None and observed <= self._deleted_versions.get(key,-1):
                         continue
-                if replace_manual and expected is None:
-                    raise EditConflictError('Explicit retranslation requires the selected entry version')
-                if expected_versions is not None and identity in expected_versions:
-                    if not creating and (current is None or str(current['_write_version'])!=str(expected)):
-                        if replace_manual:
-                            raise EditConflictError('This entry has changed; reload before saving')
+                    current = self._machine_current(item, identity)
+                    source=current['source'] if current else item['source'].strip()
+                    quality=validate_translation(source,item.get('translation',''))
+                    if not source or not quality.valid:continue
+                    # Captured tasks can only update the registered record and version.
+                    expected=(expected_versions or {}).get(identity)
+                    creating = (create_missing and item.get('id') and expected_versions is not None
+                        and identity in expected_versions and expected is None and current is None
+                        and (key not in self._deleted or observed is not None))
+                    if creating:
+                        # The legacy manual API accepts either an ID or source.
+                        # An edit arriving before registration can therefore be
+                        # stored under this ID as its source; retain its priority.
+                        manual = self.get_entry(identity)
+                        if manual and manual['is_manual']:
+                            continue
+                    if replace_manual and expected is None:
+                        raise EditConflictError('Explicit retranslation requires the selected entry version')
+                    if expected_versions is not None and identity in expected_versions:
+                        if not creating and (current is None or str(current['_write_version'])!=str(expected)):
+                            if replace_manual:
+                                raise EditConflictError('This entry has changed; reload before saving')
+                            continue
+                    if item.get('id') and current is None and not creating:
                         continue
-                if item.get('id') and current is None and not creating:
-                    continue
-                if not _background and current and (name := self._current_interface_name(current)):
-                    if replace_manual and item.get('expected_name_revision') is None:
-                        raise EditConflictError('Retranslating a shared name requires its revision')
-                    if (item.get('expected_name_revision') == name['revision'] and not name['is_manual']
-                            and (replace_machine or not name['translation'])):
-                        try:
-                            saved = self._save_interface_spelling(current, quality.text, name['revision'], True)
-                        except EditConflictError:
-                            if strict_versions or replace_manual:
-                                raise
-                        else:
-                            shared_names[identity] = saved['translation']
-                    continue
-                if current and current['is_manual'] and not replace_manual:continue
-                if current and current['translation'] and self.translation_matches_policy(current) and not replace_machine and not replace_manual:continue
+                    if not _background and current and (name := self._current_interface_name(current)):
+                        if replace_manual and item.get('expected_name_revision') is None:
+                            raise EditConflictError('Retranslating a shared name requires its revision')
+                        if (item.get('expected_name_revision') == name['revision'] and not name['is_manual']
+                                and (replace_machine or not name['translation'])):
+                            try:
+                                saved = self._save_interface_spelling(current, quality.text, name['revision'], True)
+                            except EditConflictError:
+                                if strict_versions or replace_manual:
+                                    raise
+                            else:
+                                shared_names[identity] = saved['translation']
+                        continue
+                    if current and current['is_manual'] and not replace_manual:continue
+                    if current and current['translation'] and self.translation_matches_policy(current) and not replace_machine and not replace_manual:continue
                 row=current or self._build_entry(source,entry_type=item.get('entry_type','dialogue'),
                     speaker=item.get('speaker',''),character_id=item.get('character_id',''),
                     **{key:value for key,value in item.items() if key not in
@@ -356,7 +424,7 @@ class TextRepository(TranslationCache):
                     row.pop('speaker_translation', None)
                 row['version']=str(row['_write_version'])
                 rows.append(row)
-            if _background:
+            if _background and not require_all:
                 accepted = {}
                 try:
                     for row in rows:
@@ -371,11 +439,28 @@ class TextRepository(TranslationCache):
             # versions and SQL write have succeeded. Publish before the durable
             # commit; the ordinary method result still waits and reports errors.
             persist_options = {'raise_errors':True}
-            if on_progress:
-                persist_options['on_accepted'] = lambda accepted:on_progress(
-                    {'accepted':{**shared_names, **{row['id']:row['translation'] for row in rows if row['id'] in accepted}}})
+            if require_all or on_progress:
+                # The acceptance hook runs inside the SQLite transaction, before COMMIT.
+                accepted_any = False
+
+                def check_accepted(accepted):
+                    nonlocal accepted_any
+                    accepted_any = True
+                    if require_all:
+                        missing = [{'id': row['id'], 'code': 'VERSION_CONFLICT'}
+                                   for row in rows if row['id'] not in accepted]
+                        if missing:
+                            raise BatchConflictError(missing)
+                    if on_progress:
+                        on_progress({'accepted': {**shared_names, **{row['id']: row['translation']
+                                                                   for row in rows if row['id'] in accepted}}})
+
+                persist_options['on_accepted'] = check_accepted
             if rows:
-                self._persist_entries(rows,**persist_options)
+                self._persist_entries(rows, **persist_options)
+                # The writer skips the hook when SQLite accepted no rows.
+                if require_all and not accepted_any:
+                    raise BatchConflictError([{'id': row['id'], 'code': 'VERSION_CONFLICT'} for row in rows])
             elif shared_names and on_progress:
                 on_progress({'accepted': shared_names})
             self._mem_entries.update({row['id']:row for row in rows})

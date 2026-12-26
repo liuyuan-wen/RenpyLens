@@ -1761,6 +1761,7 @@
   "rate.daily_tokens_cache": "已缓存的译文仍可查看。",
   "rate.daily_tokens_limit": "每日额度为 {limit} Token。",
   "rate.daily_quota_upgrade": "升级到标准版",
+  "rate.daily_quota_gift_note": "升级后可解除每日免费额度与频率限制；Patreon 也支持一次性赠送购买，无需自动续费。",
   "rate.daily_quota_own_api": "配置自带 API",
   "rate.daily_quota_retry": "重试一次",
   "cleanup.running": "正在清理…",
@@ -1777,5 +1778,15 @@
   "cleanup.unconfirmed": "连接已断开，正在确认清理结果…",
   "cleanup.stop_after_current": "完成当前项后停止",
   "cleanup.stopped": "已停止，完成 {current}/{total} 项",
-  "cleanup.unknown": "无法确认清理结果，请检查后重试。"
+  "cleanup.unknown": "无法确认清理结果，请检查后重试。",
+  "settings.group.external_ai": "外部 AI 访问",
+  "settings.agent_access_enabled": "启用外部 AI 访问",
+  "settings.agent_access_enabled_hint": "允许本机 AI 工具读取游戏状态、当前对白、近期剧情和游玩统计。",
+  "settings.agent_control_enabled": "允许操作游戏和修改译文",
+  "settings.agent_control_enabled_hint": "允许 AI 选择、启动和连接游戏，更改目标语言和显示模式，并修改工作台中的非人工译文。游戏组件仍需手动安装。",
+  "settings.group.local_development": "本地开发工具",
+  "settings.plugin_development_enabled": "启用本地插件开发服务",
+  "settings.plugin_development_enabled_hint": "允许本机开发工具挂载并运行插件代码。",
+  "settings.allow_local_plugin_install": "允许本地开发工具安装和启用插件",
+  "settings.allow_local_plugin_install_hint": "允许将插件永久安装到当前配置。"
 }

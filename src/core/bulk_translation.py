@@ -12,6 +12,7 @@ from request_policy import (
     AdmissionState, RequestQuota, RequestOptions, admission_relevant, recovery_reasoning, request_preempted, translation_error_kind,
 )
 from renpylens_sdk.translation_types import BatchRequest, BatchResult
+from translation_batch import MAX_BATCH_SOURCE_CHARS
 from translation_errors import describe_translation_error
 
 
@@ -152,6 +153,7 @@ class BulkTranslation:
         self.task.stage("recovery" if recovery else "translate")
         self._progress(0, total, recovery)
         rows = iter(rows)
+        carry = None
         pending, exhausted, done_count = {}, False, 0
         daily_error = None
         concurrency = max(1, min(4, int(self.config.get("bulk_translate_concurrency", 2))))
@@ -160,9 +162,11 @@ class BulkTranslation:
             self.check()
             while not exhausted and daily_error is None and len(pending) < concurrency:
                 batch = []
+                source_chars = 0
                 while len(batch) < size:
                     self.check()
-                    row = next(rows, None)
+                    row = carry if carry is not None else next(rows, None)
+                    carry = None
                     if row is None:
                         exhausted = True
                         break
@@ -171,6 +175,11 @@ class BulkTranslation:
                         self.failures.discard(self.scope, row.get("id") or row["source"])
                         done_count += 1
                     else:
+                        length = len(row["source"])
+                        if batch and source_chars + length > MAX_BATCH_SOURCE_CHARS:
+                            carry = row
+                            break
+                        source_chars += length
                         if row.get('entry_type') == 'interface' and row.get('id'):
                             selected = self.repository.lookup(self.scope['game_id'], self.scope['target_lang'],
                                                               id=row['id'], for_edit=True)

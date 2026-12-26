@@ -1,11 +1,11 @@
 """Host integration for the independently enabled official feature policy."""
 from copy import deepcopy
-import os
+import math
 import threading
 import time
 from renpylens_sdk.contracts import ServiceError
 from renpylens_sdk.feature_access import feature_cleanup
-from plugin_runtime.feature_packages import FEATURE_OWNERS
+from plugin_runtime.feature_packages import BUILTIN_CHANNEL_ID, FEATURE_OWNERS
 
 
 _CREDENTIAL_FIELDS = (
@@ -24,10 +24,6 @@ def install(runtime, config, configuration=None):
     renewal = None
     revision = 0
 
-    def legacy():
-        return ('membership.features' not in runtime.selected
-                and os.getenv('RENPYLENS_FEATURE_POLICY', '') != 'features_v1')
-
     def identity():
         provider = runtime.selected.get('membership.features')
         scope = runtime.scopes.get(provider)
@@ -36,12 +32,27 @@ def install(runtime, config, configuration=None):
                 *(config.get(key) for key in _CREDENTIAL_FIELDS))
 
     def read_policy(values):
+        provider = runtime.selected.get('membership.features')
+        # The official channel owns policy trust, including explicit offline policy.
+        if provider != BUILTIN_CHANNEL_ID or runtime.states.get(provider) != 'ready':
+            raise ServiceError('FEATURE_UNAVAILABLE', 'Feature verification is unavailable')
         policy = runtime.call('kernel.gateway', 'membership.features', 'status', {})
-        if not policy['enforced']:
-            if os.getenv('RENPYLENS_FEATURE_POLICY', '') == 'features_v1':
-                raise ServiceError('FEATURE_UNAVAILABLE', 'The native feature policy is not enabled')
+        if not isinstance(policy, dict) or type(policy.get('enforced')) is not bool:
+            raise ServiceError('FEATURE_UNAVAILABLE', 'Invalid feature policy status')
+        if policy['enforced'] is False:
             return None
-        return runtime.call('kernel.gateway', 'membership.features', 'check', {'config':values})
+        result = runtime.call('kernel.gateway', 'membership.features', 'check', {'config':values})
+        if (not isinstance(result, dict) or result.get('enforced') is not True
+                or not isinstance(result.get('features'), (list, tuple))
+                or not all(isinstance(feature, str) for feature in result['features'])
+                or not isinstance(result.get('plan'), str)
+                or not isinstance(result.get('required_plans'), dict)
+                or not all(isinstance(key, str) and isinstance(value, str)
+                           for key, value in result['required_plans'].items())
+                or type(result.get('valid_for')) not in (int, float)
+                or not math.isfinite(result['valid_for']) or result['valid_for'] <= 0):
+            raise ServiceError('FEATURE_UNAVAILABLE', 'Invalid feature policy response')
+        return result
 
     def require_feature(service, result):
         if result is _UNAVAILABLE:
@@ -51,11 +62,9 @@ def install(runtime, config, configuration=None):
                                {'service':service, 'plan':result['plan'], 'required_tier':result['required_plans'].get(service, '')})
 
     def check_feature(service):
-        if legacy():
-            return  # Unchanged legacy artifacts have no feature-policy service.
         nonlocal revision
         with access_lock:
-            request_revision = revision
+            request_identity = deepcopy(identity())
             requested = cached_identity
         started = time.monotonic()
         try:
@@ -64,8 +73,10 @@ def install(runtime, config, configuration=None):
             if error.code == 'CANCELLED':
                 raise
             result = _UNAVAILABLE
+        except Exception:
+            result = _UNAVAILABLE
         with access_lock:
-            if request_revision != revision:
+            if request_identity != identity():
                 raise ServiceError('CANCELLED', 'Feature identity changed during verification')
         if requested is not None and (result is _UNAVAILABLE or
                 result is not None and service not in result['features']):
@@ -98,16 +109,14 @@ def install(runtime, config, configuration=None):
             return
         # Cleanup, cancellation and restoration must never require a subscription.
         if method == 'access':
-            if not legacy():
-                require_local_feature(service)
+            require_local_feature(service)
         elif not feature_cleanup(service, method, params):
             check_feature(service)
 
     def authorize_plugin_enable(owner):
         for service, feature_owner in FEATURE_OWNERS.items():
             if owner == feature_owner:
-                if not legacy():
-                    require_local_feature(service)
+                require_local_feature(service)
                 return
 
     def local_policy():
@@ -145,8 +154,8 @@ def install(runtime, config, configuration=None):
             valid_until = float('inf') if response is None else started + response.get('valid_for', 0)
             if time.monotonic() < valid_until:
                 result = response
-        except ServiceError:
-            pass  # The worker logs the verification error; the snapshot fails closed.
+        except Exception:
+            pass  # Missing methods, worker failures and invalid responses fail closed.
         with access_lock:
             checking = False
             if closed:
@@ -166,10 +175,10 @@ def install(runtime, config, configuration=None):
                 'state':runtime.states[owner], 'error':runtime.errors.get(owner, '')})
 
     def refresh():
-        if legacy() or runtime.states.get('kernel.gateway') != 'ready':
+        if runtime.states.get('kernel.gateway') != 'ready':
             return
         provider = runtime.selected.get('membership.features')
-        if provider and runtime.states.get(provider) == 'starting':
+        if provider != BUILTIN_CHANNEL_ID or runtime.states.get(provider) != 'ready':
             return
         nonlocal checking
         with access_lock:
@@ -182,8 +191,6 @@ def install(runtime, config, configuration=None):
                          name='feature-verification').start()
 
     def access():
-        if legacy():
-            return {}
         refresh()
         policy = local_policy()
         result = {}

@@ -59,13 +59,18 @@ PREVIOUS_DEFAULT_BATCH_PROMPT = (
 )
 
 DEFAULT_CONFIG = {
+    "plugin_development_enabled": False,
+    "allow_local_plugin_install": False,
+    "agent_access_enabled": False,
+    "agent_control_enabled": False,
+    "agent_control_consent_version": 0,
     "entity_protocol": "source-v1",
     "plugin_service_bindings": {},
     "plugin_pending_bindings": None,
     "plugin_binding_error": "",
     "ocr": copy.deepcopy(DEFAULT_OCR),
     "font_adaptation": copy.deepcopy(DEFAULT_FONT_ADAPTATION),
-    "version": "v2.1.0",
+    "version": "v2.1.1",
     "ui_language": "auto",
     "ui_theme": "dark",
     "window_pinned": False,
@@ -228,6 +233,15 @@ def normalize_config(values):
     """Normalize loaded values once, before any configuration consumer starts."""
     from provider_registry import is_model_permission_marker
     values = copy.deepcopy(values)
+    values["plugin_development_enabled"] = values.get("plugin_development_enabled") is True
+    values["allow_local_plugin_install"] = (
+        values["plugin_development_enabled"] and values.get("allow_local_plugin_install") is True)
+    values["agent_access_enabled"] = values.get("agent_access_enabled") is True
+    values["agent_control_enabled"] = (
+        values["agent_access_enabled"] and values.get("agent_control_enabled") is True
+        and values.get("agent_control_consent_version") == 2)
+    if not values["agent_control_enabled"]:
+        values["agent_control_consent_version"] = 0
     if values.get('target_lang') == '':
         values['target_lang'] = DEFAULT_CONFIG['target_lang']
     if values.get('batch_prompt') == PREVIOUS_DEFAULT_BATCH_PROMPT:

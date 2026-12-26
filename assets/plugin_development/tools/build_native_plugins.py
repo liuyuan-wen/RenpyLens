@@ -98,10 +98,10 @@ def build(source, output, *, tools=None, work=None, compiler_tools=None):
     system = {'win32': 'windows', 'darwin': 'macos'}.get(sys.platform, sys.platform)
     metadata['platforms'] = [system+'-'+machine]
     metadata['runtime'] = {'kind': 'python', 'python_abi': f'cp{sys.version_info.major}{sys.version_info.minor}'}
-    manifest = {'plugin_id': metadata['id'], 'python': platform.python_version(),
-                'platform': metadata['platforms'][0], 'cython': Cython.__version__,
-                'binary_sha256': hashlib.sha256(shipped.read_bytes()).hexdigest(), 'binary': shipped.name,
-                **fingerprint}
+    manifest = {'plugin_id': metadata['id'], 'platform': metadata['platforms'][0],
+                'binary': shipped.name,
+                'binary_sha256': hashlib.sha256(shipped.read_bytes()).hexdigest(),
+                'source_sha256': fingerprint['source_sha256']}
     (output/'plugin.json').write_text(json.dumps(metadata, ensure_ascii=False, indent=2)+'\n', encoding='utf-8')
     (output/'build-info.json').write_text(json.dumps(manifest, indent=2)+'\n', encoding='utf-8')
     return manifest

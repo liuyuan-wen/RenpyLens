@@ -13,6 +13,8 @@ import re
 from pathlib import Path
 from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
+from dataclasses import dataclass
+from typing import Literal
 import hashlib
 import struct
 import subprocess
@@ -690,11 +692,24 @@ def inject_hook(exe_path: str, hook_rpy_path: str, socket_port: int, *, install_
         return False, f'Failed to install Hook: {exc}'
 
 
+@dataclass(frozen=True)
+class HookRemovalResult:
+    outcome: Literal['removed', 'retained', 'failed']
+    message: str
+
+    def as_tuple(self) -> tuple[bool, str]:
+        return self.outcome == 'removed', self.message
+
+
 def remove_hook(exe_path: str, *, install_dir: str | None = None) -> tuple[bool, str]:
-    directory = install_dir or find_game_dir(exe_path)
-    if not directory:
-        return False, 'game/ directory not found'
+    return remove_hook_result(exe_path, install_dir=install_dir).as_tuple()
+
+
+def remove_hook_result(exe_path: str, *, install_dir: str | None = None) -> HookRemovalResult:
     try:
+        directory = install_dir or find_game_dir(exe_path)
+        if not directory:
+            return HookRemovalResult('failed', 'game/ directory not found')
         from i18n import resource_path
         with _game_transaction(directory, 'remove RenPy hook') as tx:
             manifest = _hook_manifest(tx)
@@ -769,11 +784,12 @@ def remove_hook(exe_path: str, *, install_dir: str | None = None) -> tuple[bool,
                 blocked.append(archive)
             if blocked:
                 from i18n import tr
-                return False, tr('dialog.hook_uninstall_incomplete', files=', '.join(
+                message = tr('dialog.hook_uninstall_incomplete', files=', '.join(
                     p.relative_to(tx.root).as_posix() for p in dict.fromkeys(blocked)))
-            return True, message
+                return HookRemovalResult('retained', message)
+            return HookRemovalResult('removed', message)
     except Exception as exc:
-        return False, f'Failed to remove Hook: {exc}'
+        return HookRemovalResult('failed', f'Failed to remove Hook: {exc}')
 
 
 def launch_game(

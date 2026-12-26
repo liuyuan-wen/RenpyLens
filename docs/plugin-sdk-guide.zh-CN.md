@@ -10,6 +10,55 @@ RenpyLens 插件可以增加翻译引擎、工作台命令、由宿主渲染的�
 
 可以从[插件开发示例](plugin-examples.zh-CN.md)中选择最接近需求的起点。
 
+## 使用公开开发包自动化开发
+
+Windows 便携版优先使用 `runtime/RenpyLensCLI.exe sdk <command>`。
+也可用 Python 入口 `python -m renpylens_sdk <command>`，省略 `sdk` 前缀。
+日常开发只需公开开发包，无需宿主源码。开发包中的 Skill 位于
+`skills/renpylens-plugin-development/SKILL.md`，文档源文件为
+`docs/skills/renpylens-plugin-development/SKILL.md`。
+`doctor --json` 会报告实际找到的 Skill、文档、示例、解释器和宿主信息。
+
+使用 `dev`、`verify --live` 或 `session` 联调前，请在**设置 → 游戏接入 → 本地开发工具**中
+打开**启用本地插件开发服务**（默认关闭），允许本机工具临时挂载并运行可信插件代码。
+离线检查无需开启服务。可随时关闭服务，开发端口会随之关闭，安装授权也会清除。
+
+```bash
+python -m renpylens_sdk doctor --json
+python -m renpylens_sdk inspect --offline --summary --json
+python -m renpylens_sdk inspect --summary --json
+python -m renpylens_sdk inspect --event session.text --json
+python -m renpylens_sdk inspect library.media.source --json
+python -m renpylens_sdk create my-tool --id author.my-tool --template application --json
+python -m renpylens_sdk check my-tool --json
+python -m renpylens_sdk test my-tool --json
+python -m renpylens_sdk verify my-tool --live --command run --config-dir PROFILE --json
+python -m renpylens_sdk package my-tool output/my-tool.zip --verify --json
+python -m renpylens_sdk install output/my-tool.zip --enable --config-dir PROFILE --json
+python -m renpylens_sdk status author.my-tool --config-dir PROFILE --json
+```
+
+实现前先编写行为测试。生成的测试使用 `PluginTestCase`。
+`renpylens_sdk.scenarios` 提供模拟的 `session.text` 序列，覆盖流式输出、刷新去重、
+不同显示位置出现相同原文、会话切换和语言切换。还要测试取消和清理。
+模拟测试、宿主联调和真实游戏验收须分别验证。`verify --live` 通过同一连接挂载插件、
+获取命令或任务结果、收集有限的诊断信息并清理。逐阶段核对结果。
+后台插件省略 `--command`，仅激活成功无法证明订阅生效。
+
+自动化命令加上 `--json` 后返回 `{ok, command, data, error}`。检查退出码和 `ok`，
+查看错误码、出错阶段及任务终态（`completed`、`failed`、`cancelled`）。
+修复失败后重跑。安装超时可能导致结果不明，重试前先用 `status` 查询。
+如有部分成功或清理失败，应如实报告。交互式开发使用 `dev --watch`，按 `q` 或 Ctrl+C 退出。
+
+如需永久安装到当前配置，用户还须在同一分组打开**允许本地开发工具安装和启用插件**
+（`allow_local_plugin_install`，默认关闭）。不得绕过授权。Python 插件以当前用户的系统权限运行。
+源码、测试和 ZIP 中都不得包含凭据。检查打包警告，保留已验证的压缩包哈希。
+经授权更新时须指定 `--replace-version VERSION`。保留其他插件、草稿和人工译文。
+关闭授权不会停用已安装的插件。用 `status` 区分已安装文件与实际加载的代码，
+核对就绪状态、已加载版本和代次、入口文件哈希及 `matches_installed`。
+经同意重启宿主后再次核对。证据不足或仍需重启时不能判定通过。
+
+
 ## 按需求选择公共扩展入口
 
 先看[生成的 API 参考](plugin-api-reference.zh-CN.md)，或运行 `python -m renpylens_sdk inspect --offline`。在线 `inspect` 还会列出实际提供者与契约版本。默认显示业务能力，`--all` 才展示基础实现替换。

@@ -88,14 +88,32 @@ class PluginManifest:
         return not self.error and (self.id in REQUIRED_PLUGINS or bool(config.get("plugins", {}).get(self.id, {}).get("enabled")))
 
 
+def host_contracts():
+    from renpylens_sdk.services_generated import SERVICES, EVENTS
+    schema = json.loads((Path(__file__).parent/'renpylens_sdk'/'manifest_schema.json').read_text('utf-8'))
+    return dict(schema=schema, services=SERVICES, events=EVENTS)
+
+
+def validate_host_manifest(data):
+    from renpylens_sdk.developer import _validate_manifest
+    _validate_manifest(data, **host_contracts())
+
+
+def package_host_plugin(root, output):
+    from renpylens_sdk.developer import _package_plugin
+    manifest = read_manifest(root)
+    if manifest.error:
+        raise ValueError(manifest.error)
+    return _package_plugin(root, output, **host_contracts())
+
+
 def read_manifest(path):
     manifest = PluginManifest(Path(path), id=Path(path).name, name=Path(path).name)
     try:
         data = json.loads((manifest.path / "plugin.json").read_text(encoding="utf-8-sig"))
         if isinstance(data, dict) and isinstance(data.get('id'), str) and data['id']:
             manifest.id = manifest.declared_id = data['id']
-        from renpylens_sdk.developer import validate_manifest
-        validate_manifest(data)
+        validate_host_manifest(data)
         for key in ('id', 'name', 'version', 'entrypoint', 'description', 'usage',
                     'template', 'locales', 'ui', 'translators', 'commands', 'settings', 'category',
                     'requires_host', 'platforms', 'runtime', 'services', 'events', 'restart_required', 'subscribes', 'game_extensions', 'game_settings_schema', 'native_guests'):

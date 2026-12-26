@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import time
+from threading import RLock
 from core import logging as journal
 from plugin_runtime.bootstrap import HostBindings, create_runtime
 from renpylens_sdk.contracts import ServiceError
@@ -94,12 +95,45 @@ class ApplicationCore:
             self.host.bindings.failed(error)
         self.commands = CommandRouter(self.runtime, self.updates)
         self.development = None
+        self._development_lock = RLock()
+        self._release_development = None
         if not self.startup_error and self.runtime.states.get('kernel.gateway')=='ready':
-            from plugin_runtime.development import DevelopmentServer
-            self.development = DevelopmentServer(self.host)
-            self.host.components['plugin_api'].development = self.development
+            self._release_development = configuration.subscribe(self._reconcile_development)
+            self._reconcile_development()
 
         journal.startup_step('finalize_application' if not self.startup_error else 'startup_recovery', checkpoint)
+
+    def _reconcile_development(self, event=None):
+        key = 'plugin_development_enabled'
+        if event is not None and key not in event['fields']:
+            return
+        with self._development_lock:
+            if self.closing:
+                return
+            # Honor queued revocations even if a newer revision already re-enabled access.
+            enabled = (event['fields'] if event else self.host.configuration.snapshot()['values']).get(key)
+            if enabled is not True:
+                self._stop_development()
+            elif self.host.configuration.snapshot()['values'].get(key) is True:
+                self._start_development()
+
+    def _start_development(self):
+        from plugin_runtime.development import DevelopmentServer
+        if self.development and self.development.closed.is_set():
+            self._stop_development()
+        if self.development is None:
+            server = DevelopmentServer(self.host, autostart=False)
+            self.development = self.host.components['plugin_api'].development = server
+            try:
+                server.start()
+            except BaseException:
+                self._stop_development()
+                raise
+
+    def _stop_development(self):
+        if self.development:
+            self.development.close()
+            self.development = self.host.components['plugin_api'].development = None
 
     def advance_startup(self, *, handoff_complete=False):
         if (not self._startup_stage_callback or self.startup_error
@@ -226,7 +260,10 @@ class ApplicationCore:
         if method == 'plugins.task': return self.host.components['plugin_api'].task(params['plugin_id'],params['task_id'])
         if method == 'plugins.cancel_task': return self.host.components['plugin_api'].task(params['plugin_id'],params['task_id'],True)
         if method == 'plugins.stop_development':
-            self.host.components['plugin_api'].development.unmount(params['plugin_id'])
+            server = self.development
+            if server is None:
+                raise ServiceError('HOST_UNAVAILABLE', 'Local Plugin Development is disabled')
+            server.unmount(params['plugin_id'])
             return self.host.management.list()
         if self.startup_error or self.runtime.states.get('kernel.gateway') != 'ready':
             if method == 'state.get': return self.recovery_state()
@@ -257,7 +294,13 @@ class ApplicationCore:
             if len(errors) == 1: raise errors[0]
             raise ExceptionGroup('Plugin save preparation failed',errors)
         self.closing = True
-        if self.development:self.development.close()
+        if self._release_development:
+            self._release_development()
+        with self._development_lock:
+            try:
+                self._stop_development()
+            except Exception as error:
+                errors.append(error)
         self.host.preserve_hook = preserve_hook
         errors.extend(self.runtime.close())
         self.host.registry.stop()

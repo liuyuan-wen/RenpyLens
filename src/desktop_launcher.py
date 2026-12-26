@@ -178,12 +178,25 @@ def source_dev_config(desktop):
     config = json.loads((desktop / 'src-tauri/tauri.conf.json').read_text(encoding='utf-8'))
     build = config['build']
     url = urlsplit(build['devUrl'])
+    explicit = os.environ.get('RENPYLENS_DEV_FRONTEND_PORT')
+    if explicit is not None:
+        if url.hostname != '127.0.0.1':
+            raise ValueError('RENPYLENS_DEV_FRONTEND_PORT requires a 127.0.0.1 devUrl')
+        if not (isinstance(explicit, str) and explicit.isascii() and explicit.isdecimal()
+                and 1024 <= int(explicit) <= 65535):
+            raise ValueError('RENPYLENS_DEV_FRONTEND_PORT must be an integer from 1024 to 65535')
+        port = int(explicit)
+    else:
+        port = url.port
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
         try:
-            probe.bind((url.hostname, url.port))
+            probe.bind((url.hostname, port))
             probe.listen()
-            port = url.port
         except OSError as error:
+            if explicit is not None:
+                raise OSError(
+                    f'RENPYLENS_DEV_FRONTEND_PORT: 127.0.0.1:{port} unavailable: {error}'
+                ) from error
             if error.errno not in (errno.EACCES, errno.EADDRINUSE):
                 raise
             # Ask the OS for an available port, including on Windows where a

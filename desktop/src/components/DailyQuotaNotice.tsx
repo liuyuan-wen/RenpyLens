@@ -13,6 +13,7 @@ export function DailyQuotaNotice({state,compact=false,children}: {
     {!compact && <>
       {state.current_limit!=null && <span>{t("rate.daily_tokens_limit",{limit:state.current_limit})}</span>}
       <span>{t("rate.daily_tokens_cache")}</span>
+      <span>{t("rate.daily_quota_gift_note")}</span>
     </>}
     {children}
   </div>;

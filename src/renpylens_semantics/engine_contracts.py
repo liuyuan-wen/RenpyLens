@@ -5,7 +5,7 @@ import collections
 import types
 import inspect
 
-from .expressions import parse_expression_ir, source
+from .expressions import parse_expression_ir, source, literal
 from .model import EffectIR, SymbolRef
 from .static_values import constant_value
 from .function_effects import plain_scalar, plain_container, scalar_types
@@ -708,9 +708,10 @@ def native_effect(registry, candidate, call, names, owner, namespace=None, local
             # the displayable later selects its image. Calls, properties and
             # indexed reads need their own deferred evaluation model.
             allowed = (ast.Expression, ast.Name, ast.Load, ast.BoolOp, ast.UnaryOp,
-                ast.BinOp, ast.Compare, ast.Num, ast.Str, getattr(ast, 'Constant', ast.Str),
-                getattr(ast, 'NameConstant', ast.Name),
-                ast.boolop, ast.unaryop, ast.operator, ast.cmpop)
+                ast.BinOp, ast.Compare, ast.boolop, ast.unaryop, ast.operator, ast.cmpop) + tuple(
+                kind for kind in (getattr(ast, 'Num', None), getattr(ast, 'Str', None),
+                                  getattr(ast, 'Constant', None), getattr(ast, 'NameConstant', None))
+                if kind is not None)
             if (any(not isinstance(node, allowed) for node in ast.walk(predicate)) or
                     data_type(registry, predicate, names, namespace, local_types) not in SCALARS):
                 return None
@@ -1067,19 +1068,20 @@ def native_effect(registry, candidate, call, names, owner, namespace=None, local
                             may_read=expr.reads, reason='native-' + name.replace('_', '-'))
         if name == 'call_screen':
             target = call.args[0] if call.args else next((kw.value for kw in call.keywords if kw.arg == '_screen_name'), None)
-            if not isinstance(target, ast.Str):
+            target_name, target_ok = literal(target) if target is not None else (None, False)
+            if not target_ok or not isinstance(target_name, string_types):
                 return None
             from .screen_semantics import screen_call_bindings
-            record = registry.screens.get(target.s)
+            record = registry.screens.get(target_name)
             if record is None:
                 return None
-            invocation = SimpleNamespace(line='call screen ' + target.s, parsed=((), {'name': target.s, 'arguments': SimpleNamespace(arguments=
+            invocation = SimpleNamespace(line='call screen ' + target_name, parsed=((), {'name': target_name, 'arguments': SimpleNamespace(arguments=
                 [(None, source(value)) for value in call.args[1:]] + [(keyword.arg, source(keyword.value)) for keyword in call.keywords
                                                                      if keyword.arg != '_screen_name'])}))
             bindings, error = screen_call_bindings(invocation, record)
             if error:
                 return None
-            effects, unknown = registry.screen_effects(target.s, bindings=bindings,
+            effects, unknown = registry.screen_effects(target_name, bindings=bindings,
                 caller_scope=(tuple(names), owner), argument_types=local_types)
             if unknown or any(effect.kind == 'unknown' or effect.precision == 'unknown' for effect in effects):
                 return None
@@ -1127,7 +1129,8 @@ def native_effect(registry, candidate, call, names, owner, namespace=None, local
         return EffectIR('value', expression=expr, may_read=expr.reads, reason='native-audio-query')
     if module == 'renpy.display.behavior' and native_function(candidate, 'queue_event', (module,)):
         event = call.args[0] if call.args else next((kw.value for kw in call.keywords if kw.arg == 'name'), None)
-        if isinstance(event, ast.Str) and event.s in ('dismiss', 'dismiss_hard_pause'):
+        event_name, event_ok = literal(event) if event is not None else (None, False)
+        if event_ok and isinstance(event_name, string_types) and event_name in ('dismiss', 'dismiss_hard_pause'):
             return EffectIR('presentation', expression=expr, reason='native-dismiss-event')
     if native_pure(registry, candidate):
         # Ren'Py's contract fixes the result for the same arguments outside

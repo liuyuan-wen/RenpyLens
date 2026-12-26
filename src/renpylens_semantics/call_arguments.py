@@ -4,7 +4,7 @@ import copy
 
 from .expressions import source
 from .static_values import constant_value
-from .runtime_compat import string_types
+from .runtime_compat import literal_node, string_types
 
 
 def bind_call(call, parameters, receiver=None):
@@ -35,7 +35,7 @@ def bind_call(call, parameters, receiver=None):
         else:
             return None
     if kwarg:
-        bindings[kwarg] = ast.Dict(keys=[ast.Str(s=item.arg) for item in extras], values=[item.value for item in extras])
+        bindings[kwarg] = ast.Dict(keys=[literal_node(item.arg) for item in extras], values=[item.value for item in extras])
     defaults = set(positional[len(positional) - len(parameters.defaults):])
     defaults.update(name(item) for item, value in zip(getattr(parameters, 'kwonlyargs', ()),
                                                     getattr(parameters, 'kw_defaults', ())) if value is not None)

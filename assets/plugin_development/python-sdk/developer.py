@@ -3,16 +3,22 @@ import ast
 import json
 from pathlib import Path
 import re
-import zipfile
+from copy import deepcopy
 from .contracts import check_service, check_schema, validate
-from .services_generated import SERVICES, EVENTS
+from .authoring_services import SERVICES, EVENTS
+from .authoring import manifest_schema
 from .versions import version_matches
 
 
 def validate_manifest(data):
+    return _validate_manifest(data, schema=manifest_schema(), services=SERVICES, events=EVENTS)
+
+
+def _validate_manifest(data, *, schema, services, events):
+    data = deepcopy(data)
     if isinstance(data,dict) and 'api_version' in data:
         raise ValueError('Legacy plugin manifest: remove api_version and use requires_host for host compatibility. See the bundled Plugin SDK Guide.')
-    spec = json.loads(Path(__file__).with_name('manifest_schema.json').read_text(encoding='utf-8'))
+    spec = schema
     validate(data, spec['$defs']['PluginManifest'], spec['$defs'])
     pattern = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]*$')
     if not pattern.fullmatch(data['id']) or data['id'].startswith(('renpylens.','kernel.')):
@@ -27,14 +33,14 @@ def validate_manifest(data):
         version_matches('1.0.0',constraint)
     for name, contract in data.get('services',{}).get('provides',{}).items():
         if name.startswith('kernel.') or not pattern.fullmatch(name): raise ValueError('Invalid service ID: '+name)
-        if name in SERVICES:
-            if contract and contract != SERVICES[name]: raise ValueError('Use the canonical contract for '+name)
+        if name in services:
+            if contract and contract != services[name]: raise ValueError('Use the canonical contract for '+name)
         else:
             if '.' not in name: raise ValueError('Custom services require a namespace')
             check_service(contract)
     for name, schema in data.get('events',{}).items():
-        if name in EVENTS:
-            if schema and schema != EVENTS[name]: raise ValueError('Use the canonical event contract for '+name)
+        if name in events:
+            if schema and schema != events[name]: raise ValueError('Use the canonical event contract for '+name)
         else:
             if not any(name.startswith(prefix+'.') for prefix in (data['id'],*data.get('services',{}).get('provides',{}))):
                 raise ValueError('Custom events require the plugin or service namespace')
@@ -71,12 +77,6 @@ def validate_manifest(data):
             if data.get('game_settings_schema',{}).get('properties',{}).get(field,{}).get('type') != 'boolean':
                 raise ValueError('Action state requires a boolean game setting: '+field)
     unique(data.get('game_extensions',[]),'game extension')
-    if data.get('native_guests'):
-        from .native_guests import GUEST_CAPABILITIES
-        guest_keys = [(row['service'], row['kind']) for row in data['native_guests']]
-        if len(guest_keys) != len(set(guest_keys)) or any(key not in GUEST_CAPABILITIES or
-                key[0] not in data.get('services', {}).get('provides', {}) for key in guest_keys):
-            raise ValueError('Native guest resources must uniquely belong to a provided feature service')
     windows = {row['id'] for row in ui.get('windows',[])}
     if any(row['window'] not in windows for row in ui.get('home_actions',[])):
         raise ValueError('Unknown home action window')
@@ -95,14 +95,15 @@ def validate_manifest(data):
 
 
 def check_plugin(root):
+    return _check_plugin(root, schema=manifest_schema(), services=SERVICES, events=EVENTS)
+
+
+def _check_plugin(root, *, schema, services, events):
     root = Path(root).resolve()
     data = json.loads((root/'plugin.json').read_text(encoding='utf-8'))
-    validate_manifest(data)
+    _validate_manifest(data, schema=schema, services=services, events=events)
     from .game_extensions import extension_resources
     for extension in data.get('game_extensions',[]):extension_resources(root,extension)
-    if data.get('native_guests'):
-        from .native_guests import guest_resource_roots
-        guest_resource_roots(root, data)
     def resource(relative):
         target=(root/relative).resolve()
         if not target.is_relative_to(root) or not target.is_file(): raise ValueError('Missing or invalid resource: '+relative)
@@ -156,16 +157,36 @@ def create_plugin(root, plugin_id, template, *, service=None):
             source="class Plugin:\n    def activate(self, context):\n        context.provide(context.plugin_id+'.service', {'run':lambda params: {'done':True}})\n"
     elif template=='background':
         manifest['subscribes']=['session.text']
-        source="class Plugin:\n    def activate(self, context):\n        context.session.subscribe_text(lambda text: context.log(text['state']))\n"
+        source = """class Plugin:
+    def activate(self, context):
+        self.processed = []
+        self.seen = set()
+        context.session.subscribe_text(self.on_text)
+
+    def on_text(self, text):
+        key = (text['game_id'], text['session_id'], text['display_id'], text['target_lang'])
+        if text['state'] == 'complete' and key not in self.seen:
+            self.seen.add(key)
+            self.processed.append(text['source'])
+"""
     elif template=='translator':
         manifest['translators']=[{'id':'main','name':'My translator'}]
         source="from renpylens_sdk import TranslationResult\n\nclass Plugin:\n    def translate_batch(self, entries, context):\n        return [TranslationResult(entry.id, entry.source) for entry in entries]\n"
     else:
         manifest['commands']=[{'id':'run','name':'Run','scope':'text' if template=='text' else 'application'}]
         manifest['ui']={'actions':[{'id':'run','name':'Run','placement':'texts' if template=='text' else 'home','command':'run'}]}
-        source="class Plugin:\n    def run(self, command_id, context):\n        context.progress(1, 1, 'Done')\n        return {'done': True}\n"
+        source="class Plugin:\n    def run(self, command_id, context):\n        context.check_cancelled()\n        context.progress(1, 1, 'Done')\n        return {'done': True}\n"
     if template=='web':
         manifest['ui']={**manifest.get('ui',{}),'pages':[{'id':'main','name':'My page','entry':'panel/index.html','capabilities':['commands.run']}]}
+    if template == 'text':
+        manifest['services'] = {'requires': {'workbench': '>=1.0.0'}}
+        source = """class Plugin:
+    def run(self, command_id, context):
+        context.check_cancelled()
+        selected = [entry.source for batch in context.texts.iter_entries('current') for entry in batch]
+        context.progress(len(selected), len(selected), 'Done')
+        return {'texts': selected}
+"""
     validate_manifest(manifest)
     root.mkdir(parents=True)
     (root/'plugin.json').write_text(json.dumps(manifest,ensure_ascii=False,indent=2)+'\n',encoding='utf-8')
@@ -177,20 +198,51 @@ def create_plugin(root, plugin_id, template, *, service=None):
         import shutil
         panel=root/'panel';panel.mkdir()
         shutil.copytree(Path(__file__).with_name('templates')/'web',panel,dirs_exist_ok=True)
-    (root/'test_plugin.py').write_text("import unittest\nfrom renpylens_sdk.testing import PluginTestCase\n\nclass TestPlugin(PluginTestCase):\n    def test_activation(self):\n        context=self.context()\n        self.activate(context)\n",encoding='utf-8')
+    behavior = """        context = self.context()
+        plugin = self.activate(context)
+"""
+    if template in ('application', 'command', 'web'):
+        behavior += """        self.assertEqual(plugin.run('run', context), {'done': True})
+        self.assertEqual(context.progress_updates[-1]['done'], 1)
+        context.signal.set()
+        from renpylens_sdk import PluginCancelled
+        with self.assertRaises(PluginCancelled): plugin.run('run', context)
+"""
+    elif template == 'background':
+        behavior += """        from renpylens_sdk.scenarios import dialogue_stream, dialogue_refresh, repeated_dialogue, session_change, language_change
+        for scenario in (dialogue_stream, dialogue_refresh, repeated_dialogue, session_change, language_change):
+            plugin.seen.clear(); plugin.processed.clear()
+            for payload in scenario(): context.event('session.text', payload)
+            self.assertEqual(len(plugin.processed), 1 if scenario in (dialogue_stream, dialogue_refresh) else 2)
+"""
+    elif template == 'translator':
+        behavior += """        from renpylens_sdk import TextEntry
+        entries = [TextEntry('first', 'Same text'), TextEntry('second', 'Same text')]
+        result = plugin.translate_batch(entries, context)
+        self.assertEqual([(r.id, r.translation) for r in result], [(e.id, e.source) for e in entries])
+        self.assertEqual(plugin.translate_batch([], context), [])
+"""
+    elif template == 'text':
+        behavior = """        context = self.context(metadata={'interactive': True, 'command_context': 'synthetic'})
+        plugin = self.activate(context)
+        for sources in (['Selected text'], []):
+            context.mock_service('workbench', {
+                'command.texts.open': lambda p: {'id': 'snapshot', 'count': len(sources)},
+                'command.texts.read': lambda p: [{'id': str(i), 'source': text, 'translation': '', 'speaker': '', 'entry_type': 'dialogue', 'character_id': '', 'version': '', 'character': {}} for i, text in enumerate(sources)],
+                'command.texts.close': lambda p: None})
+            self.assertEqual(plugin.run('run', context), {'texts': sources})
+"""
+    (root/'test_plugin.py').write_text('import unittest\nfrom renpylens_sdk.testing import PluginTestCase\n\nclass TestPlugin(PluginTestCase):\n    def test_behavior(self):\n'+behavior, encoding='utf-8')
     check_plugin(root)
 
 
-def package_plugin(root, output):
-    root, output = Path(root).resolve(), Path(output).resolve()
-    manifest = check_plugin(root)
-    excluded = {'node_modules','__pycache__','.git','frontend','.venv','venv','.pytest_cache'}
-    files = []
-    for path in root.rglob('*'):
-        relative = path.relative_to(root)
-        if path.is_file() and path.resolve() != output and not excluded.intersection(relative.parts):
-            if not path.resolve().is_relative_to(root): raise ValueError('Plugin resource escapes its directory')
-            files.append((path, str(Path(manifest['id'])/relative)))
-    output.parent.mkdir(parents=True, exist_ok=True)
-    with zipfile.ZipFile(output,'w',zipfile.ZIP_DEFLATED) as archive:
-        for path,name in files: archive.write(path,name)
+def package_plugin(root, output=None, *, dry_run=False, verify=False):
+    from .packaging import package
+    return package(root, output, dry_run=dry_run, verify=verify)
+
+
+def _package_plugin(root, output, *, schema, services, events, verify=False):
+    """Internal adapter: callers own additional native resource validation."""
+    from .packaging import package
+    return package(root, output, verify=verify,
+                   checker=lambda path: _check_plugin(path, schema=schema, services=services, events=events))

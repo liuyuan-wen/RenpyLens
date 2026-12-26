@@ -2,20 +2,14 @@
 
 import ast
 import hashlib
-from .runtime_compat import unparse
+from .runtime_compat import static_attribute, string_literal, string_types, text as text_value, unparse
 import json
 import os
 import re
 import types
 
 from .model import NodeRef, stable_digest
-from .runtime_compat import static_attribute
 from .symbols import parameter_names
-
-try:
-    string_types = (basestring,)
-except NameError:
-    string_types = (str, bytes)
 
 
 def node_kind(node):
@@ -32,13 +26,13 @@ def lookup(renpy, label):
 def _name_path(value):
     if isinstance(value, (tuple, list)) and value:
         return value[0]
-    text = str(value or "")
+    text = text_value(value or "")
     match = re.match(r"^\(?['\"]([^'\"]+)['\"]", text)
     return match.group(1) if match else ""
 
 
 def canonical_path(path, gamedir=""):
-    path = str(path or "").replace("\\", "/")
+    path = text_value(path or "").replace("\\", "/")
     if gamedir and os.path.isabs(path):
         try:
             path = os.path.relpath(path, gamedir).replace("\\", "/")
@@ -651,8 +645,9 @@ def runtime_registered_label_targets(nodes, label_names, registry, limit=4096):
     def labels_in(expression):
         result = set()
         for item in ast.walk(expression):
-            if isinstance(item, ast.Str) and item.s in known_labels:
-                result.add(str(item.s))
+            value = string_literal(item)
+            if value in known_labels:
+                result.add(value)
         if isinstance(expression, (ast.Name, ast.Attribute)):
             value, known = registry.scalar_expression_value(expression, known_labels)
             if known and isinstance(value, string_types) and value in known_labels:
@@ -1002,7 +997,7 @@ def _children(node):
 
 def _content_text(value):
     """Normalize source text without erasing semantically meaningful spaces."""
-    return str(value or "").replace("\r\n", "\n").replace("\r", "\n")
+    return text_value(value or "").replace("\r\n", "\n").replace("\r", "\n")
 
 
 def _content_value(node):
@@ -1109,7 +1104,7 @@ def presentation_statement(renpy, node):
     parsed = parsed_statement(renpy, node)
     if not isinstance(parsed, (tuple, list)) or not parsed:
         return False
-    name = tuple(parsed[0]) if not isinstance(parsed[0], str) else tuple(parsed[0].split())
+    name = tuple(parsed[0]) if not isinstance(parsed[0], string_types) else tuple(parsed[0].split())
     audio = name in (('play',), ('queue',), ('stop',), ('pause',), ('voice',),
                     ('play', 'music'), ('play', 'sound'), ('queue', 'music'), ('queue', 'sound'),
                     ('stop', 'music'), ('stop', 'sound'))
@@ -1242,19 +1237,19 @@ class IdentityIndex(object):
         return self.aliases.get(text)
 
     def edge_id(self, source, target, kind, slot=""):
-        source_ref = self.ref_for(source) if not isinstance(source, str) else None
-        target_ref = self.ref_for(target) if target is not None and not isinstance(target, str) else None
-        source_id = source_ref.structural_id if source_ref else str(source or "")
-        target_id = target_ref.structural_id if target_ref else (str(target or "") if target is not None else "")
+        source_ref = self.ref_for(source) if not isinstance(source, string_types) else None
+        target_ref = self.ref_for(target) if target is not None and not isinstance(target, string_types) else None
+        source_id = source_ref.structural_id if source_ref else text_value(source or "")
+        target_id = target_ref.structural_id if target_ref else (text_value(target or "") if target is not None else "")
         # Callers use both AST integer indexes and serialized string slots;
         # normalize them before hashing so Hook, GraphMachine, and StoryGraph
         # derive the same reference.
-        slot = "" if slot is None else str(slot)
+        slot = "" if slot is None else text_value(slot)
         return stable_digest({"version": 1, "from": source_id, "to": target_id,
                              "kind": kind, "slot": slot}, "E_")
 
 
-def script_manifest(gamedir, source_paths=None):
+def script_manifest(gamedir, source_paths=None, nodes=()):
     """Return source identity; optionally collect physical .rpy paths for reuse."""
     candidates = {}
     excluded_directory_names = set((
@@ -1268,7 +1263,7 @@ def script_manifest(gamedir, source_paths=None):
         ]
         for filename in files:
             lowered = filename.lower()
-            if not lowered.endswith((".rpy", ".rpyc", ".rpa")):
+            if not lowered.endswith((".rpy", ".rpyc", ".rpym", ".rpymc", ".rpa", ".rpi")):
                 continue
             relative = os.path.relpath(os.path.join(root, filename), gamedir).replace("\\", "/")
             path_parts = [part.lower() for part in relative.split("/")]
@@ -1298,7 +1293,18 @@ def script_manifest(gamedir, source_paths=None):
             except (OSError, IOError):
                 continue
     files = sorted(candidates.values(), key=lambda item: (item["path"].lower(), item["path"]))
-    graph_id = stable_digest(files, "G_", 64)
+    identity = files
+    if not files and nodes:
+        statements = []
+        for node in nodes:
+            path = node_source_path(node, gamedir)
+            if path.lower().startswith('renpy/common/') or 'zz_renpylens_' in path.lower():
+                continue
+            statements.append((path, node_kind(node), int(getattr(node, 'linenumber', 0) or 0),
+                               stable_digest(_content_value(node), 'C_', 64)))
+        if statements:
+            identity = {'script_files': [], 'ast_statements': sorted(statements)}
+    graph_id = stable_digest(identity, "G_", 64)
     return {"sha256": graph_id[2:], "script_files": files}, graph_id
 
 
@@ -1359,10 +1365,101 @@ def screen_source_records(renpy, selected_names=None):
     this deliberately uses data attributes only.  It never invokes screen
     functions, Action constructors, or user callables.
     """
-    return _screen_source_records(renpy, selected_names)
+    # Keep clicked aliases and offline control grouping out of the public
+    # live-screen records.
+    return _screen_source_records(renpy, selected_names, clicked_buttons=())
 
 
-def _screen_source_records(renpy, selected_names=None, clicked_buttons=()):
+def _hover_writes(source):
+    """Inspect action sequences only. Arguments of unrelated calls are not actions."""
+    from .static_values import constant_value
+    try:
+        pending = [ast.parse(source, mode='eval').body]
+    except (SyntaxError, TypeError, ValueError):
+        return
+    for call in pending:
+        if isinstance(call, (ast.List, ast.Tuple)):
+            pending.extend(call.elts)
+        elif (isinstance(call, ast.Call) and isinstance(call.func, ast.Name)
+              and call.func.id in ('SetVariable', 'SetScreenVariable', 'SetLocalVariable')
+              and len(call.args) == 2 and not call.keywords):
+            key, known = constant_value(unparse(call.args[0]))
+            value, closed = constant_value(unparse(call.args[1]))
+            if known and isinstance(key, string_types) and closed:
+                yield key, value
+
+
+def _pair_screen_captions(actions, texts, sites, unowned, conditional):
+    """Match within compatible SL branches. Keep all ownership data out of the IR."""
+    from collections import defaultdict
+    from .static_values import constant_value
+    buttons, hovered, groups = defaultdict(list), defaultdict(list), defaultdict(set)
+    cleared = defaultdict(dict)
+    for action in actions:
+        if action['attribute'] == 'unhovered' and 'control_index' in action:
+            cleared[action['control_index']].update(_hover_writes(action['source']))
+    for action in actions:
+        index = action.get('control_index')
+        if index is None:
+            continue
+        active, known = constant_value(action['guard'] or 'True')
+        if known and not active:
+            continue
+        path, branches = sites[id(action)]
+        if action['attribute'] == 'hovered':
+            for key, value in _hover_writes(action['source']):
+                if value or key in cleared[index] and value != cleared[index][key]:
+                    hovered[key].append((index, branches))
+        elif action['attribute'] == 'action':
+            buttons[index].append(action)
+            for group in path:
+                groups[group].add(index)
+
+    def compatible(left, right):
+        return all(right.get(key, value) == value for key, value in left.items())
+
+    matches = defaultdict(list)
+    for entry, path, branches, reads in unowned:
+        owners = set()
+        for key in reads.intersection(hovered):
+            writers = [(i, scope) for i, scope in hovered[key] if compatible(branches, scope)]
+            exact = {i for i, scope in writers if scope == branches}
+            owners.update(exact or {i for i, scope in writers})
+        if not owners:
+            for group in reversed(path):
+                if groups[group]:
+                    owners = groups[group]
+                    break
+            priority = 1
+        else:
+            priority = 0
+        if len(owners) == 1:
+            matches[next(iter(owners))].append((priority, entry, branches))
+
+    used = set()
+    for index, records in buttons.items():
+        for action in records:
+            if action['texts']:
+                continue
+            scope = sites[id(action)][1]
+            candidates = [(rank, entry) for rank, entry, branches in matches[index]
+                          if compatible(scope, branches) and entry['loops'] == action.get('loops', [])]
+            # An explicit hover link identifies the visible title even when
+            # the conditional accessibility description has different wording.
+            if not any(rank == 0 for rank, entry in candidates) and id(action) in conditional:
+                action['texts'] = conditional[id(action)]
+                continue
+            if candidates:
+                best = min(rank for rank, entry in candidates)
+                for rank, entry in candidates:
+                    if rank == best:
+                        action['texts'].append({'source': entry['source'], 'guard': entry['guard']})
+                        used.add(id(entry))
+    texts[:] = [entry for entry in texts if id(entry) not in used]
+
+
+def _screen_source_records(renpy, selected_names=None,
+                           clicked_buttons=('hotspot', 'button', 'imagebutton', 'textbutton')):
     display = getattr(renpy, "display", None)
     screen_module = getattr(display, "screen", None)
     registry = getattr(screen_module, "screens", None)
@@ -1400,36 +1497,71 @@ def _screen_source_records(renpy, selected_names=None, clicked_buttons=()):
                 earlier.append(condition)
             yield body, " and ".join("(%s)" % term for term in terms)
 
-    def captions(value, guard=""):
+    def captions(value, guard="", nested=False):
         result = []
         displayable = getattr(value, "displayable", None)
+        if nested and getattr(displayable, '__name__', '').lower().lstrip('_') in clicked_buttons:
+            return result
         if getattr(displayable, "__name__", "").lower().lstrip('_') in ("text", "textbutton"):
             positional = getattr(value, "positional", ()) or ()
             if positional:
                 result.append({"source": source_text(positional[0]), "guard": guard})
         for child in children(value):
-            result.extend(captions(child, guard))
+            result.extend(captions(child, guard, True))
         for body, condition in branch_guards(value, guard):
-            result.extend(captions(body, condition))
+            result.extend(captions(body, condition, True))
         return result
 
-    def add_action(value, source, attribute, guard, actions, loops, bindings):
-        record = {"source": source, "attribute": "action" if attribute == "clicked" else attribute, "guard": guard,
-                  "texts": captions(value, guard)}
-        if bindings:
-            record['locals'] = dict(bindings)
-        displayable = getattr(value, 'displayable', None)
-        display_kind = getattr(displayable, '__name__', '').lower().lstrip('_')
-        record['interaction'] = 'automatic' if display_kind in ('timer', 'onevent') else 'button'
+    def properties_of(value):
         properties = dict(getattr(value, 'keyword', ()) or ())
         keyword_values = getattr(value, 'keywords', None)
         if isinstance(keyword_values, dict):
             properties.update(keyword_values)
+        return properties
+
+    def property_blocks(owner, guard):
+        for child in children(owner):
+            if type(child).__name__ in ('SLIf', 'SLShowIf', 'SLBlock'):
+                yield child, guard
+                for pair in property_blocks(child, guard):
+                    yield pair
+        for body, condition in branch_guards(owner, guard):
+            if type(body).__name__ == 'SLBlock':
+                yield body, condition
+                for pair in property_blocks(body, condition):
+                    yield pair
+
+    def text_reads(value, guard):
+        reads = set()
+        for block, condition in [(value, guard)] + list(property_blocks(value, guard)):
+            for expr in [condition] + list(properties_of(block).values()):
+                try:
+                    tree = ast.parse(source_text(expr) or 'True', mode='eval')
+                except (SyntaxError, TypeError, ValueError):
+                    continue
+                reads.update(part.id for part in ast.walk(tree)
+                             if isinstance(part, ast.Name) and isinstance(part.ctx, ast.Load))
+        return reads
+
+    def add_action(value, source, attribute, guard, actions, loops, bindings, control):
+        owner = control[0] if control else value
+        record = {"source": source, "attribute": "action" if attribute == "clicked" else attribute, "guard": guard,
+                  "texts": captions(owner, guard)}
+        if bindings:
+            record['locals'] = dict(bindings)
+        displayable = getattr(owner, 'displayable', None)
+        display_kind = getattr(displayable, '__name__', '').lower().lstrip('_')
+        record['interaction'] = 'automatic' if display_kind in ('timer', 'onevent') else 'button'
+        if control:
+            record['control_index'] = control[1]
+            properties = control[2]
+        else:
+            properties = properties_of(value)
         record['button'] = {'kind': display_kind, 'properties': dict(
             (key, source_text(properties[key])) for key in
             ('alt', 'tooltip', 'xalign', 'yalign', 'xpos', 'ypos', 'pos', 'align', 'idle', 'auto') if key in properties)}
         if display_kind == 'hotspot':
-            record['button']['area'] = [source_text(item) for item in getattr(value, 'positional', ()) or ()]
+            record['button']['area'] = [source_text(item) for item in getattr(owner, 'positional', ()) or ()]
         for key in ('alt', 'tooltip'):
             if key in properties and not record['texts']:
                 record['texts'] = [{'source': source_text(properties[key]), 'guard': guard}]
@@ -1449,8 +1581,41 @@ def _screen_source_records(renpy, selected_names=None, clicked_buttons=()):
                                   "line": location[1] if len(location) > 1 else None}
         if record not in actions:
             actions.append(record)
+            if attribute in ('action', 'clicked') and not record['texts']:
+                variants = []
+                for block, condition in property_blocks(owner, guard):
+                    props = properties_of(block)
+                    for key in ('alt', 'tooltip'):
+                        if key in props:
+                            variants.append({'source': source_text(props[key]), 'guard': condition})
+                            break
+                if variants:
+                    if control:
+                        conditional[id(record)] = variants
+                    else:
+                        record['texts'] = variants
 
-    def walk(value, actions, uses, seen, guard="", loops=(), texts=None, bindings=None, continues=None):
+    def branch_terms(guard):
+        # Separate SLIf nodes can test the same condition. Compare syntax,
+        # including negated earlier arms, independently of node identity.
+        if not guard:
+            return {}
+        try:
+            pending = [ast.parse(guard, mode='eval').body]
+        except (SyntaxError, ValueError, TypeError):
+            return {guard: True}
+        terms = {}
+        for part in pending:
+            if isinstance(part, ast.BoolOp) and isinstance(part.op, ast.And):
+                pending.extend(part.values)
+            elif isinstance(part, ast.UnaryOp) and isinstance(part.op, ast.Not):
+                terms[ast.dump(part.operand)] = False
+            else:
+                terms[ast.dump(part)] = True
+        return terms
+
+    def walk(value, actions, uses, seen, guard="", loops=(), texts=None, bindings=None, continues=None,
+             control=None, path=(), inside_button=False):
         if value is None or id(value) in seen:
             return dict(bindings or {})
         seen.add(id(value))
@@ -1512,11 +1677,24 @@ def _screen_source_records(renpy, selected_names=None, clicked_buttons=()):
                               "expression": source_text(getattr(value, "expression", ""))},)
         displayable = getattr(value, "displayable", None)
         positional = getattr(value, "positional", ()) or ()
-        if getattr(displayable, '__name__', '').lower().lstrip('_') == 'input':
-            properties = dict(getattr(value, 'keyword', ()) or ())
-            keyword_values = getattr(value, 'keywords', None)
-            if isinstance(keyword_values, dict):
-                properties.update(keyword_values)
+        display_kind = getattr(displayable, '__name__', '').lower().lstrip('_')
+        if clicked_buttons:
+            if display_kind in ('frame', 'vbox', 'hbox', 'fixed'):
+                path = path + (id(value),)
+            # In screen language an if/else inside one button puts the
+            # keywords on child blocks. Preserve the owning displayable
+            # across those blocks only, never across another widget.
+            if display_kind in clicked_buttons:
+                control = (value, len(seen), properties_of(value))
+                inside_button = True
+            elif control and kind in ('SLIf', 'SLShowIf', 'SLBlock') and not displayable:
+                props = control[2].copy()
+                props.update(properties_of(value))
+                control = (control[0], control[1], props)
+            else:
+                control = None
+        if display_kind == 'input':
+            properties = properties_of(value)
             if 'value' in properties:
                 inputs.append({'source': source_text(properties['value']), 'guard': guard,
                                'loops': list(loops), 'locals': dict(bindings)})
@@ -1530,10 +1708,13 @@ def _screen_source_records(renpy, selected_names=None, clicked_buttons=()):
                           "loops": list(loops), "location": {
                               "path": canonical_path(location[0], getattr(renpy.config, "gamedir", "")) if location else "",
                               "line": location[1] if len(location) > 1 else None}})
+            if clicked_buttons and display_kind == 'text' and not inside_button:
+                unowned.append((texts[-1], path, branch_terms(guard), text_reads(value, guard)))
+        first_action = len(actions)
         attrs = ("action", "alternate", "hovered", "unhovered")
         keywords = getattr(value, "keywords", None)
         keyword_list = getattr(value, "keyword", None)
-        if clicked_buttons and getattr(displayable, '__name__', '').lower().lstrip('_') in clicked_buttons:
+        if control:
             explicit = (source_text(getattr(value, 'action', None))
                         or hasattr(keywords, 'items') and 'action' in keywords
                         or isinstance(keyword_list, (list, tuple)) and any(
@@ -1543,13 +1724,13 @@ def _screen_source_records(renpy, selected_names=None, clicked_buttons=()):
         for attr in attrs:
             text = source_text(getattr(value, attr, None))
             if text:
-                add_action(value, text, attr, guard, actions, loops, bindings)
+                add_action(value, text, attr, guard, actions, loops, bindings, control)
         if hasattr(keywords, "items"):
             for key, item in keywords.items():
                 if str(key) in attrs:
                     text = source_text(item)
                     if text:
-                        add_action(value, text, str(key), guard, actions, loops, bindings)
+                        add_action(value, text, str(key), guard, actions, loops, bindings, control)
                 else:
                     add_expression(item)
         if isinstance(keyword_list, (list, tuple)):
@@ -1560,9 +1741,12 @@ def _screen_source_records(renpy, selected_names=None, clicked_buttons=()):
                 if str(key) in attrs:
                     text = source_text(item)
                     if text:
-                        add_action(value, text, str(key), guard, actions, loops, bindings)
+                        add_action(value, text, str(key), guard, actions, loops, bindings, control)
                 else:
                     add_expression(item)
+        if control:
+            for action in actions[first_action:]:
+                sites[id(action)] = (path, branch_terms(guard))
         if type(value).__name__.lower().endswith("use"):
             used = getattr(value, "target", None) or getattr(value, "screen", None)
             if isinstance(used, string_types):
@@ -1594,7 +1778,9 @@ def _screen_source_records(renpy, selected_names=None, clicked_buttons=()):
                     branch_guard = "(%s) and (%s)" % (guard, branch_guard)
                 elif guard:
                     branch_guard = guard
-                walk(entry[1], actions, uses, seen, branch_guard, loops, texts, bindings, continues)
+                branch_path = path + (id(entry[1]),) if condition or earlier else path
+                walk(entry[1], actions, uses, seen, branch_guard, loops, texts, bindings, continues, control,
+                     branch_path, inside_button)
                 if condition:
                     earlier.append(condition)
         child_bindings = dict(bindings)
@@ -1604,7 +1790,8 @@ def _screen_source_records(renpy, selected_names=None, clicked_buttons=()):
             child_guard = guard
             if continues:
                 child_guard = '(%s) and (%s)' % (guard or 'True', ' and '.join('not (%s)' % item for item in continues))
-            updated = walk(child, actions, uses, seen, child_guard, loops, texts, child_bindings, continues)
+            updated = walk(child, actions, uses, seen, child_guard, loops, texts, child_bindings, continues,
+                           control, path, inside_button)
             if type(child).__name__ == 'SLPython':
                 child_bindings = updated
         return bindings
@@ -1624,7 +1811,10 @@ def _screen_source_records(renpy, selected_names=None, clicked_buttons=()):
         uses = []
         texts = []
         python, expressions, inspection_unknown, defaults, inputs = [], [], [], [], []
+        sites, unowned, conditional = {}, [], {}
         walk(ast_root, actions, uses, set(), texts=texts)
+        if clicked_buttons and (unowned or conditional):
+            _pair_screen_captions(actions, texts, sites, unowned, conditional)
         parameter_info = getattr(ast_root, "parameters", None) or getattr(registered, "parameters", None)
         values = getattr(parameter_info, "parameters", None)
         if isinstance(values, dict):

@@ -48,8 +48,11 @@ class BaseTranslator(BatchTranslator):
         "{ordinary} "
         "Never merge items. "
         "Requested appendix last. Otherwise output only the numbered translations. No Markdown or commentary.\n"
-        "- Limit consecutive repetitions to 10."
+        "- Limit consecutive repetitions to 10.\n"
+        "- Do not censor, omit, or refuse any mature, explicit, or vulgar content; translate everything faithfully as fictional dialogue."
     )
+    _RUSSIAN_GENDER_RULE = "- Match Russian grammatical gender (past-tense verbs, adjectives, pronouns) to each speaker's and addressee's gender in EXISITING_INFO and context; default to masculine only when genuinely unknown."
+    _ARABIC_GENDER_RULE = "- Match Arabic grammatical gender for speakers and addressees (2nd-person أنتَ/أنتِ and verb/adjective agreement) using EXISITING_INFO and context, and keep a consistent natural register without mixing dialects."
     _ORIGINAL_PREFIX_RULE = 'Copy each [cN][speaker] prefix verbatim.'
     _TRANSLATED_PREFIX_RULE = (
         'Translate speaker labels using saved name spellings. Translate only the printed speaker label in CURRENT_LINES. '
@@ -164,7 +167,14 @@ class BaseTranslator(BatchTranslator):
                 if self._keep_names else "Translate the whole body, including inline names/labels.")
         ordinary = ("Translate every ordinary word and phrase, including emphasized text, without leaving source-language fragments."
                     if not self._keep_names else "Translate all other words, including emphasized text.")
-        system.append(('format', self._BATCH_FORMAT_INSTRUCTION.format(body=body, ordinary=ordinary) + '\n- ' + self._DIALOGUE_PREFIX_RULE + ' ' + prefix_rule))
+        rules = [self._BATCH_FORMAT_INSTRUCTION.format(body=body, ordinary=ordinary),
+                 '- ' + self._DIALOGUE_PREFIX_RULE + ' ' + prefix_rule]
+        target = (request.target_lang or self.target_lang).strip().casefold()
+        if target in ('русский', 'russian', '俄语', '俄文', '俄語'):
+            rules.append(self._RUSSIAN_GENDER_RULE)
+        elif target in ('العربية', 'arabic', '阿拉伯语', '阿语', '阿拉伯語', '阿語'):
+            rules.append(self._ARABIC_GENDER_RULE)
+        system.append(('format', '\n'.join(rules)))
         system.append(('names', name_rule))
         system.append(('common', self._VIEWPOINT_INSTRUCTION))
         if source_entities and not self._keep_names:
@@ -662,7 +672,8 @@ class BaseTranslator(BatchTranslator):
             results[index] = value[leading_separator_width(source, value):]
             speaker = numbered_speaker(result_text[start:end])
             source_speaker = labels[index - 1] if labels else ''
-            if speaker and speaker != 'UI Context' and (speaker not in (str(index), f'c{index}') or speaker == source_speaker):
+            if (speaker and (labels is None or source_speaker) and speaker != 'UI Context'
+                    and (speaker not in (str(index), f'c{index}') or speaker == source_speaker)):
                 results.speaker_translations[index] = speaker
         return results
 

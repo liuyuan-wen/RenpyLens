@@ -1654,6 +1654,7 @@
   "rate.daily_tokens_cache": "已快取的譯文仍可查看。",
   "rate.daily_tokens_limit": "每日額度為 {limit} Token。",
   "rate.daily_quota_upgrade": "升級至標準版",
+  "rate.daily_quota_gift_note": "升級後可解除每日免費額度與頻率限制；Patreon 也支援一次性贈送購買，無需自動續費。",
   "rate.daily_quota_own_api": "設定自備 API",
   "rate.daily_quota_retry": "重試一次",
   "cleanup.running": "正在清理…",
@@ -1670,5 +1671,15 @@
   "cleanup.unconfirmed": "連線已中斷，正在確認清理結果…",
   "cleanup.stop_after_current": "完成目前項目後停止",
   "cleanup.stopped": "已停止，完成 {current}/{total} 項",
-  "cleanup.unknown": "無法確認清理結果，請檢查後重試。"
+  "cleanup.unknown": "無法確認清理結果，請檢查後重試。",
+  "settings.group.external_ai": "外部 AI 存取",
+  "settings.agent_access_enabled": "啟用外部 AI 存取",
+  "settings.agent_access_enabled_hint": "允許本機 AI 工具讀取遊戲狀態、目前對白、近期劇情和遊玩統計。",
+  "settings.agent_control_enabled": "允許操作遊戲和修改譯文",
+  "settings.agent_control_enabled_hint": "允許 AI 選擇、啟動和連線至遊戲，變更目標語言和顯示模式，並修改工作台中的非人工譯文。遊戲元件仍需手動安裝。",
+  "settings.group.local_development": "本機開發工具",
+  "settings.plugin_development_enabled": "啟用本機外掛程式開發服務",
+  "settings.plugin_development_enabled_hint": "允許本機開發工具掛載並執行外掛程式碼。",
+  "settings.allow_local_plugin_install": "允許本機開發工具安裝及啟用外掛程式",
+  "settings.allow_local_plugin_install_hint": "允許將外掛程式永久安裝至目前的設定檔。"
 }

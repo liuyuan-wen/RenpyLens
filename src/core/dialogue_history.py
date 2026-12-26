@@ -12,6 +12,7 @@ class DialogueHistory:
         self.limit = limit
         self.rows = []
         self._start = 0
+        self._displayed = {}
         self._ids = defaultdict(set)
         self._anchors = defaultdict(set)
         self.cursor = -1
@@ -19,6 +20,28 @@ class DialogueHistory:
         self.complete = False
         self.epoch = uuid.uuid4().hex
         self._lock = RLock()
+
+    def current_observation(self):
+        with self._lock:
+            if not self.rollback_pending and self.cursor >= 0:
+                return self.rows[self.cursor]['_observation']
+
+    def record_displayed_translation(self, *, observation, target_lang, translation, generation):
+        # FailedPreview is a str subclass. Only plain, completed text qualifies.
+        if type(translation) is not str or not translation.strip() or not target_lang:
+            return
+        with self._lock:
+            if not observation or observation != self.current_observation():
+                return
+            previous = self._displayed.get(observation)
+            if previous is None or generation >= previous[2]:
+                self._displayed[observation] = (target_lang, translation, generation)
+
+    def _align_cursor(self, index):
+        # Replay retains route rows for prediction, never their future display evidence.
+        for row in self.rows[index + 1:]:
+            self._displayed.pop(row.pop('_observation', None), None)
+        self.cursor = index
 
     def clear(self):
         with self._lock:
@@ -56,6 +79,8 @@ class DialogueHistory:
 
     def _reindex(self):
         self._start = 0
+        retained = {row.get('_observation') for row in self.rows}
+        self._displayed = {key: value for key, value in self._displayed.items() if key in retained}
         self._ids.clear()
         self._anchors.clear()
         for index, row in enumerate(self.rows):
@@ -120,7 +145,9 @@ class DialogueHistory:
         self._remember(row, '_visits', visit)
         self._remember(row, '_checkpoints', checkpoint)
         self._index(self._start + index, row)
-        self.cursor = index
+        if '_observation' not in row:
+            row['_observation'] = uuid.uuid4().hex
+        self._align_cursor(index)
         return row['id']
 
     def continuation_id(self, parent, item):
@@ -153,7 +180,7 @@ class DialogueHistory:
             with self._lock:
                 parent=self._parent_index(position.get('previous'))
                 if parent is not None:
-                    self.cursor=parent
+                    self._align_cursor(parent)
                     self.rollback_pending=False
             return
         item = deepcopy(item)
@@ -204,14 +231,16 @@ class DialogueHistory:
 
     def _append(self, item, visit, checkpoint):
         for index in range(self.cursor + 1, len(self.rows)):
+            self._displayed.pop(self.rows[index].get('_observation'), None)
             self._unindex(self._start + index, self.rows[index])
         del self.rows[self.cursor + 1:]
-        self.rows.append({**item, 'id':item.get('id') or uuid.uuid4().hex, '_visits': [visit] if visit else [],
+        self.rows.append({**item, '_observation':uuid.uuid4().hex, 'id':item.get('id') or uuid.uuid4().hex, '_visits': [visit] if visit else [],
                           '_checkpoints': [checkpoint] if checkpoint else []})
         self._index(self._start + len(self.rows) - 1, self.rows[-1])
         if len(self.rows) > self.limit:
             excess = len(self.rows) - self.limit
             for index in range(excess):
+                self._displayed.pop(self.rows[index].get('_observation'), None)
                 self._unindex(self._start + index, self.rows[index])
             self._start += excess
             del self.rows[:-self.limit]
@@ -283,13 +312,60 @@ class DialogueHistory:
             tail = deepcopy(old[max(used) + 1:]) if used and match is not None else deepcopy(old) if not rows else []
             self.rows = (rows + tail)[-self.limit:]
             self._reindex()
-            self.cursor = max(-1, prefix_length - 1 - max(0, len(rows + tail) - self.limit))
+            self._align_cursor(max(-1, prefix_length - 1 - max(0, len(rows + tail) - self.limit)))
+            for row in self.rows[:self.cursor + 1]:
+                if '_observation' not in row:
+                    row['_observation'] = uuid.uuid4().hex
             self.rollback_pending = False
             self.complete = bool(snapshot.get('complete')) and len(rows + tail) <= self.limit
 
     def observed_ids(self):
         with self._lock:
             return set(self._ids)
+
+    def observed_snapshot(self, count, *, include_current=True, kind="all", target_lang=None):
+        """Project confirmed visits only; never expose identity or forecast data."""
+        if type(count) is not int or not 0 <= count <= 100 or kind not in ('all', 'dialogue', 'choice'):
+            raise ValueError('Invalid observation window')
+        from renpylens_sdk.typography import replace_tokens
+        with self._lock:
+            if self.rollback_pending:
+                return {'status': 'incomplete', 'complete': False, 'items': []}
+            end = max(0, self.cursor + int(include_current))
+            items, size, bounded = [], 0, False
+            for row in reversed(self.rows[:end]):
+                if len(items) >= count:
+                    break
+                role = row.get('entry_type', 'dialogue')
+                if role not in ('dialogue', 'choice') or kind not in ('all', role):
+                    continue
+                # observe() records choices only after menu_selected, whereas
+                # visible menus live in CurrentText, outside this visit ledger.
+                source = row.get('display_text')
+                if not isinstance(source, str):
+                    source, _ = replace_tokens(row.get('what', ''), [], row.get('token_values') or {})
+                if len(source) > 32768:
+                    bounded = True
+                    break
+                item = {'kind': role, 'source': source,
+                        'origin': 'confirmed_choice' if role == 'choice' else
+                                  'native_history' if row.get('_native_only') or row.get('_native_id') else 'direct'}
+                if role == 'dialogue' and isinstance(row.get('who'), str) and row['who']:
+                    speaker, _ = replace_tokens(row['who'], [], row.get('token_values') or {})
+                    if len(speaker) > 1024:
+                        bounded = True
+                        break
+                    item['speaker'] = speaker
+                displayed = self._displayed.get(row.get('_observation'))
+                if displayed and displayed[0] == target_lang:
+                    item['translation'] = displayed[1]
+                size += 6 * (len(source) + len(item.get('speaker', '')) + len(item.get('translation', ''))) + 512
+                if size > 220000:
+                    bounded = True
+                    break
+                items.append(item)
+            return {'status': 'incomplete' if bounded else 'available' if items else 'not_observed',
+                    'complete': bool(self.complete) and not bounded, 'items': list(reversed(items))}
 
     def snapshot(self, count, *, include_current=False):
         with self._lock:

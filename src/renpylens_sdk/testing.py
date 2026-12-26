@@ -11,7 +11,7 @@ import uuid
 
 from . import PluginContext
 from .contracts import ServiceError, validate
-from .services_generated import SERVICES, EVENTS
+from .authoring_services import SERVICES, EVENTS, DEFINITIONS
 
 
 class TestContext(PluginContext):
@@ -24,6 +24,8 @@ class TestContext(PluginContext):
         self.calls=[]
         self.threads=[]
         self.logs=[]
+        self.progress_updates=[]
+        self.delivered_events=[]
         self.saved={row['id']:deepcopy(row.get('default','')) for row in self.manifest.get('settings',[])}
         self.revision=0
         super().__init__({'plugin_id':self.manifest['id'],'resource_dir':str(root),'data_dir':str(data_dir),
@@ -31,7 +33,8 @@ class TestContext(PluginContext):
     def remote(self, method, params, **options):
         self.calls.append((method,deepcopy(params)))
         if method=='log':self.logs.append(params);return
-        if method in ('events.subscribe','ui.progress'):return
+        if method=='ui.progress':self.progress_updates.append(deepcopy(params));return
+        if method=='events.subscribe':return
         if method=='events.emit':return self.event(params['event'],params['payload'])
         if method=='services.providers':return list(self.mocks.get(params['service'],{}))
         if method!='services.call':raise AssertionError('Mock this host operation: '+method)
@@ -59,7 +62,8 @@ class TestContext(PluginContext):
         self.mocks.setdefault(service,{})[provider]=handlers
     def event(self, name, payload):
         schema=EVENTS.get(name,self.manifest.get('events',{}).get(name))
-        if schema:validate(payload,schema)
+        if schema:validate(payload,schema,DEFINITIONS)
+        self.delivered_events.append((name,deepcopy(payload)))
         for callback in tuple(self._subscriptions.get(name,())):callback(deepcopy(payload))
     def background(self, operation, name):
         thread=threading.Thread(target=lambda:operation(self),name=name,daemon=True)

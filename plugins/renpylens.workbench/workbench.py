@@ -20,7 +20,11 @@ def activate(context, host):
         if name == 'task': context.emit('workflow.task', {'active':payload['state'] in ('running','cancelling')})
     tasks = TaskService(task_event)
     failures = SessionTranslationFailures()
-    workflow = WorkbenchService(config=settings.values, cache=data['cache'],library=data['library'],translation=LiveClient(context),
+    if 'workbench_drafts' not in host.components:
+        from core.workbench_drafts import WorkbenchDraftRegistry
+        host.components.setdefault('workbench_drafts', WorkbenchDraftRegistry())
+    workflow = WorkbenchService(drafts=host.components['workbench_drafts'],
+        config=settings.values, cache=data['cache'],library=data['library'],translation=LiveClient(context),
         session=SessionClient(context), tasks=tasks,failures=failures, media=data['media'],
         publish=publish,host_call=host.host_call or (lambda *_:None),state_lock=threading.RLock(),
         db_path=host.db_path,plugin_registry=host.registry,engines=EngineClient(context))

@@ -30,7 +30,10 @@ def freeze_page(host, text, partial, *, packed=False):
         source=host.resolve_runtime_tokens(current['what'],current['id'],item=current)
         cached=host.page_translation(current) if hasattr(host,'page_translation') else host.cache.get(current['id'])
         translation=host.resolve_runtime_tokens(cached or '',current['id'],item=current)
-        completed.append(bool(translation))
+        # A repaint can reuse old formatted text after a background cache write.
+        # Only the value used for this frame can establish completed delivery.
+        rendered = data.get('translation')
+        completed.append(bool(translation) and type(rendered) is str and rendered in (cached, translation))
         visible[source.strip()]=translation
         if current.get('node_id'):
             units.append(dict(role='dialogue',binding=dialogue_binding(current),
@@ -43,9 +46,14 @@ def freeze_page(host, text, partial, *, packed=False):
     for index,row in enumerate(host.current_choice_items):
         menu=row.get('menu_id') or ((row.get('choice_path') or [['']])[-1][0])
         number=row.get('choice_index')
+        if number is None and row.get('choice_path'):
+            number = row['choice_path'][-1][1]
         source=host.resolve_runtime_tokens(row['what'],row['id'],item=row)
-        translation=host.resolve_runtime_tokens(host.choice_translation(row),row['id'],item=row)
-        completed.append(bool(translation))
+        cached = host.choice_translation(row)
+        translation=host.resolve_runtime_tokens(cached,row['id'],item=row)
+        values = data.get('choice_translations', ())
+        rendered = values[index] if index < len(values) else None
+        completed.append(bool(translation) and type(rendered) is str and rendered in (cached, translation))
         visible[source.strip()]=translation
         if menu and type(number) is int:
             units.append(dict(role='choice',binding={'menu_id':menu,'choice_index':number},
@@ -54,7 +62,7 @@ def freeze_page(host, text, partial, *, packed=False):
                 units[-1]['render_cached'] = True
             if row.get('version') is not None:
                 units[-1].update(entry_id=row['id'],entry_version=str(row['version']),is_manual=bool(row.get('is_manual')))
-            alignment[str(number)]=display_alignment(_alignment_row(host,row,host.choice_translation(row)))
+            alignment[str(number)]=display_alignment(_alignment_row(host,row,cached))
     if alignment:
         data['text_alignment']=alignment
     data['page_progress'] = 'ready' if all(completed) else 'partial' if any(completed) else 'waiting'

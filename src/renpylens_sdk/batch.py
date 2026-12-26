@@ -4,7 +4,7 @@ from copy import deepcopy
 from typing import Callable
 from .contracts import ServiceError
 from .translation_types import BatchRequest, BatchResult, TranslationProgress
-from .translation_quality import validate_translation
+from .translation_quality import collapsed_batch_indices, validate_translation
 from .names import checked_batch_name_updates
 from .typography import checked_spans
 
@@ -53,12 +53,16 @@ class BatchClient:
             quality = validate_translation(entry.source, result['translations'][index])
             values.append(quality.text if quality.valid and index not in pending and index not in failures else '')
             if not quality.valid and index not in pending: failures.setdefault(index,'quality')
+        for index in collapsed_batch_indices([entry.source for entry in request.entries], values):
+            values[index] = ''
+            failures.setdefault(index, 'quality')
         updates = checked_batch_name_updates(result.get('name_updates', ()), request,
                                        {i for i, value in enumerate(values) if value})
         styles = {int(index):checked_spans(values[int(index)],spans)
                   for index,spans in result.get('style_spans',{}).items()
                   if str(index).isdigit() and int(index) in indices and values[int(index)]}
         speakers = {index:speaker for index,value in enumerate(values) if value
+                    and request.entries[index].character.get('speaker')
                     and (speaker := result.get('speaker_translations',{}).get(str(index)))}
         return BatchResult(values, failures, pending, error, updates, styles, speakers)
 

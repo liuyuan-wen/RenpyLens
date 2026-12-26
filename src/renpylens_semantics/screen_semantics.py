@@ -6,7 +6,7 @@ typed IR.  The source scanner remains available for candidate evidence.
 """
 
 import ast
-from .runtime_compat import unparse, python_source
+from .runtime_compat import literal_node, unparse, python_source, string_types, text as text_value
 import io
 import os
 import re
@@ -24,7 +24,9 @@ def _source(node, original=""):
     try:
         return unparse(node)
     except Exception:
-        if isinstance(node, ast.Str):
+        if isinstance(node, getattr(ast, 'Constant', ())):
+            return repr(node.value)
+        if isinstance(node, getattr(ast, 'Str', ())):
             return repr(node.s)
         if isinstance(node, ast.Name):
             return node.id
@@ -33,16 +35,8 @@ def _source(node, original=""):
         return ""
 
 
-def _literal_string(node):
-    if isinstance(node, ast.Str):
-        return node.s
-    if hasattr(ast, "Constant") and isinstance(node, ast.Constant) and isinstance(node.value, str):
-        return node.value
-    return None
-
-
 def _symbol_from_name(name, local_names=(), local_owner=""):
-    name = str(name or "")
+    name = text_value(name or "")
     if name.startswith("persistent."):
         return SymbolRef.persistent(name.split(".", 1)[1])
     if name.startswith("store."):
@@ -194,7 +188,7 @@ def analyze_action_source(source, screen_id="", path=(), guard=None,
                                   children=children,
                                   precision=PrecisionSet(precision, precision, "exact"),
                                   provenance=provenance)
-        if isinstance(node, (ast.Str, ast.Num)) or (hasattr(ast, 'Constant') and isinstance(node, ast.Constant)):
+        if isinstance(node, ast.Constant if hasattr(ast, 'Constant') else (ast.Str, ast.Num)):
             # A literal is not callable. Keep the malformed callback as source
             # evidence, rather than inventing unknown writes to the story state.
             return ScreenActionIR(action_id, 'invalid', inherited_guard,
@@ -258,7 +252,7 @@ def analyze_action_source(source, screen_id="", path=(), guard=None,
                         and _source(test.args[0]) == _source(target_node.body)):
                     def pattern(part):
                         value, closed = constant_value(_source(part))
-                        if closed and isinstance(value, str):
+                        if closed and isinstance(value, string_types):
                             return re.escape(value)
                         if isinstance(part, ast.BinOp) and isinstance(part.op, ast.Add):
                             return pattern(part.left) + pattern(part.right)
@@ -269,7 +263,7 @@ def analyze_action_source(source, screen_id="", path=(), guard=None,
                     children = []
                     for index, name in enumerate(candidates):
                         when = '%s == %r' % (_source(target_node.body), name)
-                        selected = ast.Call(func=node.func, args=[ast.Str(s=name)] + args[1:],
+                        selected = ast.Call(func=node.func, args=[literal_node(name)] + args[1:],
                                             keywords=[kw for kw in node.keywords if kw.arg != 'label'])
                         children.append(convert(selected, item_path + (index,),
                             parse_expression_ir(prefix + '(' + when + ')', local_names, local_owner)))
@@ -284,11 +278,11 @@ def analyze_action_source(source, screen_id="", path=(), guard=None,
             target_precision, target_reason = 'exact', ''
             if not known and registry and target_node is not None:
                 candidate, closed = registry.scalar_expression_value(target_node, label_names)
-                if closed and isinstance(candidate, str):
+                if closed and isinstance(candidate, string_types):
                     target, known = candidate, True
                     target_precision = 'conservative'
                     target_reason = 'runtime-static-action-target'
-            target = target if known and isinstance(target, str) else ('start' if kind == 'Start' and target_node is None else None)
+            target = target if known and isinstance(target, string_types) else ('start' if kind == 'Start' and target_node is None else None)
             arguments = tuple(expression(item) for item in args)
             call_arguments = []
             if kind == 'Call':
@@ -324,12 +318,12 @@ def analyze_action_source(source, screen_id="", path=(), guard=None,
         if kind in ("SetVariable", "ToggleVariable", "IncrementVariable", "SetScreenVariable", "ToggleScreenVariable", "IncrementScreenVariable", "SetLocalVariable", "ToggleLocalVariable", "IncrementLocalVariable"):
             from .static_values import constant_value
             variable, known = constant_value(_source(args[0], source)) if args else (None, False)
-            variable = variable if known and isinstance(variable, str) else None
+            variable = variable if known and isinstance(variable, string_types) else None
             if variable is None and args and registry:
                 candidate, closed = registry.constant_argument(args[0], local_names)
                 if not closed:
                     candidate, closed = registry.scalar_expression_value(args[0], label_names)
-                if closed and isinstance(candidate, str):
+                if closed and isinstance(candidate, string_types):
                     variable = candidate
             scoped = "ScreenVariable" in kind or "LocalVariable" in kind
             target = SymbolRef.local(variable, local_owner) if scoped and variable else _symbol_from_name(variable, local_names, local_owner)
@@ -454,14 +448,14 @@ def analyze_action_source(source, screen_id="", path=(), guard=None,
 
 
 def call_screen(node, lookup=None):
-    source_text = str(getattr(node, "line", "") or "").strip()
+    source_text = text_value(getattr(node, "line", "") or "").strip()
     if source_text and not re.match(r'call\s+screen\b', source_text):
         return None, []
     parsed = getattr(node, "parsed", None)
     if isinstance(parsed, (tuple, list)) and len(parsed) > 1 and isinstance(parsed[1], dict) and parsed[1].get("expression"):
         from .static_values import constant_value
         name, known = constant_value(parsed[1].get("name", ""))
-        if known and isinstance(name, str):
+        if known and isinstance(name, string_types):
             return name, []
     match = re.match(r"call\s+screen\s+([A-Za-z_][A-Za-z0-9_]*)\b", source_text)
     if match is None:
@@ -477,7 +471,7 @@ def call_screen(node, lookup=None):
 
 def shown_screen(node):
     """Resolve show-screen text bindings without adding blocking control flow."""
-    text = str(getattr(node, 'line', '') or '').strip()
+    text = text_value(getattr(node, 'line', '') or '').strip()
     if not re.match(r'show\s+screen\b', text):
         return None
     parsed = getattr(node, 'parsed', None)
@@ -485,7 +479,7 @@ def shown_screen(node):
     if data.get('expression'):
         from .static_values import constant_value
         value, known = constant_value(data.get('name', ''))
-        return value if known and isinstance(value, str) else None
+        return value if known and isinstance(value, string_types) else None
     match = re.match(r'show\s+screen\s+([A-Za-z_][A-Za-z0-9_]*)\b', text)
     return match.group(1) if match else None
 
@@ -514,7 +508,7 @@ def python_screen_call(node, registry, local_names=(), local_owner=""):
         return None
     target = call.args[0] if call.args else next((kw.value for kw in call.keywords if kw.arg == '_screen_name'), None)
     name, known = constant_value(_source(target)) if target is not None else (None, False)
-    if not known or not isinstance(name, str) or name not in registry.screens:
+    if not known or not isinstance(name, string_types) or name not in registry.screens:
         return None
     targets = tuple(_target_symbol(target, local_names, local_owner)
                     for target in statement.targets) if isinstance(statement, ast.Assign) else ()
@@ -546,7 +540,7 @@ def screen_call_bindings(node, record, registry=None, caller_scope=((), ''), arg
     arguments = argument_entries(data.get("arguments"))
     if not data:
         name = call_screen(node)[0] or shown_screen(node)
-        text = str(getattr(node, "line", "") or "")
+        text = text_value(getattr(node, "line", "") or "")
         suffix = text[text.find(name) + len(name):].strip() if name else ""
         if suffix.startswith("("):
             import tokenize
@@ -664,7 +658,7 @@ def _screen_loop_scopes(item, bindings, unknown, registry=None):
                 symbolic = ast.parse(expand_source(expression, registry), mode='eval').body
                 if isinstance(symbolic, (ast.List, ast.Tuple)):
                     values, known = symbolic.elts, True
-            if not known or not isinstance(values, (list, tuple, dict, str, range)):
+            if not known or not isinstance(values, string_types + (list, tuple, dict, type(range(0)))):
                 unknown.append('dynamic-screen-loop')
                 return [screen_scoped_bindings(remaining, scope) for scope in scopes]
             if len(values) + len(expanded) > 256:
@@ -683,7 +677,7 @@ def _screen_loop_scopes(item, bindings, unknown, registry=None):
 
 def screen_use_invocation(used, bindings):
     """Adapt a parsed nested use to the normal screen argument binder."""
-    from .runtime_compat import SimpleNamespace, string_types
+    from .runtime_compat import SimpleNamespace
     from .static_values import substitute_source
     if isinstance(used, string_types):
         used = {'name': used, 'arguments': []}
@@ -757,7 +751,7 @@ def screen_action_invocation(call, default_screen=None):
     if not target and isinstance(call.func, ast.Name) and call.func.id == 'Hide' and default_screen:
         target = repr(default_screen)
     name, known = constant_value(target)
-    if not known or not isinstance(name, str):
+    if not known or not isinstance(name, string_types):
         return None
     reserved = ('screen', 'transition', '_layer', '_zorder', '_tag', '_widget_properties', '_transient')
     entries = [[None, _source(item.value) if isinstance(item, getattr(ast, 'Starred', ())) else _source(item),
@@ -790,7 +784,6 @@ def instantiate_screen_texts(node, record, records=None, active=(), registry=Non
                        index=index, unknown_reasons=list(unknown), loops=text.get('loops', ()))
     if not records or record['name'] in active:
         return
-    from .runtime_compat import string_types
     active = active + (record['name'],)
     for use_index, used in enumerate(record.get('uses', ())):
         used = {'name': used} if isinstance(used, string_types) else used

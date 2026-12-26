@@ -84,6 +84,49 @@ function GameEngineSettings({ active }: { active: boolean }) {
   );
 }
 
+function ExternalAISettings() {
+  const t = useText();
+  const { data } = useApplication();
+  const { drafts, patch, error } = useSettings();
+  const value = (field: string) => field in drafts ? drafts[field] : data?.settings[field];
+  const access = value("agent_access_enabled") === true;
+  return <Group title={t("settings.group.external_ai")}>
+    <Setting field="agent_access_enabled" label={t("settings.agent_access_enabled")}
+      hint={t("settings.agent_access_enabled_hint")} type="switch" />
+    <Field label={t("settings.agent_control_enabled")} hint={t("settings.agent_control_enabled_hint")}
+      error={"agent_control_enabled" in drafts ? error : undefined}>
+      <Switch label={t("settings.agent_control_enabled")} checked={access && value("agent_control_enabled") === true}
+        disabled={!access} onChange={next => patch("agent_control_enabled", next, true)} />
+    </Field>
+  </Group>;
+}
+
+function LocalDevelopmentSettings() {
+  const t = useText();
+  const { data } = useApplication();
+  const { drafts, patch, error } = useSettings();
+  const service = "plugin_development_enabled";
+  const install = "allow_local_plugin_install";
+  const enabled = (field: string) => (field in drafts ? drafts[field] : data?.settings[field]) === true;
+  const active = enabled(service);
+  const toggleService = (next: boolean) => {
+    // Queue revocation before the immediate save so both fields share one patch.
+    if (!next) patch(install, false);
+    patch(service, next, true);
+  };
+  return <Group title={t("settings.group.local_development")}>
+    <Field label={t("settings.plugin_development_enabled")} hint={t("settings.plugin_development_enabled_hint")}
+      error={service in drafts ? error : undefined}>
+      <Switch label={t("settings.plugin_development_enabled")} checked={active} onChange={toggleService} />
+    </Field>
+    <Field label={t("settings.allow_local_plugin_install")} hint={t("settings.allow_local_plugin_install_hint")}
+      error={install in drafts && !(service in drafts) ? error : undefined}>
+      <Switch label={t("settings.allow_local_plugin_install")} checked={active && enabled(install)}
+        disabled={!active} onChange={next => patch(install, next, true)} />
+    </Field>
+  </Group>;
+}
+
 export default function SettingsPage({
   page,
   tab,
@@ -387,6 +430,8 @@ export default function SettingsPage({
                       />
                     </Group>
                     <GameEngineSettings active={activeTab === "advanced"} />
+                    <ExternalAISettings />
+                    <LocalDevelopmentSettings />
                   </>
                 ),
               },

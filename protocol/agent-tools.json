@@ -1,0 +1,1700 @@
+{
+  "protocol": 1,
+  "transport": {
+    "framing": "uint32-be length followed by UTF-8 JSON",
+    "request_limit": 65536,
+    "response_limit": 262144,
+    "handshake": {
+      "type": "object",
+      "properties": {
+        "protocol": {
+          "type": "integer",
+          "enum": [
+            1
+          ]
+        },
+        "token": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "required": [
+        "protocol",
+        "token"
+      ],
+      "additionalProperties": false
+    },
+    "request": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": [
+            "string",
+            "integer"
+          ]
+        },
+        "tool": {
+          "enum": [
+            "host.capabilities",
+            "games.list",
+            "games.detect",
+            "diagnostics.snapshot",
+            "session.status",
+            "session.current",
+            "session.history",
+            "session.wait",
+            "games.progress",
+            "games.select",
+            "games.start",
+            "games.attach",
+            "session.configure",
+            "workbench.query",
+            "characters.observed",
+            "workbench.preview",
+            "workbench.commit"
+          ]
+        },
+        "params": {
+          "type": "object"
+        }
+      },
+      "required": [
+        "id",
+        "tool",
+        "params"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "$defs": {
+    "status": {
+      "enum": [
+        "available",
+        "unsupported",
+        "not_connected",
+        "not_observed",
+        "incomplete",
+        "ambiguous",
+        "permission_required",
+        "provider_missing",
+        "stale",
+        "requires_interaction",
+        "timeout"
+      ]
+    },
+    "error": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "enum": [
+            "AGENT_UNAVAILABLE",
+            "AUTHENTICATION",
+            "PROTOCOL_MISMATCH",
+            "PERMISSION_DENIED",
+            "UNKNOWN_TOOL",
+            "INVALID_ARGUMENT",
+            "GAME_NOT_FOUND",
+            "STALE_SESSION",
+            "STALE_CURSOR",
+            "BRIDGE_INSTALL_REQUIRED",
+            "PROVIDER_UNAVAILABLE",
+            "BUSY",
+            "TIMEOUT",
+            "CANCELLED",
+            "DRAFT_CONFLICT",
+            "MANUAL_PROTECTED",
+            "VERSION_CONFLICT",
+            "STALE_SCOPE",
+            "PREVIEW_EXPIRED",
+            "PREVIEW_NOT_FOUND",
+            "INVALID_TRANSLATION",
+            "SHARED_NAME_PROTECTED"
+          ]
+        },
+        "message": {
+          "type": "string",
+          "maxLength": 256
+        }
+      },
+      "required": [
+        "code",
+        "message"
+      ],
+      "additionalProperties": false
+    },
+    "current_item": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "$ref": "#/$defs/status"
+        },
+        "game_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "session_ref": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 512
+        },
+        "display_id": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 512
+        },
+        "sequence": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "kind": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128
+        },
+        "state": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 256
+        },
+        "source": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 32768
+        },
+        "translation": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 32768
+        },
+        "speaker": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 1024
+        },
+        "target_lang": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128
+        },
+        "origin": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128
+        },
+        "choices": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "source": {
+                "type": "string",
+                "minLength": 0,
+                "maxLength": 32768
+              },
+              "translation": {
+                "type": "string",
+                "minLength": 0,
+                "maxLength": 32768
+              }
+            },
+            "required": [
+              "source"
+            ],
+            "additionalProperties": false
+          },
+          "maxItems": 100
+        },
+        "cursor": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 512
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "history_item": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "dialogue",
+            "choice"
+          ]
+        },
+        "speaker": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 1024
+        },
+        "source": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 32768
+        },
+        "origin": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "translation": {
+          "type": "string",
+          "maxLength": 32768
+        }
+      },
+      "required": [
+        "kind",
+        "source",
+        "origin"
+      ],
+      "additionalProperties": false
+    },
+    "game": {
+      "type": "object",
+      "properties": {
+        "game_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "title": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 1024
+        },
+        "engine": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128
+        },
+        "version": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128
+        }
+      },
+      "required": [
+        "game_id",
+        "title"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "tools": {
+    "host.capabilities": {
+      "permission": "read",
+      "params": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "$ref": "#/$defs/status"
+          },
+          "protocol": {
+            "type": "integer",
+            "enum": [
+              1
+            ]
+          },
+          "host_version": {
+            "type": "string",
+            "minLength": 0,
+            "maxLength": 128
+          },
+          "tools": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "host.capabilities",
+                "games.list",
+                "games.detect",
+                "diagnostics.snapshot",
+                "session.status",
+                "session.current",
+                "session.history",
+                "session.wait",
+                "games.progress",
+                "games.select",
+                "games.start",
+                "games.attach",
+                "session.configure",
+                "workbench.query",
+                "characters.observed",
+                "workbench.preview",
+                "workbench.commit"
+              ]
+            },
+            "maxItems": 17
+          },
+          "control_enabled": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "status",
+          "protocol",
+          "tools",
+          "control_enabled"
+        ],
+        "additionalProperties": false
+      },
+      "description": "Describe the protocol, available tools and current control permission."
+    },
+    "games.list": {
+      "permission": "read",
+      "params": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "minLength": 0,
+            "maxLength": 1024
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647,
+            "default": 0
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "default": 20
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "$ref": "#/$defs/status"
+          },
+          "games": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/game"
+            },
+            "maxItems": 100
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647
+          },
+          "next_offset": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647
+          }
+        },
+        "required": [
+          "status",
+          "games"
+        ],
+        "additionalProperties": false
+      },
+      "description": "List existing library games. Offset defaults to 0 and limit to 20."
+    },
+    "games.detect": {
+      "permission": "read",
+      "params": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 32768
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "$ref": "#/$defs/status"
+          },
+          "engine": {
+            "type": "string",
+            "minLength": 0,
+            "maxLength": 128
+          },
+          "supported": {
+            "type": "boolean"
+          },
+          "title": {
+            "type": "string",
+            "minLength": 0,
+            "maxLength": 1024
+          },
+          "missing_dependencies": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "maxItems": 100
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 0,
+            "maxLength": 256
+          },
+          "candidates": {
+            "type": "array",
+            "maxItems": 32,
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 1024,
+                  "pattern": "^[^/\\\\:]+$"
+                },
+                "title": {
+                  "type": "string",
+                  "minLength": 0,
+                  "maxLength": 1024
+                },
+                "engine": {
+                  "type": "string",
+                  "minLength": 0,
+                  "maxLength": 128
+                }
+              },
+              "required": [
+                "name"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "additionalProperties": false
+      },
+      "description": "Statically detect one local game path without adding, launching or installing anything."
+    },
+    "diagnostics.snapshot": {
+      "permission": "read",
+      "params": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "$ref": "#/$defs/status"
+          },
+          "host": {
+            "type": "object",
+            "properties": {
+              "version": {
+                "type": "string",
+                "minLength": 0,
+                "maxLength": 128
+              },
+              "platform": {
+                "type": "string",
+                "minLength": 0,
+                "maxLength": 128
+              }
+            },
+            "required": [
+              "version",
+              "platform"
+            ],
+            "additionalProperties": false
+          },
+          "game": {
+            "type": "object",
+            "properties": {
+              "engine": {
+                "type": "string",
+                "minLength": 0,
+                "maxLength": 128
+              },
+              "connected": {
+                "type": "boolean"
+              },
+              "running": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "connected",
+              "running"
+            ],
+            "additionalProperties": false
+          },
+          "translation": {
+            "type": "object",
+            "properties": {
+              "state": {
+                "type": "string",
+                "minLength": 0,
+                "maxLength": 128
+              },
+              "target_lang": {
+                "type": "string",
+                "minLength": 0,
+                "maxLength": 128
+              },
+              "display_mode": {
+                "type": "string",
+                "enum": [
+                  "overlay",
+                  "embedded"
+                ]
+              }
+            },
+            "required": [
+              "state"
+            ],
+            "additionalProperties": false
+          },
+          "issues": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "string",
+                  "enum": [
+                    "no_game_selected",
+                    "game_not_running",
+                    "not_connected",
+                    "bridge_install_required",
+                    "bridge_update_required",
+                    "restart_required",
+                    "unsupported",
+                    "provider_unconfigured",
+                    "provider_unavailable",
+                    "provider_rate_limited",
+                    "embedded_unavailable",
+                    "translation_failed",
+                    "control_disabled"
+                  ]
+                },
+                "severity": {
+                  "type": "string",
+                  "enum": [
+                    "info",
+                    "warning",
+                    "error"
+                  ]
+                }
+              },
+              "required": [
+                "code",
+                "severity"
+              ],
+              "additionalProperties": false
+            },
+            "maxItems": 100
+          },
+          "available_actions": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "select_game",
+                "start_game",
+                "attach_game",
+                "install_game_integration",
+                "update_game_integration",
+                "restart_game",
+                "configure_provider",
+                "wait_rate_limit",
+                "check_membership",
+                "review_translation_status",
+                "enable_control"
+              ]
+            },
+            "maxItems": 100
+          }
+        },
+        "required": [
+          "status",
+          "host",
+          "game",
+          "translation",
+          "issues",
+          "available_actions"
+        ],
+        "additionalProperties": false
+      },
+      "description": "Return a safe diagnostic summary with public issue codes and available actions."
+    },
+    "session.status": {
+      "permission": "read",
+      "params": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "$ref": "#/$defs/status"
+          },
+          "game_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "session_ref": {
+            "type": "string",
+            "minLength": 0,
+            "maxLength": 512
+          },
+          "connected": {
+            "type": "boolean"
+          },
+          "running": {
+            "type": "boolean"
+          },
+          "target_lang": {
+            "type": "string",
+            "minLength": 0,
+            "maxLength": 128
+          },
+          "display_mode": {
+            "type": "string",
+            "enum": [
+              "overlay",
+              "embedded"
+            ]
+          }
+        },
+        "required": [
+          "status",
+          "session_ref",
+          "connected",
+          "running"
+        ],
+        "additionalProperties": false
+      },
+      "description": "Return the current selection reference, including an opaque reference when no game is selected."
+    },
+    "session.current": {
+      "permission": "read",
+      "params": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "$ref": "#/$defs/status"
+          },
+          "game_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "session_ref": {
+            "type": "string",
+            "minLength": 0,
+            "maxLength": 512
+          },
+          "display_id": {
+            "type": "string",
+            "minLength": 0,
+            "maxLength": 512
+          },
+          "sequence": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "kind": {
+            "type": "string",
+            "minLength": 0,
+            "maxLength": 128
+          },
+          "state": {
+            "type": "string",
+            "minLength": 0,
+            "maxLength": 128
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 0,
+            "maxLength": 256
+          },
+          "source": {
+            "type": "string",
+            "minLength": 0,
+            "maxLength": 32768
+          },
+          "translation": {
+            "type": "string",
+            "minLength": 0,
+            "maxLength": 32768
+          },
+          "speaker": {
+            "type": "string",
+            "minLength": 0,
+            "maxLength": 1024
+          },
+          "target_lang": {
+            "type": "string",
+            "minLength": 0,
+            "maxLength": 128
+          },
+          "origin": {
+            "type": "string",
+            "minLength": 0,
+            "maxLength": 128
+          },
+          "choices": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "source": {
+                  "type": "string",
+                  "minLength": 0,
+                  "maxLength": 32768
+                },
+                "translation": {
+                  "type": "string",
+                  "minLength": 0,
+                  "maxLength": 32768
+                }
+              },
+              "required": [
+                "source"
+              ],
+              "additionalProperties": false
+            },
+            "maxItems": 100
+          },
+          "cursor": {
+            "type": "string",
+            "minLength": 0,
+            "maxLength": 512
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "additionalProperties": false
+      },
+      "description": "Return only the currently observed text, visible choices and a cursor at the same observation boundary."
+    },
+    "session.history": {
+      "permission": "read",
+      "params": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "default": 20
+          },
+          "include_current": {
+            "type": "boolean",
+            "default": true
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "all",
+              "dialogue",
+              "choice"
+            ],
+            "default": "all"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "$ref": "#/$defs/status"
+          },
+          "complete": {
+            "type": "boolean"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/history_item"
+            },
+            "maxItems": 100
+          },
+          "cursor": {
+            "type": "string",
+            "minLength": 0,
+            "maxLength": 512
+          }
+        },
+        "required": [
+          "status",
+          "items"
+        ],
+        "additionalProperties": false
+      },
+      "description": "Read the confirmed route window only. Complete describes this observed window, not the entire story."
+    },
+    "session.wait": {
+      "permission": "read",
+      "params": {
+        "type": "object",
+        "properties": {
+          "after": {
+            "type": "string",
+            "minLength": 0,
+            "maxLength": 512
+          },
+          "timeout_ms": {
+            "type": "integer",
+            "minimum": 100,
+            "maximum": 30000,
+            "default": 15000
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 64,
+            "default": 32
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "$ref": "#/$defs/status"
+          },
+          "events": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/current_item"
+            },
+            "maxItems": 64
+          },
+          "cursor": {
+            "type": "string",
+            "minLength": 0,
+            "maxLength": 512
+          },
+          "gap": {
+            "type": "boolean"
+          },
+          "reset": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "status",
+          "events",
+          "gap",
+          "reset"
+        ],
+        "additionalProperties": false
+      },
+      "description": "Wait for observed changes. Timeout is a normal status; gap reports lost observations and reset requires a fresh current snapshot."
+    },
+    "games.progress": {
+      "permission": "read",
+      "params": {
+        "type": "object",
+        "properties": {
+          "game_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          }
+        },
+        "required": [
+          "game_id"
+        ],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "$ref": "#/$defs/status"
+          },
+          "game_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "read_count": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647
+          },
+          "total_count": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647
+          },
+          "play_seconds": {
+            "type": "number",
+            "minimum": 0
+          },
+          "coverage": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "description": "Observed read coverage as a fraction from 0 to 1, when available."
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 0,
+            "maxLength": 256
+          }
+        },
+        "required": [
+          "status",
+          "game_id"
+        ],
+        "additionalProperties": false
+      },
+      "description": "Read existing play time and read coverage for a library game; unavailable measurements remain absent."
+    },
+    "games.select": {
+      "permission": "control",
+      "params": {
+        "type": "object",
+        "properties": {
+          "game_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "expected_session": {
+            "type": "string",
+            "minLength": 0,
+            "maxLength": 512
+          }
+        },
+        "required": [
+          "game_id",
+          "expected_session"
+        ],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "$ref": "#/$defs/status"
+          },
+          "game_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "session_ref": {
+            "type": "string",
+            "minLength": 0,
+            "maxLength": 512
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 0,
+            "maxLength": 256
+          }
+        },
+        "required": [
+          "status",
+          "session_ref"
+        ],
+        "additionalProperties": false
+      },
+      "description": "Select an existing library game after checking the opaque expected session reference."
+    },
+    "games.start": {
+      "permission": "control",
+      "params": {
+        "type": "object",
+        "properties": {
+          "game_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "expected_session": {
+            "type": "string",
+            "minLength": 0,
+            "maxLength": 512
+          }
+        },
+        "required": [
+          "game_id",
+          "expected_session"
+        ],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "$ref": "#/$defs/status"
+          },
+          "game_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "session_ref": {
+            "type": "string",
+            "minLength": 0,
+            "maxLength": 512
+          },
+          "connected": {
+            "type": "boolean"
+          },
+          "running": {
+            "type": "boolean"
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 0,
+            "maxLength": 256
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "additionalProperties": false
+      },
+      "description": "Start or connect an existing library game without implicitly installing or updating game components."
+    },
+    "games.attach": {
+      "permission": "control",
+      "params": {
+        "type": "object",
+        "properties": {
+          "game_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "expected_session": {
+            "type": "string",
+            "minLength": 0,
+            "maxLength": 512
+          },
+          "pid": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          }
+        },
+        "required": [
+          "game_id",
+          "expected_session"
+        ],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "$ref": "#/$defs/status"
+          },
+          "game_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "session_ref": {
+            "type": "string",
+            "minLength": 0,
+            "maxLength": 512
+          },
+          "connected": {
+            "type": "boolean"
+          },
+          "running": {
+            "type": "boolean"
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 0,
+            "maxLength": 256
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "additionalProperties": false
+      },
+      "description": "Attach only to the selected library game; an optional PID must match that game."
+    },
+    "session.configure": {
+      "permission": "control",
+      "params": {
+        "type": "object",
+        "properties": {
+          "expected_session": {
+            "type": "string",
+            "minLength": 0,
+            "maxLength": 512
+          },
+          "target_lang": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "display_mode": {
+            "type": "string",
+            "enum": [
+              "overlay",
+              "embedded"
+            ]
+          }
+        },
+        "required": [
+          "expected_session"
+        ],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "$ref": "#/$defs/status"
+          },
+          "session_ref": {
+            "type": "string",
+            "minLength": 0,
+            "maxLength": 512
+          },
+          "applied": {
+            "type": "object",
+            "properties": {
+              "target_lang": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "display_mode": {
+                "type": "string",
+                "enum": [
+                  "overlay",
+                  "embedded"
+                ]
+              }
+            },
+            "required": [],
+            "additionalProperties": false
+          },
+          "failed": {
+            "type": "object",
+            "properties": {
+              "target_lang": {
+                "type": "string",
+                "minLength": 0,
+                "maxLength": 256
+              },
+              "display_mode": {
+                "type": "string",
+                "minLength": 0,
+                "maxLength": 256
+              }
+            },
+            "required": [],
+            "additionalProperties": false
+          },
+          "target_lang": {
+            "type": "string",
+            "minLength": 0,
+            "maxLength": 128
+          },
+          "display_mode": {
+            "type": "string",
+            "enum": [
+              "overlay",
+              "embedded"
+            ]
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 0,
+            "maxLength": 256
+          }
+        },
+        "required": [
+          "status",
+          "applied"
+        ],
+        "additionalProperties": false
+      },
+      "description": "Change only target language and display mode. Applied contains successful values; failed contains public reason codes for unsuccessful fields."
+    },
+    "workbench.query": {
+      "permission": "read",
+      "params": {
+        "type": "object",
+        "properties": {
+          "game_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "target_lang": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "search": {
+            "type": "string",
+            "minLength": 0,
+            "maxLength": 256
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "all",
+              "missing",
+              "manual"
+            ],
+            "default": "all"
+          },
+          "entry_type": {
+            "type": "string",
+            "enum": [
+              "dialogue",
+              "choice",
+              "interface"
+            ]
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647,
+            "default": 0
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50,
+            "default": 20
+          }
+        },
+        "required": [
+          "game_id",
+          "target_lang"
+        ],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "$ref": "#/$defs/status"
+          },
+          "domain": {
+            "type": "string",
+            "enum": [
+              "full_library_qa"
+            ]
+          },
+          "scope_ref": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          },
+          "entries": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "entry_ref": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 512
+                },
+                "source": {
+                  "type": "string",
+                  "minLength": 0,
+                  "maxLength": 32768
+                },
+                "translation": {
+                  "type": "string",
+                  "minLength": 0,
+                  "maxLength": 32768
+                },
+                "version": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 256
+                },
+                "is_manual": {
+                  "type": "boolean"
+                },
+                "entry_type": {
+                  "type": "string",
+                  "enum": [
+                    "dialogue",
+                    "choice",
+                    "interface"
+                  ]
+                }
+              },
+              "required": [
+                "entry_ref",
+                "source",
+                "translation",
+                "version",
+                "is_manual",
+                "entry_type"
+              ],
+              "additionalProperties": false
+            },
+            "maxItems": 50
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647
+          },
+          "next_offset": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647
+          }
+        },
+        "required": [
+          "status",
+          "domain",
+          "scope_ref",
+          "entries",
+          "total"
+        ],
+        "additionalProperties": false
+      },
+      "description": "Query the full text library for QA. Results may include unseen content."
+    },
+    "characters.observed": {
+      "permission": "read",
+      "params": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50,
+            "default": 50
+          },
+          "query": {
+            "type": "string",
+            "minLength": 0,
+            "maxLength": 256
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "$ref": "#/$defs/status"
+          },
+          "session_ref": {
+            "type": "string",
+            "minLength": 0,
+            "maxLength": 512
+          },
+          "complete": {
+            "type": "boolean"
+          },
+          "characters": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 512
+                },
+                "observations": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 2147483647
+                },
+                "evidence": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "source": {
+                        "type": "string",
+                        "minLength": 0,
+                        "maxLength": 256
+                      }
+                    },
+                    "required": [
+                      "source"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "maxItems": 3
+                }
+              },
+              "required": [
+                "name",
+                "observations",
+                "evidence"
+              ],
+              "additionalProperties": false
+            },
+            "maxItems": 50
+          }
+        },
+        "required": [
+          "status",
+          "session_ref",
+          "complete",
+          "characters"
+        ],
+        "additionalProperties": false
+      },
+      "description": "List speaker names and evidence observed in the current session."
+    },
+    "workbench.preview": {
+      "permission": "control",
+      "params": {
+        "type": "object",
+        "properties": {
+          "scope_ref": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "fill_missing",
+              "replace_machine"
+            ],
+            "default": "fill_missing"
+          },
+          "changes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "entry_ref": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 512
+                },
+                "expected_version": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 256
+                },
+                "translation": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 16384
+                }
+              },
+              "required": [
+                "entry_ref",
+                "expected_version",
+                "translation"
+              ],
+              "additionalProperties": false
+            },
+            "maxItems": 50,
+            "minItems": 1
+          }
+        },
+        "required": [
+          "scope_ref",
+          "changes"
+        ],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "$ref": "#/$defs/status"
+          },
+          "preview_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          },
+          "expires_in": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647
+          },
+          "entries": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "entry_ref": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 512
+                },
+                "status": {
+                  "$ref": "#/$defs/status"
+                },
+                "code": {
+                  "type": "string",
+                  "enum": [
+                    "DRAFT_CONFLICT",
+                    "MANUAL_PROTECTED",
+                    "VERSION_CONFLICT",
+                    "STALE_SCOPE",
+                    "PREVIEW_EXPIRED",
+                    "PREVIEW_NOT_FOUND",
+                    "INVALID_TRANSLATION",
+                    "SHARED_NAME_PROTECTED"
+                  ]
+                }
+              },
+              "required": [
+                "entry_ref",
+                "status"
+              ],
+              "additionalProperties": false
+            },
+            "maxItems": 50
+          },
+          "committable": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "status",
+          "entries",
+          "committable"
+        ],
+        "additionalProperties": false
+      },
+      "description": "Preview changes to distinct entries in the selected scope. Only committable batches receive a preview ID and expiry in seconds."
+    },
+    "workbench.commit": {
+      "permission": "control",
+      "params": {
+        "type": "object",
+        "properties": {
+          "preview_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          }
+        },
+        "required": [
+          "preview_id"
+        ],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "$ref": "#/$defs/status"
+          },
+          "written": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 50
+          },
+          "conflicts": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "entry_ref": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 512
+                },
+                "status": {
+                  "$ref": "#/$defs/status"
+                },
+                "code": {
+                  "type": "string",
+                  "enum": [
+                    "DRAFT_CONFLICT",
+                    "MANUAL_PROTECTED",
+                    "VERSION_CONFLICT",
+                    "STALE_SCOPE",
+                    "PREVIEW_EXPIRED",
+                    "PREVIEW_NOT_FOUND",
+                    "INVALID_TRANSLATION",
+                    "SHARED_NAME_PROTECTED"
+                  ]
+                }
+              },
+              "required": [
+                "entry_ref",
+                "status"
+              ],
+              "additionalProperties": false
+            },
+            "maxItems": 50
+          },
+          "refresh": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "status",
+          "written",
+          "conflicts",
+          "refresh"
+        ],
+        "additionalProperties": false
+      },
+      "description": "Commit a single-use preview and report writes, conflicts and display refresh."
+    }
+  }
+}

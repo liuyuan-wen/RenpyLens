@@ -3,7 +3,7 @@ from copy import deepcopy
 import threading
 import uuid
 
-from core.tasks import TaskService
+from core.tasks import TaskService, TaskCancelled
 from plugin_host import HostServices
 from plugin_runtime.feature_packages import NATIVE_PLUGIN_IDS
 from renpylens_sdk.contracts import ServiceError, call_identity, CallIdentity, validate
@@ -44,8 +44,9 @@ class PluginAPI:
     def configuration(self,owner,params,patch=False):
         manifest=next((row for row in self.host.registry.discover() if row.id==owner and not row.error),None)
         if manifest is None:raise ServiceError('UNKNOWN_PLUGIN','Plugin is unavailable')
-        if self.development and owner in self.development.mounts:
-            return self.development.configuration(owner,params,patch)
+        development = self.development
+        if development and owner in development.mounts:
+            return development.configuration(owner,params,patch)
         game_id=params.get('game_id','')
         for attempt in range(2):
             snapshot=self.host.configuration.snapshot()
@@ -142,7 +143,8 @@ class PluginAPI:
                 plugin_scope.defer(close)
         config=deepcopy(self.host.config)
         config['target_lang']=scope['target_lang']
-        if self.development and owner in self.development.mounts:config=self.development.config_for(owner,config)
+        development = self.development
+        if development and owner in development.mounts:config=development.config_for(owner,config)
         fixed='game_id' in requested
         def operation(task):
             from request_policy import RequestOptions, RequestQuota
@@ -165,6 +167,10 @@ class PluginAPI:
                 return self.host.registry.invoke(manifest,'command',{'command_id':command['id'],'context':{
                     **services.metadata(manifest),'inputs':inputs,'command_context':context_id,
                     'selection':sources or ([current] if current else [])}},handler=services.handle,cancel=task.cancelled)
+            except ServiceError as error:
+                if error.code == 'CANCELLED':
+                    raise TaskCancelled() from error
+                raise
             finally:
                 with workflow.state_lock:workflow._command_contexts.pop(context_id,None)
         return tasks.start('plugin',scope,operation,plugin_id=owner,panel_id=params.get('panel_id',''),command_id=command['id'],fixed_context=fixed)

@@ -8,10 +8,46 @@ import uuid
 from core import logging as journal
 from request_policy import RequestPolicy, recovery_reasoning, translation_error_kind
 from renpylens_sdk.translation_types import BatchRequest, BatchResult, TranslationHistoryEntry
-from renpylens_sdk.translation_quality import validate_translation
+from renpylens_sdk.translation_quality import collapsed_batch_indices, validate_translation
 from renpylens_sdk.names import checked_name_updates, checked_batch_name_updates
-from renpylens_sdk.typography import encode_styles, decode_styles, checked_spans, slice_typography, single_line
+from renpylens_sdk.typography import encode_styles, decode_styles, checked_spans, slice_typography, single_line, strip_styles
 from translation_stream import TranslationProgress
+
+
+MAX_BATCH_SOURCE_CHARS = 6000
+MAX_SINGLE_ITEM_CHARS = 6000
+SINGLE_ITEM_CHUNK_CHARS = 4000
+
+_PROTECTED_TOKEN = re.compile(r'⟦RL_[^⟧]*⟧')
+_CHUNK_BOUNDARIES = (
+    re.compile(r'(?:\r?\n){2,}'),
+    re.compile(r'[\r\n]'),
+    re.compile(r'''[。！？.!?][」』”’"']*'''),
+    re.compile(r'\s+'),
+)
+
+
+def single_item_chunks(text):
+    '''Keep boundary whitespace verbatim outside the provider's trimmed response.'''
+    start = 0
+    while start < len(text):
+        end = min(start + SINGLE_ITEM_CHUNK_CHARS, len(text))
+        if end < len(text):
+            for pattern in _CHUNK_BOUNDARIES:
+                matches = list(pattern.finditer(text, start, end))
+                if matches:
+                    end = matches[-1].end()
+                    break
+            opening = text.rfind('⟦', start, end)
+            if opening >= start and (token := _PROTECTED_TOKEN.match(text, opening)) and token.end() > end:
+                end = opening if opening > start else token.end()
+                if end - start > SINGLE_ITEM_CHUNK_CHARS:
+                    raise ValueError('Protected token exceeds chunk budget')
+        chunk = text[start:end].rstrip()
+        while end < len(text) and text[end].isspace():
+            end += 1
+        yield chunk, text[start + len(chunk):end]
+        start = end
 
 
 class RequestItems(dict):
@@ -38,6 +74,46 @@ class BatchTranslator:
 
     def _request_items(self, request: BatchRequest, *, on_progress=None) -> dict[int, str]:
         raise NotImplementedError
+
+    def _request_chunks(self, request, projection_only):
+        # Keep all values and metadata private until the entire entry passes.
+        entry, = request.entries
+        result = RequestItems({})
+        parts, spans = [], []
+        start = offset = 0
+        for chunk, separator in single_item_chunks(entry.source):
+            self.policy.check_cancelled()
+            if not strip_styles(chunk).strip():
+                parts.append(chunk)
+                offset += len(chunk)
+            else:
+                typography = slice_typography(entry.typography, start, start + len(chunk))
+                piece = replace(request, entries=(replace(entry, source=chunk, typography=typography),))
+                with journal.scope(request_id=uuid.uuid4().hex, parent_request_id=journal.context_fields()['request_id']):
+                    parsed = self._request_items(piece, on_progress=None)
+                self.policy.check_cancelled()
+                raw = parsed.get(1, '')
+                value = raw.strip()
+                if (not validate_translation(chunk, value).valid or
+                        sorted(_PROTECTED_TOKEN.findall(chunk)) != sorted(_PROTECTED_TOKEN.findall(value))):
+                    return RequestItems({})
+                validation = replace(piece, extract_names=True) if projection_only else piece
+                result.name_updates.extend(checked_name_updates(getattr(parsed, 'name_updates', ()), validation, {0}))
+                speaker = getattr(parsed, 'speaker_translations', {}).get(1)
+                if speaker:
+                    result.speaker_translations.setdefault(1, speaker)
+                shift = offset - (len(raw) - len(raw.lstrip()))
+                for span in checked_spans(raw, getattr(parsed, 'style_spans', {}).get(0)):
+                    spans.append({**span, 'start':span['start'] + shift, 'end':span['end'] + shift})
+                parts.append(value)
+                offset += len(value)
+            parts.append(separator)
+            offset += len(separator)
+            start += len(chunk) + len(separator)
+        result[1] = ''.join(parts)
+        if spans:
+            result.style_spans[0] = checked_spans(result[1], spans)
+        return result
 
     def translate_batch(self, request: BatchRequest, *, on_progress=None) -> BatchResult:
         from renpylens_sdk.automatic_names import NamesPolicy
@@ -143,7 +219,24 @@ class BatchTranslator:
                     encoded, lookup = entry.source, {}
                 entries.append(replace(entry, source=encoded))
                 lookups.append(lookup)
+            if len(indices) > 1:
+                groups = [[]]
+                length = 0
+                for index, entry in zip(indices, entries):
+                    if groups[-1] and length + len(entry.source) > MAX_BATCH_SOURCE_CHARS:
+                        groups.append([])
+                        length = 0
+                    groups[-1].append(index)
+                    length += len(entry.source)
+                if len(groups) > 1:
+                    work.extend((group, retry_available, recovery) for group in reversed(groups))
+                    return
+            chunked = len(indices) == 1 and len(entries[0].source) > MAX_SINGLE_ITEM_CHARS
+
             def progress(event):
+                # A numbered stream boundary is provisional until the batch is checked.
+                if event.state == 'boundary':
+                    return
                 value, spans = decode_styles(event.text, lookups[event.index], pending=event.state == 'partial')
                 if getattr(self, '_structured_typography',False):
                     spans = checked_spans(value,event.style_spans)
@@ -154,9 +247,13 @@ class BatchTranslator:
                                      source_lang=sl, target_lang=tl,
                                      history=request.histories[indices[0]] if request.histories is not None else request.history,
                                      histories=tuple(request.histories[index] for index in indices) if request.histories is not None else None)
-                with recovery_reasoning(recovery), journal.batch_scope(subrequest), journal.scope(request_id=request_id,
+                large_background = self.policy.options.priority == 'background' and len(indices) >= 4
+                with recovery_reasoning(recovery, batch_size_escalation=large_background), journal.batch_scope(subrequest), journal.scope(request_id=request_id,
                         parent_request_id=journal.context_fields().get('request_id','')):
-                    parsed = self._request_items(subrequest, on_progress=progress if on_progress else None)
+                    if chunked:
+                        parsed = self._request_chunks(subrequest, projection_only)
+                    else:
+                        parsed = self._request_items(subrequest, on_progress=progress if on_progress else None)
             except CancelledError:
                 raise
             except Exception as error:
@@ -175,16 +272,24 @@ class BatchTranslator:
                 return
 
             missing = []
+            candidates = []
             speaker_translations = getattr(parsed, 'speaker_translations', {})
             for position, index in enumerate(indices, 1):
                 value, spans = decode_styles(parsed.get(position, ""), lookups[position - 1])
                 if position - 1 in getattr(parsed,'style_spans',{}):
                     spans = checked_spans(value,parsed.style_spans[position - 1])
+                if chunked and lookups[position - 1] and len(spans) != len(lookups[position - 1]):
+                    value, spans = '', []
                 quality = validate_translation(texts[index], value)
-                if quality.valid:
+                candidates.append((quality, value, spans))
+            collapsed = collapsed_batch_indices(
+                [texts[i] for i in indices], [q.text if q.valid else '' for q, _, _ in candidates])
+            for position, index in enumerate(indices, 1):
+                quality, value, spans = candidates[position - 1]
+                if quality.valid and position - 1 not in collapsed:
                     outcome.translations[index] = quality.text
                     speaker = speaker_translations.get(position)
-                    if speaker and characters[index].get('entry_type', 'dialogue') == 'dialogue':
+                    if speaker and characters[index].get('speaker') and characters[index].get('entry_type', 'dialogue') == 'dialogue':
                         outcome.speaker_translations[index] = speaker
                     # Validation trims surrounding whitespace, so ranges follow
                     # that same trim rather than an untrimmed provider string.
@@ -192,7 +297,7 @@ class BatchTranslator:
                     spans = [{**span, 'start':span['start'] - shift, 'end':span['end'] - shift} for span in spans]
                     outcome.style_spans[index] = checked_spans(quality.text, spans)
                     outcome.pending.discard(index)
-                    if on_progress:
+                    if on_progress and not chunked:
                         on_progress(TranslationProgress(index, quality.text, "boundary", outcome.style_spans[index]))
                 else:
                     missing.append(index)
@@ -200,7 +305,8 @@ class BatchTranslator:
                         on_progress(TranslationProgress(index, "", "reset"))
                     journal.emit("translation", "translation.quality_rejected", level="WARNING",
                                  request_id=request_id,entry_id=request.entries[index].id,index=index,
-                                 reason=quality.reason, source_length=quality.source_length,
+                                 reason='batch_duplicate_collapse' if position - 1 in collapsed else quality.reason,
+                                 source_length=quality.source_length,
                                  output_length=quality.translation_length)
             accepted = {position for position, index in enumerate(indices) if index not in missing}
             journal.stage('validated', event='translation.validated', count=len(indices),
@@ -232,8 +338,12 @@ class BatchTranslator:
                         updates, speaker_translation=outcome.speaker_translations.get(index, ''))
                     if text != outcome.translations[index] and validate_translation(entry.source, text).valid:
                         outcome.translations[index], outcome.style_spans[index] = text, spans
-                    if speaker and entry.character.get('entry_type', 'dialogue') == 'dialogue':
+                    if speaker and entry.character.get('speaker') and entry.character.get('entry_type', 'dialogue') == 'dialogue':
                         outcome.speaker_translations[index] = speaker
+            if chunked and accepted and on_progress and not keep_person_names:
+                index = indices[0]
+                on_progress(TranslationProgress(index, outcome.translations[index], 'boundary',
+                                                outcome.style_spans[index], outcome.speaker_translations.get(index, '')))
             if on_progress and accepted and (missing or work):
                 # Publish only checked rows before starting another subrequest. A
                 # numbered boundary from the streaming parser is still provisional.
@@ -248,7 +358,7 @@ class BatchTranslator:
             if not missing:
                 return
             if len(indices) == 1:
-                if retry_available:
+                if retry_available and not chunked:
                     recovery_event("recovery", len(missing))
                     work.append((missing, False, True))
                 else:

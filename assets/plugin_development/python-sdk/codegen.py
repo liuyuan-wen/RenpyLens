@@ -10,10 +10,13 @@ def plugin_python(manifest):
     from .authoring_services import SERVICES, DEFINITIONS, EVENTS
     declared=manifest.get('services',{})
     services={name:SERVICES.get(name,spec) for name,spec in declared.get('provides',{}).items()}
-    services.update({name:SERVICES[name] for name in declared.get('requires',{}) if name in SERVICES})
+    services.update({name:SERVICES[name] for group in ('requires', 'optional_requires') for name in declared.get(group,{}) if name in SERVICES})
     events={name:EVENTS.get(name,spec) for name,spec in manifest.get('events',{}).items()}
     events.update({name:EVENTS[name] for name in manifest.get('subscribes',[]) if name in EVENTS})
-    text=python_services(services,DEFINITIONS if any(name in SERVICES for name in services) else {},events,class_name='PluginServices')
+    from .authoring import referenced_definitions
+    definitions = referenced_definitions({'services': {name: spec for name, spec in services.items() if name in SERVICES}, 'events': events}, DEFINITIONS)
+    services = {name: {**spec, '$defs': referenced_definitions(spec, spec.get('$defs', DEFINITIONS))} for name, spec in services.items()}
+    text=python_services(services,definitions,events,class_name='PluginServices')
     text=text.replace('from .client import','from renpylens_sdk.client import')
     return text+'\nclass Services(PluginServices):\n    def __init__(self, context): self.context = context\n    def _require(self, service): return self.context.require(service)\n    def _subscribe(self, event, callback): return self.context.subscribe(event, callback)\n'
 
@@ -124,8 +127,11 @@ def plugin_typescript(manifest):
         if isinstance(node,list):return [resolve(value,names) for value in node]
         return node
     definitions = {}
+    from .authoring import referenced_definitions
     for name,spec in custom.items():
         check_service(spec)
+        spec = {**spec, '$defs': referenced_definitions(spec, spec.get('$defs', {}))}
+        custom[name] = spec
         names = {key:'Plugin_'+name.encode().hex()+'_'+key.encode().hex() for key in spec.get('$defs',{})}
         definitions[name] = names
         for key,definition in spec.get('$defs',{}).items():

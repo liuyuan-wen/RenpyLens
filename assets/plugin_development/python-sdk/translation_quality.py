@@ -73,6 +73,31 @@ def clean_text(text: str) -> str:
     ).strip()
 
 
+def collapsed_batch_indices(sources, translations) -> set[int]:
+    """Find identical outputs shared by sufficiently different source lines."""
+    groups = {}
+    for index, (source, translation) in enumerate(zip(sources, translations)):
+        value = clean_text(translation).strip().casefold()
+        if value:
+            groups.setdefault(value, {})[index] = clean_text(source).strip().casefold()
+
+    def substantial(source, chars, words):
+        parts = source.split()
+        return len(parts) >= words or len(''.join(parts)) >= chars
+
+    collapsed = set()
+    for group in groups.values():
+        distinct = set(group.values())
+        if len(distinct) >= 3:
+            if any(substantial(s, 12, 3) for s in distinct):
+                collapsed.update(group)
+        elif len(distinct) == 2 and all(substantial(s, 18, 4) for s in distinct):
+            left, right = (set(s.split()) for s in distinct)
+            if len(left & right) / len(left | right) < 0.6:
+                collapsed.update(group)
+    return collapsed
+
+
 def translation_structure_issue(source, translation, *, partial=False):
     """Reject new model scaffolding while preserving literal source formatting."""
     pending_line = partial and not translation.rstrip(' \t').endswith(('\n', '\r'))

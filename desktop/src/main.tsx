@@ -613,7 +613,7 @@ function App() {
         </main>
         <footer className="statusbar">
           <DailyQuotaNotice state={dailyQuota.data} compact>
-            <Button size="small" onClick={()=>openTranslationServices.current()}>{t("desktop.nav.services")}</Button>
+            <Button size="small" onClick={()=>openTranslationServices.current()}>{t("rate.daily_quota_upgrade")}</Button>
           </DailyQuotaNotice>
           <div className="status-left">
             <span

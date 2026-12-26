@@ -1,6 +1,6 @@
 """Ordered Python operations and effect summaries, without executing game code."""
 import ast
-from .runtime_compat import text as text_value, python_source, parse_python
+from .runtime_compat import literal_node, string_types, text as text_value, python_source, parse_python
 
 from .expressions import parse_expression_ir, source, statement_reads
 from .model import EffectIR, SymbolRef
@@ -201,7 +201,7 @@ def program(source_text, local_names=(), local_owner="", call_resolver=None, ini
                     if supported:
                         branch = variants[-1]
                         for text, variant in reversed(list(zip(texts[:-1], variants[:-1]))):
-                            test = ast.Compare(left=node.value.args[0], ops=[ast.Eq()], comparators=[ast.Str(s=text)])
+                            test = ast.Compare(left=node.value.args[0], ops=[ast.Eq()], comparators=[literal_node(text)])
                             branch = [ast.If(test=test, body=variant, orelse=branch)]
                         executable_stack.add(key)
                         result.extend(statements(branch, guard))
@@ -232,7 +232,7 @@ def program(source_text, local_names=(), local_owner="", call_resolver=None, ini
                         if hasattr(call_resolver, 'assignment'):
                             call_resolver.assignment(target, item)
                         if isinstance(target, ast.Name):
-                            if isinstance(expression(item).constant_value, str):
+                            if isinstance(expression(item).constant_value, string_types):
                                 strings.add(target.id)
                             else:
                                 strings.discard(target.id)
@@ -264,7 +264,7 @@ def program(source_text, local_names=(), local_owner="", call_resolver=None, ini
                     if isinstance(target, ast.Name):
                         name = source(value.func) if isinstance(value, ast.Call) else ""
                         literal = expression(value)
-                        if name == "renpy.input" or literal.constant_known and isinstance(literal.constant_value, str) or (
+                        if name == "renpy.input" or literal.constant_known and isinstance(literal.constant_value, string_types) or (
                                 isinstance(value, ast.Call) and isinstance(value.func, ast.Attribute)
                                 and isinstance(value.func.value, ast.Name) and value.func.value.id in strings):
                             strings.add(target.id)
@@ -395,7 +395,7 @@ def program(source_text, local_names=(), local_owner="", call_resolver=None, ini
                         call_resolver.merge(normal_state)
                     strings.clear(); strings.update(before & normal_strings)
                     if handler.name and hasattr(call_resolver, 'deleted'):
-                        target = ast.Name(id=handler.name, ctx=ast.Store()) if isinstance(handler.name, str) else handler.name
+                        target = ast.Name(id=handler.name, ctx=ast.Store()) if isinstance(handler.name, string_types) else handler.name
                         call_resolver.deleted(target)
                     type_effects = call_effects(handler.type, guard) if handler.type is not None else []
                     exception = source(handler.type) if handler.type is not None else ''

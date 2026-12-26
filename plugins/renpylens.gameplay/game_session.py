@@ -1,6 +1,7 @@
 """Own the selected game, hook transport, native bridge and process lifecycle."""
 from dataclasses import asdict, replace
 from functools import wraps
+from contextvars import ContextVar
 from pathlib import Path
 import json
 import os
@@ -16,8 +17,8 @@ from core import logging as journal
 from renpylens_sdk.contracts import ServiceError, CancellationSignal, call_cancelled
 from core.hook_server import HookServer
 from core.locking import state_operation
-from engine_adapters import detect_game, uninstall_hook, game_launch_environment, engine_adapter, HookOptions, renpy_hook_directory
-from injector import resolve_game_launch, launch_game, is_game_running, renpy_semantics_current
+from engine_adapters import detect_game, uninstall_hook_result, game_launch_environment, engine_adapter, HookOptions, renpy_hook_directory
+from injector import HookRemovalResult, resolve_game_launch, launch_game, is_game_running, renpy_semantics_current
 from i18n import tr, resource_path, manager
 
 
@@ -60,6 +61,32 @@ def session_command(method):
     def run(self, *args, **kwargs):
         with self._commands:
             return method(self, *args, **kwargs)
+    return run
+
+
+# Thread/task local admission plus a durable witness for callbacks on worker threads.
+_bridge_permission = ContextVar('game_bridge_permission', default=True)
+_control_admission = ContextVar('game_control_admission', default=None)
+
+
+def check_control_admission():
+    check = _control_admission.get()
+    if check is not None:
+        check()
+
+
+def bridge_operation(method):
+    @wraps(method)
+    def run(self, *args, allow_bridge_install=True, **kwargs):
+        allowed = allow_bridge_install and _bridge_permission.get()
+        # Some internal isolated callers construct a session before __init__.
+        with self.__dict__.setdefault('_commands', threading.RLock()):
+            check_control_admission()
+            token = _bridge_permission.set(allowed)
+            try:
+                return method(self, *args, allow_bridge_install=allowed, **kwargs)
+            finally:
+                _bridge_permission.reset(token)
     return run
 
 
@@ -781,11 +808,11 @@ class GameSession:
         with journal.cleanup_stage('uninstall.recheck', game_id=target.cache_id):
             self.check_uninstall_target(target)
         with journal.cleanup_stage('hook.uninstall', game_id=target.cache_id):
-            return self._remove_game_hook(target)
+            return self._remove_game_hook(target).as_tuple()
 
-    def _remove_game_hook(self, target):
-        result = self.engine_adapter(target.engine).uninstall(target)
-        if result[0]:
+    def _remove_game_hook(self, target) -> HookRemovalResult:
+        result = uninstall_hook_result(self.engine_adapter(target.engine), target)
+        if result.outcome == 'removed':
             self.jobs.submit(_collect_startup_snapshots)
         return result
 
@@ -794,7 +821,10 @@ class GameSession:
         return is_game_running(executable)
 
     @journal.operation('game', 'hook.installed')
+    @session_command
     def install_bridge(self):
+        if not _bridge_permission.get():
+            raise ServiceError('BRIDGE_INSTALL_REQUIRED', 'bridge_install_required')
         with self.state_lock:
             target, session = self.state.target, self.state.session_id
             if not target:
@@ -827,38 +857,117 @@ class GameSession:
     def cancel_window_pick(self):
         self._window_pick_cancel.set()
 
+    def deployment_allowed(self, game_id, session_id):
+        return (_bridge_permission.get() and
+                getattr(self, '_deployment_permissions', {}).get((game_id, session_id), True))
+
+    def _bridge_preflight(self, operation, allowed, *, pid=None):
+        if not allowed:
+            requirement = self.bridge_requirement(operation, pid=pid)
+            if requirement != 'ready':
+                code = {'unsupported': 'UNSUPPORTED', 'restart_required': 'RESTART_REQUIRED'}.get(
+                    requirement, 'BRIDGE_INSTALL_REQUIRED')
+                raise ServiceError(code, requirement)
+
+    def _admit_bridge_operation(self, allowed):
+        target = self.state.target
+        # Called only after preflight succeeds. A later explicit GUI command may
+        # authorize this session again; unrelated sessions never share a switch.
+        self._deployment_permissions = {(target.cache_id, self.state.session_id): allowed}
+
+    def bridge_requirement(self, operation, *, pid=None):
+        target = self.state.target
+        if target is None:
+            return 'unsupported'
+        adapter = self.engine_adapter(target.engine)
+        if operation == 'start_bridge' and not adapter.bridge_factory:
+            return 'unsupported'
+        attaching = operation in ('attach', 'attach_running', 'attach_process')
+        if operation == 'start':
+            attaching = bool(self.state.process and self.state.process.poll() is None
+                             or is_game_running(self.state.executable))
+        connected = bool(self.state.bridge and self.state.bridge.connected)
+        if target.engine == 'yofu' and not connected:
+            # Bridge.start refreshes the file patch with a fresh port/token.
+            return 'bridge_update_required' if self.state.installed else 'bridge_install_required'
+        if attaching and adapter.attach_requires_restart and not connected:
+            return 'restart_required'
+        # Native in-memory bridges only validate their backend. YOFU's bridge
+        # installs a file hook and must follow the file deployment rules.
+        file_bridge = not adapter.bridge_factory or target.engine == 'yofu'
+        needs_install = file_bridge and (not attaching or adapter.install_before_attach
+                                         or bool(adapter.bridge_factory))
+        if needs_install:
+            if not self.state.installed:
+                return 'bridge_install_required'
+            if self.state.config_dirty:
+                return 'bridge_update_required'
+        if target.engine == 'renpy' and not renpy_semantics_current(
+                self.hook_options().renpy_source, renpy_hook_directory(target), socket_port=self.server.port):
+            return 'bridge_update_required'
+        if attaching and not adapter.attach and not adapter.bridge_factory:
+            pending = self.state.process and self.state.process.poll() is None
+            if not (self.translation.hook_session_ready or pending):
+                return 'restart_required'
+        # RPG Maker hot attach executes guest bootstrap code with filesystem
+        # writes. Until that adapter offers a read-only admission it is manual.
+        if attaching and target.engine in ('rpgmaker_mv', 'rpgmaker_mz'):
+            return 'bridge_update_required'
+        required = getattr(self, 'guest_deployment_required', None)
+        if required and required():
+            return 'bridge_update_required'
+        return 'ready'
+
     @session_command
-    def attach_process(self, pid):
+    @bridge_operation
+    def attach_process(self, pid, *, allow_bridge_install=True, expected_game_id=None):
         from core.game_connection import game_target_for_process
         from process_runtime import process_ancestry
         target = game_target_for_process(pid)
+        if expected_game_id is not None or not allow_bridge_install:
+            selected = self.state.target
+            if (not selected or expected_game_id is not None and selected.cache_id != expected_game_id
+                    or target.cache_id != selected.cache_id
+                    or os.path.normcase(os.path.realpath(target.exe_path)) !=
+                       os.path.normcase(os.path.realpath(self.state.executable))):
+                raise ServiceError('INVALID_ARGUMENT', 'PID does not belong to the selected game')
+        self._bridge_preflight('attach', allow_bridge_install, pid=pid)
         if not self.state.target or os.path.normcase(target.exe_path) != os.path.normcase(self.state.executable):
             self.select_game(target.exe_path)
         elif self.state.process and self.state.process.poll() is None:
             current_pid = self.state.process.pid
             if current_pid not in process_ancestry(pid) and pid not in process_ancestry(current_pid):
+                if expected_game_id is not None or not allow_bridge_install:
+                    raise ServiceError('INVALID_ARGUMENT', 'PID is unrelated to the active game process')
                 raise ValueError(str(tr('dialog.game_connection_active')))
+        self._admit_bridge_operation(allow_bridge_install)
         self.prepare_translation()
-        result = self.attach_running(pid=pid)
+        result = self.attach_running(pid=pid, allow_bridge_install=allow_bridge_install)
         self.state.running = True
         self.publish('game_status', {'running': True})
         return result
 
     @session_command
-    def start_game(self):
+    @bridge_operation
+    def start_game(self, *, allow_bridge_install=True):
         if not self.state.target:
             raise ValueError("Select a game first")
+        self._bridge_preflight('start', allow_bridge_install)
+        self._admit_bridge_operation(allow_bridge_install)
         self.prepare_translation()
         if ((self.state.process and self.state.process.poll() is None)
                 or is_game_running(self.state.executable)):
-            result = self.attach_running()
+            result = self.attach_running(allow_bridge_install=allow_bridge_install)
             self.state.running = True
             self.publish("game_status", {"running":True})
             return result
-        return self.launch_selected()
+        return self.launch_selected(allow_bridge_install=allow_bridge_install)
 
     @journal.operation('game', 'game.attached')
-    def attach_running(self, *, pid=None):
+    @bridge_operation
+    def attach_running(self, *, pid=None, allow_bridge_install=True):
+        self._bridge_preflight('attach', allow_bridge_install, pid=pid)
+        self._admit_bridge_operation(allow_bridge_install)
         with self.state_lock:
             target, session, server = self.state.target, self.state.session_id, self.server
             adapter = self.engine_adapter(target.engine)
@@ -875,7 +984,7 @@ class GameSession:
             if not (self.state.bridge and self.state.bridge.connected):
                 raise ValueError(str(tr("dialog.rgss3_restart_required")))
         elif adapter.bridge_factory:
-            self.start_bridge(attach=True, **({'pid': pid} if pid is not None else {}))
+            self.start_bridge(attach=True, **({} if allow_bridge_install else {'allow_bridge_install': False}), **({'pid': pid} if pid is not None else {}))
         elif adapter.attach and (pid is not None or not (self.translation.hook_session_ready or
                 (adapter.pending_launch_is_attached and pending)) or
                 (not adapter.pending_launch_is_attached and self.state.config_dirty)):
@@ -899,6 +1008,7 @@ class GameSession:
                     self.state.graph_id = ''
                     server.protocol.set_expected_session('')
             try:
+                check_control_admission()
                 process = adapter.attach(target, self.hook_options(), pid)
                 if process is None:
                     raise ServiceError('GAME_ATTACH_FAILED', 'The game process could not be attached')
@@ -938,7 +1048,10 @@ class GameSession:
         return {"running":True}
 
     @journal.operation('game', 'game.started')
-    def launch_selected(self):
+    @bridge_operation
+    def launch_selected(self, *, allow_bridge_install=True):
+        self._bridge_preflight('launch', allow_bridge_install)
+        self._admit_bridge_operation(allow_bridge_install)
         self.restart_server(self.config.get('socket_port', self.server.port))
         with self.state_lock:
             target = self.state.target
@@ -956,23 +1069,27 @@ class GameSession:
                     self.runtime_story.cancel()
             self.server.protocol.set_expected_session(self.state.session_id if adapter.session_identity else '')
             install = not self.state.installed or self.state.config_dirty
+        self._admit_bridge_operation(allow_bridge_install)
         self._queue_render_warmup(target, self.state.session_id)
-        if install or (target.engine == 'renpy' and not renpy_semantics_current(
-                self.hook_options().renpy_source, renpy_hook_directory(target), socket_port=self.server.port)):
+        if (allow_bridge_install or not adapter.bridge_factory) and (install or (target.engine == 'renpy' and not renpy_semantics_current(
+                self.hook_options().renpy_source, renpy_hook_directory(target), socket_port=self.server.port))):
             self.install_bridge()
         environment = None if adapter.bridge_factory else self.startup_render_environment(adapter.launch_environment(target))
         if target.engine in ('rpgmaker_mv', 'rpgmaker_mz'):
             environment = dict(environment or os.environ, RENPYLENS_RPGM_SESSION=self.state.session_id)
-        return self._launch_selected(target, adapter, environment)
+        return self._launch_selected(target, adapter, environment, allow_bridge_install=allow_bridge_install)
 
+    @bridge_operation
     @state_operation
-    def _launch_selected(self, target, adapter, environment):
+    def _launch_selected(self, target, adapter, environment, *, allow_bridge_install=True):
+        self._bridge_preflight('launch', allow_bridge_install)
         spec = self.state.launch
         if adapter.bridge_factory:
-            self.start_bridge()
+            self.start_bridge(**({} if allow_bridge_install else {'allow_bridge_install': False}))
         else:
             if self.engine_adapter(self.state.target.engine).hook_startup_timeout:
                 self.translation.reset_hook_session_state()
+            check_control_admission()
             self.state.process = launch_game(self.state.executable,arguments=spec.arguments if spec else (),
                 working_directory=spec.working_directory if spec else None,environment=environment)
             if self.state.process is None:
@@ -1334,11 +1451,15 @@ class GameSession:
         except OSError:return
         self._startup_render_file=None
 
-    def start_bridge(self, *, attach=False, pid=None):
+    @bridge_operation
+    def start_bridge(self, *, attach=False, pid=None, allow_bridge_install=True):
+        self._bridge_preflight('start_bridge', allow_bridge_install, pid=pid)
+        self._bridge_preflight('attach' if attach else 'launch', allow_bridge_install, pid=pid)
+        self._admit_bridge_operation(allow_bridge_install)
         if self.state.bridge and self.state.bridge.connected:
             return
         self.close_bridge()
-        if not self.state.installed or self.state.config_dirty:
+        if allow_bridge_install and (not self.state.installed or self.state.config_dirty):
             self.install_bridge()
         self.translation.reset_hook_session_state()
         def receive(packet):
@@ -1351,11 +1472,13 @@ class GameSession:
                 self._receive_message(dict(packet,engine=engine,session_id=session,graph_id=graph))
             else:
                 protocol.receive_packet(json.dumps(packet,ensure_ascii=False).encode("utf-8"), native_bridge=True)
+        check_control_admission()
         bridge = self.engine_adapter(self.state.target.engine).bridge_factory(
             self.state.target, self.state.session_id, receive, self.config.get('prefetch_count', 10))
         self.state.bridge = bridge
         spec = self.state.launch
         try:
+            check_control_admission()
             bridge.start(self.state.executable, arguments=spec.arguments if spec else "",
                          working_directory=spec.working_directory if spec else None, attach=attach,
                          **({'pid': pid} if pid is not None else {}))
@@ -1510,11 +1633,11 @@ class GameSession:
         self.check_uninstall_target(self.state.target)
         self.close_bridge()
         self._hook_start_deadline = None
-        ok, message = self._remove_game_hook(self.state.target)
-        if not ok:
-            raise RuntimeError(message)
+        result = self._remove_game_hook(self.state.target)
+        if result.outcome == 'failed':
+            raise RuntimeError(result.message)
         self._stop_story()
         self.discard_startup_render()
         self.state.installed = False
         self.translation.reset_hook_session_state()
-        return {'message':message, 'game_hook':self.hook_cleanup_status()}
+        return {'message':result.message, 'game_hook':self.hook_cleanup_status()}

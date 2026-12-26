@@ -97,6 +97,11 @@ class _ContentInterfaces(VisibleInterfaces):
 
 
 class TranslationService:
+    def observed_snapshot(self, count, *, include_current=True, kind="all"):
+        """Restricted live-history reader for host observation consumers."""
+        return self.dialogue_history.observed_snapshot(count, include_current=include_current, kind=kind,
+                                                       target_lang=self.config['target_lang'])
+
     def __init__(self, *, config, cache, session, state_lock, publish, display, refresh_texts,
                  set_status, task_active, jobs, reading_progress, plugin_registry=None, engines=None, batch_service=None,
                  session_controls=None, current_text_event=lambda _:None, prefetch_service=None, basic_prefetch=False):
@@ -183,6 +188,10 @@ class TranslationService:
         self.formatted_overlay_runs = ('', [])
         self.screen_text_active = False
         self.dialogue_history = DialogueHistory()
+        self._history_display_lock = threading.Lock()
+        self._observed_body = None
+        self._early_bodies = {}
+        self._displayed_choices = {}
         self.branch_client_generation = -1
         self.translator = None
         self._realtime_spare = None
@@ -460,8 +469,10 @@ class TranslationService:
         page=freeze_page(self,str(text),is_partial,packed=self._packed_runtime())
         visible = self.current_text or {}
         same_source = data.get('what','') == visible.get('source') and data.get('choices',[]) == visible.get('choices',[])
-        if page['data']['page_progress'] != 'ready':
-            if isinstance(text,FailedPreview) or same_source and visible.get('state')=='failed':
+        if isinstance(text, FailedPreview):
+            page['data']['page_progress'] = 'failed'
+        elif page['data']['page_progress'] != 'ready':
+            if same_source and visible.get('state')=='failed':
                 page['data']['page_progress'] = 'failed'
             elif same_source and visible.get('state')=='partial':
                 page['data']['page_progress'] = 'partial'
@@ -591,7 +602,63 @@ class TranslationService:
             story=page['story']
             if page is self._published_page and not self._page_was_left(
                     (story['session_id'],story['state_version']),story['graph_id']):
-                self.display(page['text'],page=self.dialogue_reveal.project(page),**flags)
+                delivered = self.display(page['text'],page=self.dialogue_reveal.project(page),**flags)
+                if delivered is not False and page is self._published_page:
+                    self._record_displayed_page(page, flags)
+
+    def _record_displayed_page(self, page, flags):
+        data, story = page['data'], page['story']
+        if (page.get('screen_text') or page.get('is_partial') or flags.get('is_partial') or flags.get('is_status')
+                or not page['text'] or (story['state_version'] < 0 and page['generation'] != self.text_generation)
+                or data.get('page_progress') != 'ready' or page['game_id'] != self.cache.game_id):
+            return
+        scope = (page['game_id'], story['session_id'], story['graph_id'], story['state_version'])
+        evidence = dict(target_lang=page['target_lang'], generation=page['generation'])
+        choices = {}
+        body = None
+        for unit in story['units']:
+            binding = unit['binding']
+            if unit['role'] == 'choice':
+                key = (*scope, binding['menu_id'], binding['choice_index'])
+                choices[key] = (unit['source'].strip(), dict(evidence, translation=unit['translation']))
+            elif unit['role'] == 'dialogue':
+                body = unit['translation']
+        if body is None and data.get('what'):
+            # Legacy dialogue without a script node has no engine binding.
+            body = data.get('translation')
+        with self._history_display_lock:
+            if choices:
+                self._displayed_choices = choices
+            if not body:
+                return
+            evidence['translation'] = body
+            source = data['what'].strip()
+            if self._observed_body and self._observed_body[:2] == (scope, source):
+                self.dialogue_history.record_displayed_translation(
+                    observation=self._observed_body[2], **evidence)
+            elif scope[1] and scope[3] >= 0:
+                # Fast display can precede the corresponding ordered history event.
+                self._early_bodies[scope, source] = evidence
+                if len(self._early_bodies) > self.dialogue_history.limit:
+                    self._early_bodies.pop(next(iter(self._early_bodies)))
+
+    def _bind_history_body(self, event, item):
+        version = event.get('state_version')
+        scope = (self.cache.game_id, str(event.get('session_id') or ''),
+                 event.get('graph_id', self.latest_hook_graph), version if type(version) is int else -1)
+        with self._history_display_lock:
+            token = self.dialogue_history.current_observation()
+            source = item['what'].strip()
+            self._observed_body = (scope, source, token) if source else None
+            evidence = self._early_bodies.pop((scope, source), None)
+            if evidence:
+                self.dialogue_history.record_displayed_translation(observation=token, **evidence)
+
+    def _reset_display_evidence(self):
+        with self._history_display_lock:
+            self._observed_body = None
+            self._early_bodies.clear()
+            self._displayed_choices.clear()
 
     def page_snapshot(self):
         with self._publication_lock:
@@ -1413,6 +1480,7 @@ class TranslationService:
         self.runtime_text_affixes.clear()
 
     def reset_dialogue_history(self):
+        self._reset_display_evidence()
         self.dialogue_history.clear()
         self.current_history_snapshot = ()
         self.current_choice_items = []
@@ -1978,6 +2046,14 @@ class TranslationService:
                 selected['id'] = self.dialogue_history.observe(selected,
                     position=message.get('history_position'),
                     event_id=('choice', session_id, menu_id, version, choice_index))
+                with self._history_display_lock:
+                    key = (self.cache.game_id, session_id, graph, visit, menu_id, choice_index)
+                    displayed = self._displayed_choices.get(key)
+                    if displayed and displayed[0] in (choice.strip(), selected['display_text'].strip()):
+                        self.dialogue_history.record_displayed_translation(
+                            observation=self.dialogue_history.current_observation(), **displayed[1])
+                    if displayed:
+                        self._displayed_choices.clear()
                 record=cache_item(selected, prefix, self.config,complete=self.dialogue_history.complete)
                 self._history_observations.submit(self.cache.observe_sources,[record],scope=self.cache.scope_token())
         if route_fact:
@@ -2703,6 +2779,7 @@ class TranslationService:
             native_prefix = ()
         else:
             identity=self.dialogue_history.observe(item,position=event.get('history_position'),event_id=event_id)
+            self._bind_history_body(event, item)
             if site and identity in self.predicted_items:
                 self.predicted_items[identity]['_actual'] = True
         return item,identity,native_prefix,parent
@@ -4482,6 +4559,7 @@ class TranslationService:
                 if version < self.latest_hook_state_version and 'route_revision' not in message:
                     return
             if message.get('reason') == 'rollback':
+                self._reset_display_evidence()
                 self.dialogue_history.rollback()
             else:
                 self.reset_dialogue_history()

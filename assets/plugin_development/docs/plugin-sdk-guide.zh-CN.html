@@ -6,7 +6,47 @@
 <p>RenpyLens 插件可以增加翻译引擎、工作台命令、由宿主渲染的页面和独立 Web
 窗口。所有插件使用本指南定义的同一套 Python 和 Web SDK 接口。</p>
 <p>可以从<a href="plugin-examples.zh-CN.html">插件开发示例</a>中选择最接近需求的起点。</p>
-<nav class="contents" aria-label="目录"><strong>目录</strong><ul><li><a href="#section-2">按需求选择公共扩展入口</a></li><li><a href="#section-3">命令上下文、任务与界面位置</a></li><li><a href="#section-4">自身配置，不再复制整个应用设置</a></li><li><a href="#section-5">可选提供者与翻译组合</a></li><li><a href="#section-6">当前对白与显示实例</a></li><li><a href="#section-7">浮窗与内嵌翻译</a></li><li><a href="#section-8">在自己的目录测试和联调</a></li><li><a href="#section-9">独立开发入口</a></li><li><a href="#section-12">游戏扩展与主页入口</a></li><li><a href="#section-13">翻译请求的对话上下文</a></li><li><a href="#section-14">翻译字体与局部样式</a></li><li><a href="#section-15">自动收录专名</a></li><li><a href="#section-16">从页面或命令处理文本</a></li><li><a href="#section-17">批量翻译并受保护保存</a></li><li><a href="#section-18">识别图像</a></li><li><a href="#section-19">订阅事件与后台任务</a></li><li><a href="#section-20">请求取消与进度</a></li><li><a href="#section-21">安装和调试</a></li><li><a href="#section-22">运行时与公开服务</a></li><li><a href="#section-24">插件结构</a></li><li><a href="#section-25">翻译引擎</a></li><li><a href="#section-26">工作台命令</a></li><li><a href="#section-27">插件上下文</a></li><li><a href="#section-28">封面与图库候选</a></li><li><a href="#section-29">设置和命令输入</a></li><li><a href="#section-30">声明式 UI</a></li><li><a href="#section-31">自定义 Web 窗口</a></li><li><a href="#section-32">生命周期和兼容性</a></li><li><a href="#section-33">测试、打包和分发</a></li></ul></nav><h2 id="section-2">按需求选择公共扩展入口</h2>
+<nav class="contents" aria-label="目录"><strong>目录</strong><ul><li><a href="#section-2">使用公开开发包自动化开发</a></li><li><a href="#section-3">按需求选择公共扩展入口</a></li><li><a href="#section-4">命令上下文、任务与界面位置</a></li><li><a href="#section-5">自身配置，不再复制整个应用设置</a></li><li><a href="#section-6">可选提供者与翻译组合</a></li><li><a href="#section-7">当前对白与显示实例</a></li><li><a href="#section-8">浮窗与内嵌翻译</a></li><li><a href="#section-9">在自己的目录测试和联调</a></li><li><a href="#section-10">独立开发入口</a></li><li><a href="#section-13">游戏扩展与主页入口</a></li><li><a href="#section-14">翻译请求的对话上下文</a></li><li><a href="#section-15">翻译字体与局部样式</a></li><li><a href="#section-16">自动收录专名</a></li><li><a href="#section-17">从页面或命令处理文本</a></li><li><a href="#section-18">批量翻译并受保护保存</a></li><li><a href="#section-19">识别图像</a></li><li><a href="#section-20">订阅事件与后台任务</a></li><li><a href="#section-21">请求取消与进度</a></li><li><a href="#section-22">安装和调试</a></li><li><a href="#section-23">运行时与公开服务</a></li><li><a href="#section-25">插件结构</a></li><li><a href="#section-26">翻译引擎</a></li><li><a href="#section-27">工作台命令</a></li><li><a href="#section-28">插件上下文</a></li><li><a href="#section-29">封面与图库候选</a></li><li><a href="#section-30">设置和命令输入</a></li><li><a href="#section-31">声明式 UI</a></li><li><a href="#section-32">自定义 Web 窗口</a></li><li><a href="#section-33">生命周期和兼容性</a></li><li><a href="#section-34">测试、打包和分发</a></li></ul></nav><h2 id="section-2">使用公开开发包自动化开发</h2>
+<p>Windows 便携版优先使用 <code>runtime/RenpyLensCLI.exe sdk &lt;command&gt;</code>。
+也可用 Python 入口 <code>python -m renpylens_sdk &lt;command&gt;</code>，省略 <code>sdk</code> 前缀。
+日常开发只需公开开发包，无需宿主源码。开发包中的 Skill 位于
+<code>skills/renpylens-plugin-development/SKILL.md</code>，文档源文件为
+<code>docs/skills/renpylens-plugin-development/SKILL.md</code>。
+<code>doctor --json</code> 会报告实际找到的 Skill、文档、示例、解释器和宿主信息。</p>
+<p>使用 <code>dev</code>、<code>verify --live</code> 或 <code>session</code> 联调前，请在<strong>设置 → 游戏接入 → 本地开发工具</strong>中
+打开<strong>启用本地插件开发服务</strong>（默认关闭），允许本机工具临时挂载并运行可信插件代码。
+离线检查无需开启服务。可随时关闭服务，开发端口会随之关闭，安装授权也会清除。</p>
+<pre><code class="language-bash">python -m renpylens_sdk doctor --json
+python -m renpylens_sdk inspect --offline --summary --json
+python -m renpylens_sdk inspect --summary --json
+python -m renpylens_sdk inspect --event session.text --json
+python -m renpylens_sdk inspect library.media.source --json
+python -m renpylens_sdk create my-tool --id author.my-tool --template application --json
+python -m renpylens_sdk check my-tool --json
+python -m renpylens_sdk test my-tool --json
+python -m renpylens_sdk verify my-tool --live --command run --config-dir PROFILE --json
+python -m renpylens_sdk package my-tool output/my-tool.zip --verify --json
+python -m renpylens_sdk install output/my-tool.zip --enable --config-dir PROFILE --json
+python -m renpylens_sdk status author.my-tool --config-dir PROFILE --json
+</code></pre>
+<p>实现前先编写行为测试。生成的测试使用 <code>PluginTestCase</code>。
+<code>renpylens_sdk.scenarios</code> 提供模拟的 <code>session.text</code> 序列，覆盖流式输出、刷新去重、
+不同显示位置出现相同原文、会话切换和语言切换。还要测试取消和清理。
+模拟测试、宿主联调和真实游戏验收须分别验证。<code>verify --live</code> 通过同一连接挂载插件、
+获取命令或任务结果、收集有限的诊断信息并清理。逐阶段核对结果。
+后台插件省略 <code>--command</code>，仅激活成功无法证明订阅生效。</p>
+<p>自动化命令加上 <code>--json</code> 后返回 <code>{ok, command, data, error}</code>。检查退出码和 <code>ok</code>，
+查看错误码、出错阶段及任务终态（<code>completed</code>、<code>failed</code>、<code>cancelled</code>）。
+修复失败后重跑。安装超时可能导致结果不明，重试前先用 <code>status</code> 查询。
+如有部分成功或清理失败，应如实报告。交互式开发使用 <code>dev --watch</code>，按 <code>q</code> 或 Ctrl+C 退出。</p>
+<p>如需永久安装到当前配置，用户还须在同一分组打开<strong>允许本地开发工具安装和启用插件</strong>
+（<code>allow_local_plugin_install</code>，默认关闭）。不得绕过授权。Python 插件以当前用户的系统权限运行。
+源码、测试和 ZIP 中都不得包含凭据。检查打包警告，保留已验证的压缩包哈希。
+经授权更新时须指定 <code>--replace-version VERSION</code>。保留其他插件、草稿和人工译文。
+关闭授权不会停用已安装的插件。用 <code>status</code> 区分已安装文件与实际加载的代码，
+核对就绪状态、已加载版本和代次、入口文件哈希及 <code>matches_installed</code>。
+经同意重启宿主后再次核对。证据不足或仍需重启时不能判定通过。</p>
+<h2 id="section-3">按需求选择公共扩展入口</h2>
 <p>先看<a href="plugin-api-reference.zh-CN.html">生成的 API 参考</a>，或运行 <code>python -m renpylens_sdk inspect --offline</code>。在线 <code>inspect</code> 还会列出实际提供者与契约版本。默认显示业务能力，<code>--all</code> 才展示基础实现替换。</p>
 <table>
 <thead>
@@ -48,7 +88,7 @@
 </tr>
 </tbody></table>
 <p>普通需求先组合现有服务和界面贡献。需要窗口、文件归属或游戏传输等原生能力时，在宿主公共服务增加受限能力，再提供 SDK 客户端；业务策略留在插件中。基础实现替换用于更换整层实现，可能要求重启。</p>
-<h2 id="section-3">命令上下文、任务与界面位置</h2>
+<h2 id="section-4">命令上下文、任务与界面位置</h2>
 <p>命令 <code>scope</code> 为 <code>application</code>、<code>game</code>、<code>text</code> 或 <code>workbench</code>。应用级命令不需要游戏；游戏／文本操作在触发时、打开输入对话框前固定游戏、语言和所选原文，不会因焦点变化写入另一游戏。省略 scope 的旧命令继续沿用工作台选择与取消语义。<code>context.texts.open(game_id, language)</code> 显式打开的仓库也保持固定目标。</p>
 <p><code>context.tasks.run(command_id, game_id=..., target_lang=..., sources=...)</code> 返回带 <code>id</code>、<code>snapshot()</code>、<code>cancel()</code>、<code>wait()</code> 的句柄。任务拥有自己的状态、进度和结果，不占用工作台或其他插件的任务槽。每插件仍串行执行：启动命令的回调应先返回，再等待同一插件执行新命令；不要在自己的活动命令中等待新命令。长期订阅用 <code>context.spawn</code>，循环检查取消，并用 <code>defer</code> 注册释放。停止／重载统一取消和排空，迟到结果不能写入。</p>
 <p><code>context.ui.choose_file(save=False, title=&#39;选择文件&#39;, filter=&#39;*.txt&#39;)</code> 打开宿主对话框，取消返回空路径；<code>context.progress(done,total,message)</code> 更新本次任务进度，无需自行管理原生通信。</p>
@@ -61,7 +101,7 @@
 }
 </code></pre>
 <p>位置包括 <code>home</code>、<code>library.game</code>、<code>library.details</code>、<code>workbench</code>、<code>texts</code>、<code>translation.services</code> 和 <code>settings</code>。缺少游戏／文本上下文时隐藏相应操作。面板复用声明式控件或隔离 HTML。旧 toolbar、home_actions 和面板声明适配到同一路径，页面不识别特定插件 ID。插件停止或失败后撤销操作、面板并关闭窗口。</p>
-<h2 id="section-4">自身配置，不再复制整个应用设置</h2>
+<h2 id="section-5">自身配置，不再复制整个应用设置</h2>
 <p><code>context.config.get()</code> 读取默认值和已保存字段；<code>patch({&#39;field&#39;:value})</code> 只更新声明字段，与设置表单共用提交及密码保存路径。<code>update(transform)</code> 在版本冲突时重试，回调返回需更新的字段；<code>subscribe(callback)</code> 在提交后读取自身新值。</p>
 <pre><code class="language-python">values = context.config.get()
 context.config.patch({&#39;label&#39;: &#39;我的标签&#39;})  # label 已在 settings 声明
@@ -70,26 +110,26 @@ per_game.patch({&#39;enabled&#39;: True})
 stop_listening = per_game.subscribe(lambda values: context.log(&#39;游戏设置已变化&#39;))
 </code></pre>
 <p>清单 <code>game_settings_schema</code> 校验每游戏业务 JSON。局部更新保留其他插件和游戏的数据。自身配置、会话、交互、任务及能力目录为自动可用的宿主服务；<code>context.settings</code> 作为调用快照继续兼容。<code>context.config.shortcuts()</code> 读取自身声明的快捷键，并保留显式清空的按键。Ren’Py／RPGM 工具已使用这些客户端。</p>
-<h2 id="section-5">可选提供者与翻译组合</h2>
+<h2 id="section-6">可选提供者与翻译组合</h2>
 <p>强依赖放 <code>services.requires</code>；可选来源放 <code>services.optional_requires</code>，都带版本范围。<code>context.require(name).providers()</code> 返回兼容且运行中的提供者插件 ID；<code>.call(method, params, provider=id)</code> 调用指定提供者。订阅 <code>services.providers_changed</code>，在启用、失败、停止或重载后重新发现。可选来源消失时消费者继续运行，调用端处理不可用／失败；强依赖仍阻塞激活，并在来源失败后停止消费者。它们共用本体注册表和生命周期。</p>
 <p>VNDB、Steam 与外部封面来源实现同一 <code>library.media.source</code>（<code>info</code>、<code>search</code>、<code>fetch</code>），自动进入原有检索界面。使用来源自己的 external_id，按标准类型返回候选。media-source 示例附模拟 HTTP 和测试。</p>
 <p>翻译组合使用 <code>context.translations.providers()</code>、<code>.open(provider_id)</code> 和 <code>.status(provider_id)</code>，按实际调用声明 <code>translation</code>、<code>translation.batch</code>、<code>translation.schedule</code> 与 <code>settings</code>。SDK 读取连接配置；宿主按连接／凭据隔离冷却，同一连接和 Key 的模型共享必要限额。委托继承取消、优先级、截止时间和任务预算，总任务配额仍跨线路生效。跨插件错误保持 <code>ServiceError.code/message/details</code>（含 retry_after/pause），批量结果保留成功条目与逐项失败。重试前可以查询线路状态；优先顺序、文件翻译、长句过滤等策略由插件实现。</p>
-<h2 id="section-6">当前对白与显示实例</h2>
+<h2 id="section-7">当前对白与显示实例</h2>
 <p><code>context.session.snapshot()</code> 读取当前上下文及文本，<code>games()</code> 读取游戏列表。在 <code>subscribes</code> 声明 <code>session.text</code>，通过 <code>context.session.subscribe_text(callback)</code> 订阅。</p>
 <p>载荷包含 game_id、session_id、display_id、sequence、source、translation、speaker、choices、target_lang、kind、state、reason 和 origin。每次游戏翻页得到新 display_id，即使原文重复；流式片段更新同一实例，缓存命中可以立即 complete。<code>reason=refresh</code> 表示同一实例刷新，<code>state=cleared</code> 表示清空。origin 区分 game/cache/translation/stream/refresh。预取结果不充当当前对白。current-text 示例对每个完成实例只处理一次，可作为 TTS 或其他后台需求的起点。</p>
-<h2 id="section-7">浮窗与内嵌翻译</h2>
+<h2 id="section-8">浮窗与内嵌翻译</h2>
 <p>在 <code>services.requires</code> 声明 <code>translation.presentation</code>。<code>snapshot({})</code> 返回
 <code>game_id</code>、实际 <code>mode</code>（<code>overlay</code> 或 <code>embedded</code>）、<code>preferred_mode</code>、<code>available</code>、
 <code>switching</code> 和 <code>error</code>。游戏确认文字显示运行时就绪后，<code>available</code> 才为真。
 <code>set_mode({&quot;mode&quot;:&quot;embedded&quot;})</code> 在游戏执行确认后完成，成功的选择按游戏记忆；
 切换失败保留原模式。订阅 <code>translation.presentation.changed</code>，打开视图时先读取快照。</p>
 <p>使用此服务控制显示，由宿主管理原生窗口。浮窗正文显隐是独立状态。识别对白、姓名和界面文字时，要保留各自的来源和身份。界面文字不进入剧情历史。</p>
-<h2 id="section-8">在自己的目录测试和联调</h2>
+<h2 id="section-9">在自己的目录测试和联调</h2>
 <p>完整流程见<a href="plugin-quickstart.zh-CN.html">快速开始</a>。<code>check</code> 静态检查；<code>test</code> 执行自有测试，<code>renpylens_sdk.testing</code> 提供契约模拟服务、真实 httpx 模拟传输、可控事件／取消和临时数据；<code>doctor</code> 检查宿主／SDK 兼容、资源与强依赖契约版本。<code>dev 目录</code> 直接把源码挂到当前软件，<code>--watch</code> 在检查后重载生成资源，不启动第二个实例。</p>
 <p>本机认证连接描述在所有平台上均保存在软件目录下的 <code>data</code>。显式 <code>--config-dir</code> 优先于 <code>RENPYLENS_CONFIG_DIR</code>。源码开发可在 <code>.renpylens-dev.json</code> 中设置 <code>data_dir</code>，相对路径以仓库根目录为基准。使用其他配置目录时，可以传入 <code>--config-dir 路径</code> 或设置 <code>RENPYLENS_CONFIG_DIR</code>。<code>--replace</code> 只临时替换同 ID、可热重载的外部安装版本；开发配置和数据隔离在 plugin_development/id。退出或断线会停止挂载并恢复安装版本与原启用状态，永不删除源码。保存失败保留当前代次，清理失败阻止替换／移除并明确提示；静态检查失败保留运行版本，激活失败后可修复重试。</p>
 <p>模板包括 <code>application</code>、<code>text</code>、<code>translator</code>、<code>service</code>、<code>background</code>、<code>web</code> 和 <code>command</code> 别名。<code>create --template service --service library.media.source</code> 填入标准契约及带类型的方法骨架；create 同时生成类型和测试，修改自定义接口后用 types 重新生成。运行器自动加载随插件携带的 vendor/ 依赖。</p>
-<h2 id="section-9">独立开发入口</h2>
-<h3 id="section-10">在 RenpyLens 中加载和测试</h3>
+<h2 id="section-10">独立开发入口</h2>
+<h3 id="section-11">在 RenpyLens 中加载和测试</h3>
 <p>打开<strong>插件 → 更多 → 打开插件目录</strong>，将插件文件夹放进去，确保 <code>plugin.json</code>
 直接位于该文件夹内，再点击<strong>刷新列表</strong>。选中插件，按需配置后启用。新插件默认停用。</p>
 <p>修改该文件夹中的代码后，点击插件的<strong>重新加载</strong>测试改动；<strong>打开文件夹</strong>可以返回源码目录。
@@ -98,7 +138,7 @@ stop_listening = per_game.subscribe(lambda values: context.log(&#39;游戏设置
 要求重启的插件会在重启 RenpyLens 后应用变更。仍被其他模块依赖或选作服务实现的插件，需要先解除使用再卸载。</p>
 <p>分发插件时，将插件目录打包为 ZIP，<code>plugin.json</code> 位于压缩包根目录或唯一的一级文件夹中。
 接收者在插件页点击<strong>安装插件</strong>即可安装。</p>
-<h3 id="section-11">创建和检查项目</h3>
+<h3 id="section-12">创建和检查项目</h3>
 <p>在自己的 Python 3.11+ 环境中，从随软件附带的开发资料根目录运行
 <code>python -m pip install ./python-sdk</code>。SDK 可独立于宿主运行。</p>
 <pre><code class="language-bash">python -m renpylens_sdk create my-tool --id author.my-tool --template command
@@ -109,7 +149,7 @@ python -m renpylens_sdk package my-tool dist/my-tool.zip
 <p>模板包括 <code>application</code>、<code>text</code>、<code>translator</code>、<code>service</code>、<code>background</code>、<code>web</code> 和 <code>command</code>。<code>types</code> 默认同时生成 <code>services_generated.py</code> 与 <code>services.d.ts</code>，可用 <code>--language python|typescript</code> 及 <code>--output</code> 指定单种输出。<code>check</code> 静态检查清单、依赖版本约束、入口、页面资源及已有生成类型，不导入或执行插件代码；实际运行另做契约测试。工具不自动安装插件依赖。</p>
 <p>标准服务的 Python 参数、结果、进度和事件类型由 <code>services.json</code> 生成，包内带有 <code>py.typed</code>。<code>context.require(&#39;store.texts&#39;)</code> 自动推导方法签名。自定义服务可导入生成文件中的 <code>Services</code>，使用 <code>Services(context).require(&#39;author.my-tool.service&#39;)</code>；Web 导入生成的声明文件。两种类型都来自清单，不再另写接口定义。</p>
 <p>自定义事件使用 <code>Services(context).subscribe(&#39;author.my-tool.event&#39;, callback)</code>，回调载荷类型也由清单推导。</p>
-<h2 id="section-12">游戏扩展与主页入口</h2>
+<h2 id="section-13">游戏扩展与主页入口</h2>
 <p><a href="../plugins/renpy-tools/index.html">Ren’Py 工具</a>和
 <a href="../plugins/rpgmaker-tools/index.html">RPG Maker MV/MZ 工具</a>是完整的外部插件源码，
 包含控制器、游戏脚本、语言资源和 React 设置窗口。离线开发包的 <code>plugins/</code> 中也有副本。
@@ -203,7 +243,7 @@ macOS 上保留 Ctrl/Meta 的原始含义。<code>renpy.tools</code> 是由外�
 前端修改需要先生成该插件的 <code>ui/</code>。连接游戏后验证已保存的选项和快捷键确实生效，
 仅在未连接时启用插件不会执行 <code>payload</code>。反复测试停用、重载和清理，再打包 ZIP 并独立安装验证。
 卸载保留设置和独立数据，重新安装仍停用。前端构建命令见各插件 README。翻译及预取由本体独立运行。</p>
-<h2 id="section-13">翻译请求的对话上下文</h2>
+<h2 id="section-14">翻译请求的对话上下文</h2>
 <p><code>BatchRequest.history</code> 是可选的 <code>TranslationHistoryEntry(source, translation=&#39;&#39;, character={})</code> 序列，
 可通过 <code>BatchRequest.from_texts(..., history=history)</code> 传入。它仅供参考，不增加结果条目，也不改变进度索引。
 公共批量服务在拆批、失败恢复和屏幕文本处理中保留历史；翻译插件通过 <code>context.history</code> 获取这些条目，
@@ -214,7 +254,7 @@ macOS 上保留 Ctrl/Meta 的原始含义。<code>renpy.tools</code> 是由外�
 返回的 <code>history_index</code> 指向其所属项目的前文。</p>
 <p>将请求附带的前文视为该条目的固定上下文。不同分支的前文不能混用，预取结果也不能当作实际阅读记录。离线全量翻译、任意工作台条目和独立 OCR 不会自动继承实时游戏历史。</p>
 <p>工作台文本命令可通过 <code>context.ids</code> 定位所选条目；<code>texts.delete_entry</code> 按 ID 和版本删除，迟到写入不能恢复该条目。</p>
-<h2 id="section-14">翻译字体与局部样式</h2>
+<h2 id="section-15">翻译字体与局部样式</h2>
 <p><code>TranslationEntry.token_values</code>（同 <code>TextEntry.token_values</code>）默认为 <code>{}</code>，将原文占位符映射到当前示例值，供翻译器理解动态文本；输出仍须保留原占位符。转发请求时使用 <code>BatchRequest.from_texts(..., token_values=[...])</code>，每项映射独立，不将示例值直接写入译文。</p>
 <p><code>TranslationEntry.typography</code> 默认为 <code>{}</code>，包含基础 <code>font</code>、可选的 <code>speaker_font</code>、
 <code>font_group</code> 补字引用和带 <code>start</code>、<code>end</code>、<code>font</code> 的 <code>spans</code>。字体使用宿主管理的不透明 ID。
@@ -232,7 +272,7 @@ macOS 上保留 Ctrl/Meta 的原始含义。<code>renpy.tools</code> 是由外�
 本机字体选择使用 <code>fonts.system</code> 返回的家族与字面；游戏字体及分类使用字体 ID，不传任意路径。
 <code>fonts.classify</code> 按游戏保存分类纠正，空字符串恢复自动分类。通过 <code>fonts.changed</code> 刷新资源和预览。
 目录及逐项许可见 <a href="../assets/fonts/catalog.json">assets/fonts</a>。</p>
-<h2 id="section-15">自动收录专名</h2>
+<h2 id="section-16">自动收录专名</h2>
 <p>自动收录不可用时，已存译名和人工资料仍可使用。翻译插件通过 <code>context.extract_names</code> 和
 <code>context.collect_name_translations</code> 获取请求开关，可在各条 <code>TranslationResult.name_updates</code> 中返回类型化更新。
 转发时保留这些开关、<code>entity_protocol</code> 及已有的条目和历史索引。索引从零开始，只将更新关联到对应的成功译文。
@@ -244,7 +284,7 @@ macOS 上保留 Ctrl/Meta 的原始含义。<code>renpy.tools</code> 是由外�
 名词表按游戏删除完整自动条目，包含各语言译名和备注；人工修改过名称、译名、备注、性别或分类的条目
 仅在 <code>include_manual=True</code> 时删除。清理前发起的请求不能补回已删条目。
 正文翻译仍只清理所选目标语言。</p>
-<h2 id="section-16">从页面或命令处理文本</h2>
+<h2 id="section-17">从页面或命令处理文本</h2>
 <p>要从内嵌页面启动文本处理，可给 <a href="../examples/react-panel/index.html">React 文本浏览器</a>添加 <code>commands.run</code> 能力，调用 <code>host.commands.run(commandId)</code> 启动清单中声明的命令。命令可参考<a href="../examples/text-roundtrip/index.html">文本导入导出</a>，声明 <code>workbench</code>，用 <code>context.texts.iter_entries(&#39;cached&#39;)</code> 读取，再用 <code>context.translations.apply</code> 保存。宿主在命令启动时捕获游戏、语言和作用域代次。<code>current</code>、<code>cached</code>、<code>full</code> 均使用该作用域，全文扫描由工作台或引擎提供。切换游戏或语言会取消旧式命令。使用显式捕获上下文的命令保留原目标。</p>
 <p>普通服务、事件回调或后台任务显式打开固定目标：</p>
 <pre><code class="language-python">from renpylens_sdk import TranslationResult
@@ -257,7 +297,7 @@ with context.texts.open(&#39;installation-id&#39;, &#39;Chinese&#39;) as texts:
 <p>声明依赖 <code>store.texts</code>。SDK 管理仓库与分页快照句柄、条目 ID、角色上下文和写入作用域。界面切换后，该仓库继续指向固定目标。<code>texts.characters</code> 提供内置功能使用的相同角色接口。选中文本助手需要命令上下文；宿主文件选择框可独立通过 <code>context.ui.choose_file()</code> 使用。打开仓库不会改变界面选中的游戏。</p>
 <p><code>texts.missing_entry_ids(ids)</code> 一次检查最多 2,000 个确切的出现 ID，无需读取完整原文与上下文；返回该仓库游戏及语言中尚不存在的 ID。</p>
 <p><a id="protected-translation"></a></p>
-<h2 id="section-17">批量翻译并受保护保存</h2>
+<h2 id="section-18">批量翻译并受保护保存</h2>
 <p>在工作台命令里声明 <code>settings</code>、<code>translation.batch</code> 和 <code>store.texts</code>。请求翻译前记录条目 ID 和版本。</p>
 <pre><code class="language-python">from renpylens_sdk import TranslationResult
 from renpylens_sdk.translation_types import BatchRequest
@@ -278,15 +318,15 @@ with context.texts.open(context.game_id, context.target_lang) as texts, context.
 <p><code>context.translations.providers()</code> 依赖 <code>translation</code>，列出内置、自定义渠道及已启用的插件提供器。按句长选择引擎时，先按目标引擎对条目分组，再分别调用 <code>context.translations.translate_batch(request, provider_id=...)</code>，按原始条目 ID 对应结果。使用备用引擎时，转发原来的条目元数据，只重试尚未完成的条目，保留已成功的译文、译名更新和样式。直接或间接调用自身会返回 <code>REENTRANT_CALL</code>。</p>
 <p>新捕获的界面条目可通过 <code>store.texts</code> 的 <code>texts.commit_machine(..., create_missing=True, expected_versions={entry_id: None})</code> 在完成后原子创建记录并写入译文，仅在该 ID 仍不存在时生效。已有或已删除条目、过期作用域和人工编辑仍受保护，因此无需先完成一次原文落盘才能发出请求。</p>
 <p>可选 <code>on_progress</code> 回调会启用 <code>notify_accepted</code>，在完整译文通过质量和版本检查、SQL 写入成功后，持久化提交完成前收到 <code>{&quot;accepted&quot;: {条目ID: 译文}}</code>；直接调用 JSON 接口时须设置 <code>notify_accepted=True</code>。<code>translation.live.interfaces_typed</code> 将其转为 <code>{&quot;ready&quot;: {请求键: 译文}}</code>，供立即显示。这是完整结果，区别于模型流式片段；方法返回仍等待落盘，写入失败仍报错，不能将此通知当作持久化成功。</p>
-<h2 id="section-18">识别图像</h2>
+<h2 id="section-19">识别图像</h2>
 <p>声明依赖 <code>ocr.recognition</code> 与 <code>kernel.resources</code>：</p>
 <pre><code class="language-python">blocks = context.ocr.recognize(png_bytes, settings, progress=lambda done, total, message: context.log(message))
 </code></pre>
 <p>公共 OCR 客户端负责创建和释放图像句柄，将结果转为 <code>OcrBlock</code>，并保留结构化错误（<code>OCR_ERROR</code> 转为 <code>OcrError</code>）。它也接受取消信号。资源读取是有上限的整块 base64 读取，不提供 offset/limit 分页。</p>
 <p><a id="background-tasks"></a></p>
-<h2 id="section-19">订阅事件与后台任务</h2>
+<h2 id="section-20">订阅事件与后台任务</h2>
 <p>处理对白可从<a href="../examples/current-text/index.html">当前对白订阅</a>开始。处理其他事件时，在 <code>subscribes</code> 声明事件，通过 <code>context.subscribe(&#39;session.message&#39;, callback)</code> 将消息加入队列，再用 <code>context.spawn(operation)</code> 在任务上下文中处理。后台任务归属插件代次。写游戏数据时在任务内显式打开仓库，长循环检查 <code>task.cancelled</code>。<code>spawn</code> 返回取消函数。文件等资源通过 <code>context.defer</code> 登记。停止时先排空任务，再调用 <code>deactivate</code> 并逆序释放。单项释放失败后仍继续处理其余项，每项执行一次。</p>
-<h2 id="section-20">请求取消与进度</h2>
+<h2 id="section-21">请求取消与进度</h2>
 <p>Python 客户端共用 <code>.service</code>、<code>.providers()</code> 和 <code>call(method, params, *, provider=None, cancel=None, on_progress=None)</code>。取消对象只需实现 <code>is_set()</code>，例如 <code>threading.Event</code>。方法进度遵循契约，提供器用 <code>context.report_progress(value)</code> 发送；工作台任务使用 <code>context.progress(done, total, message)</code>。</p>
 <p>Web 使用相同服务名与方法名：</p>
 <pre><code class="language-typescript">const controller = new AbortController();
@@ -296,7 +336,7 @@ await host.services.require(&#39;translation.batch&#39;).call(&#39;translate_bat
 });
 </code></pre>
 <p><code>provider</code> 用于选择多实现扩展点。取消信号和回调不进入 JSON 参数。每个请求绑定真实插件、代次和页面实例；页面关闭、插件停止或超时会取消请求并移除进度监听，迟到消息被丢弃。回调在 RPC 读取线程和全局锁之外执行，可以调用另一个服务。Python 进度回调抛错时先取消并排空实际请求，再返回错误；无响应进程在取消宽限期后被回收。<code>ServiceError</code> 保留 <code>code</code>、<code>message</code>、<code>details</code>。</p>
-<h2 id="section-21">安装和调试</h2>
+<h2 id="section-22">安装和调试</h2>
 <p>你编写的插件在安装或开发挂载后会列在「自定义插件」。清单的可选 <code>category</code> 字段描述插件用途，可选值为 <code>capture</code>、<code>translation</code>、<code>display</code>、<code>tools</code>、<code>library</code>、<code>core</code> 和 <code>other</code>。</p>
 <p>开发时把插件文件夹复制到 RenpyLens 插件目录，打开软件的<strong>插件</strong>页面，填写设置并启用。提供器和工具修改代码后点击<strong>重新加载</strong>，基础插件修改后重启；设置和
 <code>plugin_data/&lt;插件 ID&gt;</code> 中的数据会保留。新安装的插件默认禁用。</p>
@@ -312,11 +352,11 @@ await host.services.require(&#39;translation.batch&#39;).call(&#39;translate_bat
     author.my-plugin/
 </code></pre>
 <p>插件以当前用户权限运行本地 Python 代码。独立工作进程可以隔离异常和卡顿，但不是权限沙箱；只安装可信插件。</p>
-<h2 id="section-22">运行时与公开服务</h2>
+<h2 id="section-23">运行时与公开服务</h2>
 <p>宿主由小型内核和功能插件组成。内置插件默认启用，可以在核心进程运行；外部插件始终由独立进程承载，每个插件代次只有一个工作进程。两者共用服务契约、依赖解析、注册和生命周期。外部插件可以显式替换设置、存储、会话和翻译调度等基础业务服务。</p>
 <p>参阅<a href="../protocol/plugin.json">插件清单</a>、<a href="../protocol/services.json">公开服务及事件</a>和 <a href="../protocol/plugin-ui.json">UI 契约</a>。原生程序接入见 <a href="plugin-protocol.html">IPC 协议</a>，分发许可见<a href="plugin-licensing.html">插件与商业授权</a>。</p>
 <p>任务排空超时或资源释放失败后，<code>PLUGIN_CLEANUP</code> 会持续阻止重新加载、停用再启用、依赖者激活和覆盖安装，必须重启后重试。清理只执行一次，某个回调失败仍继续释放其他资源，当前运行期间不会自动重试清理。</p>
-<h3 id="section-23">替换设置服务</h3>
+<h3 id="section-24">替换设置服务</h3>
 <p>声明依赖 <code>kernel.configuration</code>，通过 <code>snapshot</code> 和 <code>commit</code> 读取及保存宿主配置。提供器保留业务校验和 <code>locale.get</code>，不要自行持久化另一份完整 <code>config.json</code> 快照：</p>
 <pre><code class="language-python">configuration = context.require(&#39;kernel.configuration&#39;)
 snapshot = configuration.call(&#39;snapshot&#39;)
@@ -351,7 +391,7 @@ result = configuration.call(&#39;commit&#39;, {
 <pre><code class="language-bash">python -m renpylens_sdk types path/to/plugin --language typescript --output path/to/frontend/services.d.ts
 </code></pre>
 <p>导入声明后，<code>host.services.require(&quot;author.tool.inspect&quot;).call(&quot;length&quot;, {text:&quot;Hello&quot;})</code> 自动推导参数和返回值，调用方不能自行断言返回类型。<code>react-panel</code> 示例同时展示 iframe、独立窗口、公共 UI 和类型化服务调用。Web 错误保留 <code>ServiceError.code</code>、<code>message</code>、<code>details</code>。</p>
-<h2 id="section-24">插件结构</h2>
+<h2 id="section-25">插件结构</h2>
 <pre><code class="language-text">author.my-plugin/
   plugin.json
   plugin.py
@@ -380,7 +420,7 @@ result = configuration.call(&#39;commit&#39;, {
 <code>plugin.json</code>，不会执行 Python 入口。一个入口类可以同时实现翻译和命令接口。</p>
 <p>本地化文本放在 <code>locales.&lt;locale&gt;</code> 下，支持 <code>name</code>、<code>description</code>、<code>usage</code>
 以及 <code>settings.&lt;字段 ID&gt;.label</code> 等键。</p>
-<h2 id="section-25">翻译引擎</h2>
+<h2 id="section-26">翻译引擎</h2>
 <p>在 <code>translators</code> 中声明引擎后，它在宿主中的完整 ID 为
 <code>plugin:&lt;插件 ID&gt;:&lt;引擎 ID&gt;</code>。</p>
 <pre><code class="language-python">from renpylens_sdk import TranslatorPlugin, TranslationResult, to_dict
@@ -411,7 +451,7 @@ class Plugin(TranslatorPlugin):
 <p><code>character</code> 包含说话人资料，以及可选的 <code>mentioned_characters</code>：原名出现在当前
 条目原文中的专名资料列表。它为人物、地点、组织、事物和术语提供类型、译名及备注，不改变
 条目本身的说话人。</p>
-<h2 id="section-26">工作台命令</h2>
+<h2 id="section-27">工作台命令</h2>
 <p>下面的示例沿用旧的工作台范围。新命令可以按前文声明 <code>application</code>、<code>game</code> 或 <code>text</code> 范围，业务代码同样实现 <code>run</code>：</p>
 <pre><code class="language-python">from renpylens_sdk import CommandPlugin, TranslationResult
 
@@ -463,7 +503,7 @@ class Plugin(CommandPlugin):
 <p><code>context.translations.providers()</code> 列出内置、自定义及插件提供器。使用 <code>translate_batch(request, provider_id=...)</code> 选择提供器，不改变用户当前引擎；声明 <code>translation</code>、<code>settings</code>、<code>translation.batch</code> 依赖。使用工作台隐式快照与保存的命令还需声明 <code>workbench</code>。</p>
 <p><code>apply(results, mode)</code> 会校验并写回译文。默认的 <code>fill_missing</code> 只填补缺失译文；
 <code>replace_machine</code> 可以替换机器译文；两种模式都会保留人工编辑。单次最多写入 2000 条。</p>
-<h2 id="section-27">插件上下文</h2>
+<h2 id="section-28">插件上下文</h2>
 <p>每次操作都会收到一个 <code>PluginContext</code>：</p>
 <table>
 <thead>
@@ -555,7 +595,7 @@ context.log(&quot;服务就绪&quot;, event=&quot;service.ready&quot;, details={
 插件身份和调用关联由宿主补充。不要将对白、提示词、响应等自由文本放进普通 <code>details</code>。
 日志页的“导出诊断”包含所选运行及前一次运行、状态快照，不受当前查看筛选影响。
 预期内且需要展示给用户的错误应抛出 <code>PluginError</code>；未处理异常由宿主记录。</p>
-<h2 id="section-28">封面与图库候选</h2>
+<h2 id="section-29">封面与图库候选</h2>
 <p>插件命令及 UI 的 Python 后端可以调用 <code>context.media.submit(candidates)</code>，
 每次最多提交 100 个 <code>MediaCandidate</code>。宿主填写插件来源和当前游戏身份，
 校验图片并保存原图和缩略图。提交后由用户在“详细信息 → 图库”中选择，插件不能
@@ -574,7 +614,7 @@ context.media.submit([
 <code>screenshot</code> 和 <code>local_menu</code>。可选稳定 <code>id</code> 用于更新本插件的同一个候选。
 上下文取消或失效后拒绝提交。提交前检查当前上下文的
 <code>context.capabilities[&quot;media_submit&quot;]</code>。</p>
-<h2 id="section-29">设置和命令输入</h2>
+<h2 id="section-30">设置和命令输入</h2>
 <p>插件字段支持 <code>text</code>、<code>password</code>、<code>integer</code>、<code>number</code>、<code>boolean</code>、<code>choice</code>、
 <code>textarea</code>、<code>multiselect</code>、<code>slider</code> 和 <code>managed_choice</code>。数字字段可以声明
 <code>min</code>、<code>max</code>、<code>step</code>，字段还可以声明 <code>required</code>、<code>hint</code> 和 <code>options</code>。</p>
@@ -590,7 +630,7 @@ context.media.submit([
   }]
 }
 </code></pre>
-<h2 id="section-30">声明式 UI</h2>
+<h2 id="section-31">声明式 UI</h2>
 <p>标准控件、任务进度和结果足以表达功能时，优先使用声明式页面。它由宿主渲染，不需要 JavaScript 构建：</p>
 <pre><code class="language-json">{
   &quot;ui&quot;: {
@@ -613,7 +653,7 @@ context.media.submit([
 <p>布局节点包括 <code>group</code>、<code>row</code>、<code>column</code>、<code>collapse</code> 和 <code>tabs</code>；内容节点包括
 <code>field</code>、<code>command</code>、<code>cancel</code>、<code>summary</code>、<code>progress</code>、<code>texts</code>、<code>results</code>
 和 <code>preview</code>。<code>ui.pages</code> 用于侧栏页面，<code>ui.panels</code> 用于工作台面板。</p>
-<h2 id="section-31">自定义 Web 窗口</h2>
+<h2 id="section-32">自定义 Web 窗口</h2>
 <p>自定义 HTML/React 可以通过 <code>ui.pages</code> 的 <code>entry</code> 在主界面隔离 iframe 中显示，也可以通过 <code>ui.windows</code> 打开受限独立 WebView。两者共用 Web SDK 和公共 UI。页面、面板、窗口 ID 不能重复。</p>
 <pre><code class="language-json">{
   &quot;ui&quot;: {
@@ -675,7 +715,7 @@ context.media.submit([
 普通 HTML 可以直接调用较小的 <code>host</code> API，或使用模板内置的声明式渲染器。</p>
 <p>完整说明见<a href="plugin-ui.html">插件 UI SDK</a>。</p>
 <p>自定义界面后端使用清单声明的服务，在 <code>activate(context)</code> 中注册，再通过 <code>host.services</code> 调用。页面/窗口声明 <code>services.call</code>；HTTP、文件和编译算法放在工作进程中。</p>
-<h2 id="section-32">生命周期和兼容性</h2>
+<h2 id="section-33">生命周期和兼容性</h2>
 <p>原生扩展构建、可选内置通道和异步任务取消见<a href="plugin-native.zh-CN.html">原生插件说明</a>。</p>
 <ul>
 <li>导入和构造函数应保持轻量，网络和文件操作放在实际命令中。</li>
@@ -685,7 +725,7 @@ context.media.submit([
 <li>可随包交付 Python 模块和匹配平台、架构、Python ABI 的原生扩展；运行时不安装 pip 依赖。</li>
 <li><code>version</code> 表示插件自身的发布版本。</li>
 </ul>
-<h2 id="section-33">测试、打包和分发</h2>
+<h2 id="section-34">测试、打包和分发</h2>
 <p>安装 SDK 后，在自己的工作目录校验并打包：</p>
 <pre><code class="language-bash">python -m renpylens_sdk package path/to/author.my-plugin dist/author.my-plugin.zip
 </code></pre>
@@ -700,6 +740,6 @@ context.media.submit([
 <li>ZIP 中没有密钥、本机路径、缓存、source map、<code>node_modules</code> 或开发工具。</li>
 </ul>
 <p>参阅<a href="../protocol/plugin.json">插件清单</a>、<a href="../protocol/services.json">公开服务</a>和 <a href="../protocol/plugin-ui.json">UI 契约</a>。</p>
-<h3 id="section-34">设置目的地</h3>
+<h3 id="section-35">设置目的地</h3>
 <p><code>ui.settings</code> 保持 <code>{id, name, fields}</code> 写法，默认进入应用设置；可选 <code>page</code> 为 <code>application</code> 或 <code>translation</code>。也可用 <code>panel</code> 或 <code>window</code> 替代 <code>fields</code>，三者只能选择一个，且必须引用同一 manifest 已声明的面板、窗口或非空设置字段。例如：<code>{&quot;id&quot;:&quot;preferences&quot;,&quot;name&quot;:&quot;偏好设置&quot;,&quot;page&quot;:&quot;translation&quot;,&quot;window&quot;:&quot;preferences&quot;}</code>；窗口仍按原方式声明 entry 与 capabilities。宿主将同一插件在每页的设置合为一个分组，随可用性隐藏，并提供设置直达。使用 locales 中的 <code>ui.settings.&lt;id&gt;.name</code> 翻译标题。停用不会删除配置；没有设置的插件不必声明空目的地。</p>
 </article></body></html>

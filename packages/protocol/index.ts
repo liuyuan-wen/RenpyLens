@@ -92,6 +92,7 @@ export interface CommandParams {
   "games.delete_all": { delete_translations?: boolean; delete_manual?: boolean; delete_characters?: boolean; uninstall_hook?: boolean; remove_from_library?: boolean; cleanup_id?: string };
   "texts.query": { game_id: string; target_lang: string; offset?: number; limit?: number; search?: string; status?: "all" | "missing" | "manual"; entry_type?: "interface" | "story"; association?: "all" | "linked" | "unlinked" };
   "texts.save": { game_id: string; target_lang: string; source: string; translation: string; expected_version: string; id?: string; expected_name_revision?: string };
+  "texts.draft_state": { game_id: string; target_lang: string; id: string; expected_version: string; editor_id: string; revision: number; dirty: boolean; editing?: boolean };
   "texts.interface_name": { game_id: string; target_lang: string; id: string; expected_version: string; character_id: string; expected_name_revision?: string; prefer?: "interface" | "name" };
   "texts.move_to_names": { game_id: string; target_lang: string; id: string; expected_version: string };
   "texts.scope": { game_id: string };
@@ -293,6 +294,7 @@ export interface CommandResults {
   "games.delete_all": null;
   "texts.query": TextPage;
   "texts.save": TextEntry;
+  "texts.draft_state": null;
   "texts.interface_name": TextEntry;
   "texts.move_to_names": { "character_id": string };
   "texts.scope": Scope;
@@ -647,6 +649,11 @@ export const commandMetadata = {
   },
   "texts.save": {
     "description": "Persist a manual translation using an expected row version.",
+    "side_effects": true,
+    "owner": "core"
+  },
+  "texts.draft_state": {
+    "description": "Report editor state without sending draft text.",
     "side_effects": true,
     "owner": "core"
   },

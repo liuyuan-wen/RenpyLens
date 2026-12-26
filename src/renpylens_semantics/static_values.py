@@ -47,7 +47,7 @@ def _value(node):
                 parts.append(format(value, spec))
             else:
                 value = _value(item)
-                if not isinstance(value, str):
+                if not isinstance(value, string_types):
                     return _UNKNOWN
                 parts.append(value)
         return ''.join(parts)
@@ -123,8 +123,8 @@ def substitute_source(source, bindings, mode='eval', fold=True):
     replacements = {}
     for name, value in bindings.items():
         try:
-            replacements[name] = ast.parse(str(value), mode='eval').body
-        except SyntaxError:
+            replacements[name] = ast.parse(text_value(value), mode='eval').body
+        except (SyntaxError, ValueError, TypeError):
             continue
 
     class Substitute(ast.NodeTransformer):

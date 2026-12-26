@@ -140,6 +140,7 @@ def run_core(arguments):
     import os
     import socket
     import threading
+    import uuid
     from renpylens_sdk.rpc import send, request_cancelled
     from renpylens_sdk.contracts import call_cancelled, ServiceError
     port, token = arguments
@@ -148,6 +149,9 @@ def run_core(arguments):
     sock.settimeout(None)
     ready = threading.Event()
     holder = {}
+    connection_owner = uuid.uuid4().hex
+    draft_guard = Lock()
+    closing = False
     settings_recovery = {}
     stages = {name: threading.Event() for name in ('library_ready', 'launch_ready')}
     startup_routes = {}
@@ -192,7 +196,6 @@ def run_core(arguments):
             return holder['core'].restore_session()
         from protocol_generated import validate_request, validate_result
         from core import logging as journal
-        import uuid
         cancellation = call_cancelled.set(request_cancelled.get())
         try:
             with journal.scope(operation_id=uuid.uuid4().hex,operation=method):
@@ -200,6 +203,22 @@ def run_core(arguments):
                     params = validate_request(method,params)
                     if request_cancelled.get().is_set():
                         raise ServiceError('CANCELLED','Request cancelled')
+                    if method == 'texts.draft_state':
+                        from core.workbench_drafts import WorkbenchDraftRegistry
+                        # RPC workers may still be running during peer teardown.
+                        with draft_guard:
+                            core = holder.get('core')
+                            if core is None or closing or peer.closed.is_set():
+                                raise ServiceError('CANCELLED', 'Connection unavailable')
+                            drafts = core.host.components.setdefault(
+                                'workbench_drafts', WorkbenchDraftRegistry())
+                            drafts.update_state(
+                                connection_owner, editor_id=params['editor_id'],
+                                game_id=params['game_id'], target_lang=params['target_lang'],
+                                entry_id=params['id'], expected_version=params['expected_version'],
+                                revision=params['revision'], dirty=params['dirty'],
+                                editing=params.get('editing', False))
+                        return validate_result(method, None)
                     core = holder['core']
                     result = core.dispatch(method,params) if ready.is_set() else core.dispatch_startup(method, params)
                     if method == 'state.get' and settings_recovery:
@@ -283,6 +302,13 @@ def run_core(arguments):
         journal.exception("system", "core.initialization_failed", error)
         return 1
     finally:
+        with draft_guard:
+            closing = True
+            core = holder.get('core')
+            if core is not None:
+                drafts = core.host.components.get('workbench_drafts')
+                if drafts is not None:
+                    drafts.clear_connection(connection_owner)
         if "core" in holder:
             try:
                 holder["core"].close()

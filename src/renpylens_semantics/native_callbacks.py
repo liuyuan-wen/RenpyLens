@@ -5,7 +5,7 @@ import types
 
 from .expressions import source, parse_expression_ir
 from .model import EffectIR, SymbolRef
-from .runtime_compat import static_attribute, string_types
+from .runtime_compat import literal_node, static_attribute, string_types
 
 
 def native_partial_type(cls):
@@ -122,7 +122,7 @@ def native_callback_effect(registry, candidate, call, names, owner, namespace, l
                 any(keyword.arg != 'layer' for keyword in call.keywords) or
                 call.args and call.keywords):
             return None
-        layer = call.args[0] if call.args else next((keyword.value for keyword in call.keywords), ast.Str(s='master'))
+        layer = call.args[0] if call.args else next((keyword.value for keyword in call.keywords), literal_node('master'))
         shape = data_shape(registry, layer, names, namespace, local_types)
         if not shape or shape['type'] not in ('string', 'none'):
             return None

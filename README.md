@@ -96,7 +96,18 @@ The desktop core is open source under [GNU GPLv3](LICENSE) with the [RenpyLens P
 
 ## 🆕 Release notes
 
-### v2.1.0 (Latest)
+### v2.1.1 (Latest)
+
+- Added external AI access through `RenpyLensCLI.exe` with local CLI, stdio MCP server, built-in skills, and separate read and control switches in Settings.
+- Expanded the offline plugin development kit with CLI tooling, live verification, updated developer guides, and local development service controls in Settings.
+- Added automatic batch splitting and long-text chunking with stricter output validation for bulk and long-entry translation.
+- Added startup update check prompts, refined the About update layout, and improved daily quota upgrade prompts and built-in model handling.
+- Improved Ren'Py script parsing compatibility, workbench draft synchronization, and translation session stability.
+
+<details>
+<summary>Show changes from v2.1.0 back to v1.1.0</summary>
+
+### v2.1.0
 
 - Added Windows in-place updates with full and application patch packages, resumable downloads, signature verification, and rollback on failure.
 - Improved streamed dialogue and speaker alignment, foreground request priority, prefetching, first-frame embedded rendering, and font adaptation stability.
@@ -107,9 +118,6 @@ The desktop core is open source under [GNU GPLv3](LICENSE) with the [RenpyLens P
 - Added staged progress and stop-after-current controls for game cleanup.
 - Improved engine compatibility, OCR, auto-height overlay display, in-game tool coordination for auto-advance and text hiding, plugin synchronization, and startup diagnostics.
 - New profiles translate speaker names by default; existing saved preferences are preserved.
-
-<details>
-<summary>Show changes from v2.0.0 back to v1.1.0</summary>
 
 ### v2.0.0
 

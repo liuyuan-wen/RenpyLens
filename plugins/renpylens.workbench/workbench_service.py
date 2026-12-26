@@ -1,6 +1,7 @@
 """Own workbench scope, scans, edits, previews and scoped translation tasks."""
 from contextlib import closing, contextmanager
 from copy import deepcopy
+import secrets
 import threading
 import sqlite3
 import time
@@ -9,7 +10,7 @@ from core import logging as journal
 from core.locking import state_operation
 from core.snapshots import TextSnapshot
 from core.tasks import TaskCancelled
-from core.texts import TextRepository
+from core.texts import BatchConflictError, TextRepository, machine_conflict
 from core.bulk_translation import BulkTranslation
 from core.interface_names import usable_name_text
 from engine_adapters import detect_game, engine_adapter
@@ -22,12 +23,13 @@ from renpylens_sdk.translation_quality import validate_translation
 from translation_stream import ProgressThrottle, visible_stream_text
 from translator import create_translator
 from renpylens_sdk import entry_id
-from renpylens_sdk.contracts import call_cancelled
+from renpylens_sdk.contracts import ServiceError, call_cancelled
+from renpylens_sdk.runtime_repository import RuntimeRepositoryClient
 
 
 class WorkbenchService:
     def __init__(self, *, config, cache, library, translation, session, tasks, failures,
-                 media, publish, host_call, state_lock, db_path, plugin_registry=None, engines=None):
+                 media, publish, host_call, state_lock, db_path, plugin_registry=None, engines=None, drafts=None):
         self.detect_game = engines.detect if engines else detect_game
         self.engine_adapter = engines.adapter if engines else engine_adapter
         self.plugin_registry = plugin_registry or PluginRegistry()
@@ -40,6 +42,10 @@ class WorkbenchService:
         self._scope_generation = 0
         self._scan = None
         self._previews = {}
+        self.drafts = drafts
+        self._agent_scopes = {}
+        self._agent_entries = {}
+        self._agent_previews = {}
         self._requests = set()
         self._command_contexts = {}
         self._task_start_lock = threading.Lock()
@@ -76,6 +82,7 @@ class WorkbenchService:
 
     def close(self):
         self._closing = True
+        self.clear_agent_state()
         self.cancel_requests()
         self.tasks.cancel(reason='shutdown')
         for preview in self._previews.values(): preview['snapshot'].close()
@@ -131,10 +138,20 @@ class WorkbenchService:
         self.publish("texts", scope)
         self.publish("characters", {"game_id":scope["game_id"]})
 
-    def repository(self, scope):
-        repository = self.cache.fork(scope["target_lang"])
-        repository.set_game("",game_id=scope["game_id"])
-        return repository
+    def repository(self, scope, *, atomic=False):
+        if atomic and isinstance(self.cache, RuntimeRepositoryClient):
+            # require_all and structured batch errors are host-private. Use the
+            # same database and per-game locks without extending the SDK port.
+            repository = TextRepository(scope['target_lang'], db_path=self._db_path, _schema_ready=True)
+            repository.name_policy = self.cache.name_policy
+        else:
+            repository = self.cache.fork(scope["target_lang"])
+        try:
+            repository.set_game("", game_id=scope["game_id"])
+            return repository
+        except BaseException:
+            repository.close()
+            raise
 
     def _scan_target(self, game_id):
         target = self.session.state.target
@@ -528,3 +545,156 @@ class WorkbenchService:
             return {"written":len(changed)}
         finally:
             preview["snapshot"].close()
+
+    def _draft_registry(self):
+        if self.drafts is None:
+            from core.workbench_drafts import WorkbenchDraftRegistry
+            self.drafts = WorkbenchDraftRegistry()
+        return self.drafts
+
+    @staticmethod
+    def _issue_ref(table, value, limit):
+        token = secrets.token_urlsafe(18)
+        table[token] = value
+        if len(table) > limit:
+            del table[next(iter(table))]
+        return token
+
+    @state_operation
+    def agent_query(self, params, *, auth_generation):
+        game, lang = params['game_id'], params['target_lang']
+        offset, limit = params.get('offset', 0), params.get('limit', 20)
+        status, kind = params.get('status', 'all'), params.get('entry_type')
+        if (not 1 <= limit <= 50 or offset < 0 or status not in ('all', 'missing', 'manual')
+                or kind not in (None, 'dialogue', 'choice', 'interface')):
+            raise ServiceError('INVALID_ARGUMENT', 'Invalid workbench query')
+        filters = {'entry_type': kind} if kind else {}
+        page = self.cache.query(game, lang, offset=offset, limit=limit,
+                                search=params.get('search', ''), status=status, **filters)
+        scope_ref = self._issue_ref(self._agent_scopes, (game, lang, auth_generation), 64)
+        entries = []
+        for row in page['entries']:
+            ref = self._issue_ref(self._agent_entries, (game, lang, row['id'], auth_generation), 4096)
+            kind = row['entry_type']
+            entries.append(dict(entry_ref=ref, source=row['source'], translation=row['translation'],
+                                version=str(row['version']), is_manual=bool(row['is_manual']),
+                                entry_type=kind if kind in ('choice', 'interface') else 'dialogue'))
+        result = dict(status='available', domain='full_library_qa', scope_ref=scope_ref,
+                      entries=entries, total=page['total'])
+        if offset + len(entries) < page['total']:
+            result['next_offset'] = offset + len(entries)
+        return result
+
+    def _purge_agent_previews(self, now):
+        for token, preview in list(self._agent_previews.items()):
+            if preview['expires_at'] <= now:
+                self._agent_previews.pop(token)['snapshot'].close()
+
+    @state_operation
+    def clear_agent_state(self):
+        self._agent_scopes.clear()
+        self._agent_entries.clear()
+        while self._agent_previews:
+            self._agent_previews.popitem()[1]['snapshot'].close()
+
+    @staticmethod
+    def _agent_entry(ref, code=None):
+        if not code:
+            return dict(entry_ref=ref, status='available')
+        if code in ('MANUAL_PROTECTED', 'SHARED_NAME_PROTECTED', 'DRAFT_CONFLICT'):
+            status = 'requires_interaction'
+        elif code in ('VERSION_CONFLICT', 'STALE_SCOPE'):
+            status = 'stale'
+        else:
+            status = 'unsupported'
+        return dict(entry_ref=ref, status=status, code=code)
+
+    @state_operation
+    def agent_preview(self, params, *, auth_generation):
+        self._purge_agent_previews(time.monotonic())
+        scope = self.scope()
+        game, lang = scope['game_id'], scope['target_lang']
+        if self._agent_scopes.get(params.get('scope_ref')) != (game, lang, auth_generation):
+            raise ServiceError('STALE_SCOPE', 'Query the selected scope again')
+        changes, mode = params.get('changes'), params.get('mode', 'fill_missing')
+        if (not isinstance(changes, list) or not 1 <= len(changes) <= 50
+                or mode not in ('fill_missing', 'replace_machine')):
+            raise ServiceError('INVALID_ARGUMENT', 'Invalid workbench changes')
+        refs = {}
+        for change in changes:
+            ref = change['entry_ref']
+            binding = self._agent_entries.get(ref)
+            if not binding or binding[:2] != (game, lang) or binding[3] != auth_generation:
+                raise ServiceError('STALE_SCOPE', 'Query this entry again')
+            if binding[2] in refs:
+                raise ServiceError('INVALID_ARGUMENT', 'Duplicate workbench entry')
+            refs[binding[2]] = ref
+
+        dirty = set(self._draft_registry().conflicts(game, lang, list(refs)))
+        rows, entries = [], []
+        for identity, change in zip(refs, changes):
+            current = self.cache.lookup(game, lang, id=identity, for_edit=True)
+            if identity in dirty:
+                code = 'DRAFT_CONFLICT'
+            elif not current or str(current['version']) != change['expected_version']:
+                code = 'VERSION_CONFLICT'
+            else:
+                quality = validate_translation(current['source'], change['translation'])
+                code = machine_conflict(current, quality, shared=current.get('interface_name', {}).get('linked'),
+                    replace_machine=mode == 'replace_machine', policy=getattr(self.cache, 'name_policy', None))
+                if not code:
+                    rows.append(dict(id=identity, source=current['source'], version=current['version'],
+                                     translation=quality.text))
+            entries.append(self._agent_entry(refs[identity], code))
+
+        if len(rows) != len(changes):
+            return dict(status='requires_interaction', entries=entries, committable=False)
+        token = secrets.token_urlsafe(24)
+        snapshot = TextSnapshot(rows)
+        self._agent_previews[token] = dict(scope=scope, auth_generation=auth_generation, mode=mode,
+            entry_refs=refs, snapshot=snapshot, expires_at=time.monotonic() + 300)
+        if len(self._agent_previews) > 8:
+            self._agent_previews.pop(next(iter(self._agent_previews)))['snapshot'].close()
+        return dict(status='available', entries=entries, committable=True, preview_id=token, expires_in=300)
+
+    @state_operation
+    def agent_commit(self, params, *, auth_generation, recheck_control=None):
+        now = time.monotonic()
+        preview = self._agent_previews.pop(params.get('preview_id'), None)
+        self._purge_agent_previews(now)
+        if preview is None:
+            raise ServiceError('PREVIEW_NOT_FOUND', 'Preview not found')
+        with closing(preview['snapshot']) as snapshot:
+            if preview['expires_at'] <= now:
+                raise ServiceError('PREVIEW_EXPIRED', 'Preview expired')
+            scope, refs = preview['scope'], preview['entry_refs']
+            if preview['auth_generation'] != auth_generation or scope != self.scope():
+                raise ServiceError('STALE_SCOPE', 'Preview scope changed')
+            rows = list(snapshot)
+            game, lang = scope['game_id'], scope['target_lang']
+            try:
+                with self._draft_registry().reserve_commit(game, lang, list(refs)):
+                    if scope != self.scope():
+                        raise ServiceError('STALE_SCOPE', 'Preview scope changed')
+                    if recheck_control:
+                        recheck_control()
+                    with closing(self.repository(scope, atomic=True)) as repository:
+                        changed = repository.commit_machine(rows, scope=repository.scope_token(),
+                            replace_machine=preview['mode'] == 'replace_machine', replace_manual=False,
+                            create_missing=False, expected_versions={r['id']: r['version'] for r in rows},
+                            strict_versions=True, require_all=True, valid=lambda: scope == self.scope())
+            except BatchConflictError as error:
+                conflicts = [self._agent_entry(refs[c['id']], c['code']) for c in error.conflicts]
+            except ServiceError as error:
+                if error.code != 'DRAFT_CONFLICT':
+                    raise
+                conflicts = [self._agent_entry(refs[i], error.code) for i in error.entry_ids]
+            else:
+                self.publish('texts', scope)
+                refresh = self.cache.game_id == game and self.config['target_lang'] == lang
+                if refresh:
+                    self.translation.refresh_current_display_from_cache()
+                return dict(status='available', written=len(changed), conflicts=[], refresh=refresh)
+            interaction = any(c['status'] == 'requires_interaction' for c in conflicts)
+            return dict(status='requires_interaction' if interaction else 'stale',
+                        written=0, conflicts=conflicts, refresh=False)

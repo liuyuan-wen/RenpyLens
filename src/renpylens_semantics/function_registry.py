@@ -11,11 +11,29 @@ from .expressions import source, parse_expression_ir
 from .function_source import function_syntax
 from .function_effects import plain_container, plain_scalar
 from .model import EffectIR, ExprIR, SymbolRef, stable_digest
-from .runtime_compat import static_attribute, string_types, plain_class
+from .runtime_compat import literal_node, static_attribute, string_literal, string_types, plain_class
 
 MUTATORS = frozenset(("append", "extend", "insert", "add", "update", "remove", "discard",
                       "clear", "pop", "popitem", "reverse", "sort", "setdefault"))
 _static_attribute = static_attribute
+
+
+def _candidate_field(candidate, member, missing=None):
+    """Read plain data directly, without invoking game properties."""
+    if plain_container(candidate) and isinstance(candidate, dict):
+        return dict.get(candidate, member, missing)
+    cls = type(candidate)
+    try:
+        if (_static_attribute(cls, '__getattribute__', None) is not object.__getattribute__
+                or _static_attribute(cls, '__getattr__', None) is not None):
+            return missing
+        descriptor = _static_attribute(cls, member, None)
+        if descriptor is not None and not isinstance(descriptor, types.FunctionType):
+            return missing
+        fields = object.__getattribute__(candidate, '__dict__')
+    except (AttributeError, TypeError):
+        return missing
+    return fields.get(member, missing)
 
 
 def _mapping_key_expressions(node):
@@ -69,6 +87,7 @@ class FunctionRegistry(object):
         self.screen_text_cache = OrderedDict()
         self.screen_text_cache_size = 0
         self.attribute_value_cache = {}
+        self.selector_collections = {}
         self.selector_parameters = {}
         self.return_parameters = {}
         # A registry describes one export snapshot; game code is never run
@@ -696,7 +715,7 @@ class FunctionRegistry(object):
         if not isinstance(node, ast.Subscript):
             return ()
         collection = self.value(node.value)
-        if not plain_container(collection) or isinstance(collection, (str, bytes)):
+        if not plain_container(collection) or isinstance(collection, string_types + (bytes,)):
             return ()
         try:
             candidates = list(collection.values()) if isinstance(collection, dict) else list(collection)
@@ -707,19 +726,8 @@ class FunctionRegistry(object):
 
         values = []
         for candidate in candidates:
-            cls = type(candidate)
-            try:
-                if (_static_attribute(cls, '__getattribute__', None) is not object.__getattribute__
-                        or _static_attribute(cls, '__getattr__', None) is not None):
-                    return ()
-                descriptor = _static_attribute(cls, member, None)
-                if descriptor is not None and not isinstance(descriptor, types.FunctionType):
-                    return ()
-                fields = object.__getattribute__(candidate, '__dict__')
-            except (AttributeError, TypeError):
-                return ()
-            value = fields.get(member)
-            if not isinstance(value, str):
+            value = _candidate_field(candidate, member)
+            if not isinstance(value, string_types):
                 return ()
             if value not in values:
                 values.append(value)
@@ -784,27 +792,23 @@ class FunctionRegistry(object):
             bound[keyword.arg] = closed(keyword.value)
             provided.add(keyword.arg)
 
+        # A selector may iterate a store list directly instead of accepting
+        # it as a default argument. Do not capture a shadowed local as data.
+        locals_ = {part.id for part in ast.walk(syntax)
+                   if isinstance(part, ast.Name) and isinstance(part.ctx, (ast.Store, ast.Del))}
+        namespace = getattr(function, '__globals__', getattr(function, 'func_globals', {}))
+        for part in ast.walk(syntax):
+            if isinstance(part, (ast.For, ast.comprehension)) and isinstance(part.iter, ast.Name):
+                key = part.iter.id
+                if key not in bound and key not in locals_:
+                    bound[key] = namespace.get(key, self.value(part.iter, missing=unknown_value))
         collection_parameters = set(name for name, value in bound.items()
                                     if value is not unknown_value
                                     and plain_container(value)
-                                    and not isinstance(value, (str, bytes))
+                                    and not isinstance(value, string_types + (bytes,))
                                     and len(value) <= limit)
         if not collection_parameters:
             return ()
-
-        def safe_field(candidate, name):
-            cls = type(candidate)
-            try:
-                if (_static_attribute(cls, '__getattribute__', None) is not object.__getattribute__
-                        or _static_attribute(cls, '__getattr__', None) is not None):
-                    return unknown_value
-                descriptor = _static_attribute(cls, name, None)
-                if descriptor is not None and not isinstance(descriptor, types.FunctionType):
-                    return unknown_value
-                fields = object.__getattribute__(candidate, '__dict__')
-            except (AttributeError, TypeError):
-                return unknown_value
-            return fields.get(name, unknown_value)
 
         def expression_value(expression, item_names=None, candidate=None):
             item_names = item_names or set()
@@ -823,7 +827,7 @@ class FunctionRegistry(object):
                         'dict': dict}.get(expression.id, unknown_value)
             if isinstance(expression, ast.Attribute):
                 owner = expression_value(expression.value, item_names, candidate)
-                return safe_field(owner, expression.attr) if owner is candidate else unknown_value
+                return _candidate_field(owner, expression.attr, unknown_value) if owner is candidate else unknown_value
             return unknown_value
 
         def truth(expression, item_names=None, candidate=None):
@@ -871,7 +875,7 @@ class FunctionRegistry(object):
                 if value is not unknown_value and kind in (list, tuple, set, dict):
                     return isinstance(value, kind)
             value = expression_value(expression, item_names, candidate)
-            if isinstance(value, (bool, type(None), int, float, str)):
+            if isinstance(value, string_types + (bool, type(None), int, float)):
                 return bool(value)
             return unknown_value
 
@@ -899,6 +903,18 @@ class FunctionRegistry(object):
         statements = reachable_statements(syntax.body)
         collections = dict((name, [(name, ())]) for name in collection_parameters)
         items = {}
+        builders = {part.targets[0].id for part in statements if isinstance(part, ast.Assign)
+                    and len(part.targets) == 1 and isinstance(part.targets[0], ast.Name)
+                    and isinstance(part.value, ast.List) and not part.value.elts}
+        appends = []
+        for part in statements:
+            if isinstance(part, ast.Expr) and isinstance(part.value, ast.Call):
+                method = part.value.func
+                if (isinstance(method, ast.Attribute) and isinstance(method.value, ast.Name)
+                        and method.value.id in builders and method.attr == 'append'
+                        and len(part.value.args) == 1 and not part.value.keywords
+                        and not getattr(part.value, 'starargs', None) and not getattr(part.value, 'kwargs', None)):
+                    appends.append(part.value)
 
         def add(mapping, name, alternatives):
             bucket = mapping.setdefault(name, [])
@@ -933,8 +949,9 @@ class FunctionRegistry(object):
                 return collections.get(expression.func.value.id, ())
             return ()
 
-        changed = True
-        while changed:
+        # Repeated filtering of an alias can otherwise grow a cyclic chain
+        # of predicate stages indefinitely.
+        for unused in range(len(statements) + 2):
             changed = False
             for statement in statements:
                 if isinstance(statement, ast.Assign) and len(statement.targets) == 1 and isinstance(statement.targets[0], ast.Name):
@@ -944,20 +961,54 @@ class FunctionRegistry(object):
                 elif isinstance(statement, ast.For) and isinstance(statement.target, ast.Name):
                     changed = add(items, statement.target.id,
                                   collection_alternatives(statement.iter)) or changed
+            for append in appends:
+                changed = add(collections, append.func.value.id, item_alternatives(append.args[0])) or changed
+            if not changed:
+                break
+        else:
+            return ()
+
+        # Every insertion must have known provenance. Sorting changes order,
+        # but never introduces an element from a different collection.
+        if any(not item_alternatives(call.args[0]) for call in appends):
+            return ()
+        tracked = {key for key, values in list(collections.items()) + list(items.items()) if values}
+        for part in ast.walk(syntax):
+            if isinstance(part, ast.AugAssign) and isinstance(part.target, ast.Name) and part.target.id in tracked:
+                return ()
+            if (isinstance(part, ast.For) and isinstance(part.target, ast.Name)
+                    and part.target.id in tracked and not collection_alternatives(part.iter)):
+                return ()
+            if (isinstance(part, ast.Subscript) and isinstance(part.ctx, (ast.Store, ast.Del))
+                    and isinstance(part.value, ast.Name) and part.value.id in tracked):
+                return ()
+            if isinstance(part, ast.Call) and isinstance(part.func, ast.Attribute):
+                owner = part.func.value
+                if (isinstance(owner, ast.Name) and owner.id in tracked
+                        and (part.func.attr in MUTATORS or part.func.attr == '__setitem__')
+                        and part not in appends and part.func.attr not in ('sort', 'pop')):
+                    return ()
+            if isinstance(part, ast.Assign) and any(isinstance(target, ast.Name) and target.id in tracked
+                                                   for target in part.targets):
+                if not (isinstance(part.value, ast.List) and not part.value.elts
+                        or collection_alternatives(part.value) or item_alternatives(part.value)):
+                    return ()
 
         returned = []
-        for statement in statements:
-            if not isinstance(statement, ast.Return):
+        pending = [statement.value for statement in statements if isinstance(statement, ast.Return)]
+        for result in pending:
+            if result is None:
                 continue
-            if statement.value is None:
+            if isinstance(result, ast.IfExp):
+                pending.extend((result.body, result.orelse))
                 continue
             try:
-                value = ast.literal_eval(statement.value)
+                value = ast.literal_eval(result)
             except (ValueError, TypeError):
                 value = unknown_value
             if value is None:
                 continue
-            alternatives = item_alternatives(statement.value)
+            alternatives = item_alternatives(result)
             if not alternatives:
                 return ()
             returned.extend(alternatives)
@@ -966,6 +1017,7 @@ class FunctionRegistry(object):
             return ()
         root = next(iter(roots))
         collection = bound[root]
+        self.selector_collections[(source_text, member)] = collection
         try:
             candidates = list(collection.values()) if isinstance(collection, dict) else list(collection)
         except (AttributeError, TypeError):
@@ -983,8 +1035,8 @@ class FunctionRegistry(object):
                            if candidate_root == root)]
         values = []
         for candidate in selected:
-            value = safe_field(candidate, member)
-            if not isinstance(value, str):
+            value = _candidate_field(candidate, member)
+            if not isinstance(value, string_types):
                 return ()
             if value not in values:
                 values.append(value)
@@ -1135,7 +1187,7 @@ class FunctionRegistry(object):
                 pass
 
             def visit_ExceptHandler(self, node):
-                if isinstance(node.name, str):
+                if isinstance(node.name, string_types):
                     assigned.add(node.name)
                 self.generic_visit(node)
 
@@ -1516,7 +1568,7 @@ class FunctionRegistry(object):
             native_exec = getattr(builtins, 'exec', None)
             if (native_exec is None or len(call.args) not in (1, 2) or call.keywords or getattr(call, 'starargs', None) is not None
                     or getattr(call, 'kwargs', None) is not None
-                    or not isinstance(call.args[0], (ast.Name, ast.Str))
+                    or not isinstance(call.args[0], ast.Name) and string_literal(call.args[0]) is None
                     or any(isinstance(part, ast.Name) and (part.id in locals_ or part.id in local_types)
                            for part in ast.walk(call.func))
                     or self.value(call.func, namespace) is not native_exec):
@@ -1744,7 +1796,7 @@ class FunctionRegistry(object):
                 if not known or not isinstance(member, string_types):
                     return
                 expression = ast.parse('(%s)[%s]' % (source(iterable.func.value), literal), mode='eval').body
-                bound = ast.Call(func=call.func, args=[call.args[0], ast.Str(s=member), expression], keywords=[])
+                bound = ast.Call(func=call.func, args=[call.args[0], literal_node(member), expression], keywords=[])
                 effect = self.resolve_call(bound, locals_, identifier, namespace, local_types)
                 if effect is None or effect.reason != 'native-object-write':
                     return
@@ -2333,7 +2385,7 @@ class FunctionRegistry(object):
                     invalid = True
                 seen_keywords.add(keyword.arg)
             if kwarg:
-                bindings[kwarg] = ast.Dict(keys=[ast.Str(s=item.arg) for item in extra_keywords], values=[item.value for item in extra_keywords])
+                bindings[kwarg] = ast.Dict(keys=[literal_node(item.arg) for item in extra_keywords], values=[item.value for item in extra_keywords])
             invalid = invalid or any(name not in bindings and name not in summary['default_parameters'] for name in summary['parameters'])
             if invalid:
                 return EffectIR('unknown', expression=parse_expression_ir(source(call), local_names, local_owner),

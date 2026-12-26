@@ -48,3 +48,54 @@ def application_directory():
         if (root / 'src/application_paths.py').is_file():
             return root
     raise ValueError('Specify --config-dir <RenpyLens data directory> or RENPYLENS_CONFIG_DIR')
+
+
+def _resource_directory(*relative_paths):
+    roots = [Path(__file__).resolve().parent, Path(__file__).resolve().parent.parent]
+    try: roots.insert(0, application_directory())
+    except ValueError: pass
+    roots.extend(root for root in Path(__file__).resolve().parents if (root/'python-sdk').is_dir() or (root/'plugin_development').is_dir())
+    for root in dict.fromkeys(roots):
+        for relative in relative_paths:
+            candidate = root / relative
+            if candidate.is_dir(): return candidate
+    return None
+
+
+def development_kit_directory():
+    return _resource_directory('assets/plugin_development', 'plugin_development')
+
+
+def documentation_directory():
+    kit = development_kit_directory()
+    if kit and (kit/'docs').is_dir(): return kit/'docs'
+    return _resource_directory('docs')
+
+
+def examples_directory():
+    kit = development_kit_directory()
+    if kit and (kit/'examples').is_dir(): return kit/'examples'
+    return _resource_directory('assets/plugin_examples', 'examples')
+
+
+def skill_path():
+    kit = development_kit_directory()
+    if kit:
+        for relative in ('skills/renpylens-plugin-development/SKILL.md', 'SKILL.md'):
+            candidate = kit/relative
+            if candidate.is_file(): return candidate
+    return None
+
+
+def sdk_version():
+    from importlib.metadata import version, PackageNotFoundError
+    try: return version('renpylens-sdk')
+    except PackageNotFoundError:
+        import tomllib
+        for root in Path(__file__).resolve().parents:
+            for relative in ('pyproject.toml', 'scripts/plugin_sdk_pyproject.toml'):
+                candidate = root/relative
+                if candidate.is_file():
+                    project = tomllib.loads(candidate.read_text('utf-8')).get('project', {})
+                    if project.get('name') == 'renpylens-sdk': return project.get('version')
+    return None

@@ -71,6 +71,22 @@ def normalize_speaker_name(value):
     return text
 
 
+def literal_node(value):
+    """Build a string or number in the active interpreter's AST format."""
+    if hasattr(ast, 'Constant'):
+        return ast.Constant(value=value)
+    return ast.Str(s=value) if isinstance(value, string_types) else ast.Num(n=value)
+
+
+def string_literal(node):
+    if hasattr(ast, 'Constant'):
+        if isinstance(node, ast.Constant) and isinstance(node.value, string_types):
+            return node.value
+    elif isinstance(node, ast.Str):
+        return node.s
+    return None
+
+
 def unparse(node):
     if hasattr(ast, 'unparse'):
         return ast.unparse(node)

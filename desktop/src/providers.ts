@@ -1,7 +1,7 @@
 import type { Provider, Settings } from "./domain";
 
 export function normalizeProviderModel(providerId: string, model: string) {
-  return providerId === "builtin" && model === "Qwen3-8B-FP8" ? "模型1" : model;
+  return providerId === "builtin" && (model === "Qwen3-8B-FP8" || model === "Model 1") ? "模型1" : model;
 }
 
 export function selectedProviderModel(

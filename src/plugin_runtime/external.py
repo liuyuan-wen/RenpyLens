@@ -110,8 +110,9 @@ def external_definition(manifest, registry, config, *, data_barrier=False):
                     trusted = diagnostics.context_fields()
                     diagnostics.emit('plugins', params.get('event','plugin.message'),
                         **{key:value for key,value in params.get('details',{}).items()
-                           if key not in {'plugin_id','process','message','level','body','locations','event','category','summary',*trusted}},
-                        **trusted, plugin_id=manifest.id, message=str(params.get('message', '')),
+                           if key not in {'plugin_id','process','message','level','body','locations','event','category','summary','seq','generation',*trusted}},
+                        **{key:value for key,value in trusted.items() if key not in ('generation','plugin_id')},
+                        generation=context.scope.generation, plugin_id=manifest.id, message=str(params.get('message', '')),
                         level=params.get('level','INFO'), body=params.get('body', True), process='plugin',
                         locations=params.get('locations',[]))
                 with invocation_lock:invocation=invocations.get(params.get('invocation'))
@@ -190,6 +191,12 @@ def external_definition(manifest, registry, config, *, data_barrier=False):
             finally:worker.close()
         context.defer(deactivate)
         activated = invoke('activate', {}, timeout=15)
+        evidence = activated.get('load_evidence')
+        if (manifest.runtime.get('kind', 'python') == 'python' and isinstance(evidence, dict)
+                and evidence.get('plugin_id') == context.id
+                and evidence.get('generation') == context.scope.generation):
+            context.scope.load_evidence = dict(evidence)
+            context.defer(lambda: setattr(context.scope, 'load_evidence', None))
         expected = {name:sorted(service['methods']) for name,service in provides.items()}
         if activated.get('services', {}) != expected:
             raise ServiceError('SERVICE_METHODS', f'{manifest.id} registered methods that differ from its manifest')

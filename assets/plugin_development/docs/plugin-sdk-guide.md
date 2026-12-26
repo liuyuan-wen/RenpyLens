@@ -11,6 +11,60 @@ pages, and separate Web windows. All launchers use the same service contracts an
 
 Choose a runnable starting point from the [plugin examples](plugin-examples.md).
 
+## Automated development with the public kit
+
+On Windows portable installations prefer `runtime/RenpyLensCLI.exe sdk <command>`.
+The compatible Python entry is `python -m renpylens_sdk <command>` (without `sdk`).
+Normal development needs only the public kit, not the host source tree.
+The public Skill is `skills/renpylens-plugin-development/SKILL.md` in the kit;
+its documentation source is `docs/skills/renpylens-plugin-development/SKILL.md`.
+`doctor --json` reports the resolved Skill, docs, examples, interpreter and host.
+
+Before live `dev`, `verify --live` or `session`, open **Settings → Game connection → Local development tools**
+and turn on **Enable local plugin development service** (off by default). This lets local tools temporarily
+mount and run trusted plugin code. Offline checks need no service. You can turn it off at any time to
+close the development port and clear installation permission.
+
+```bash
+python -m renpylens_sdk doctor --json
+python -m renpylens_sdk inspect --offline --summary --json
+python -m renpylens_sdk inspect --summary --json
+python -m renpylens_sdk inspect --event session.text --json
+python -m renpylens_sdk inspect library.media.source --json
+python -m renpylens_sdk create my-tool --id author.my-tool --template application --json
+python -m renpylens_sdk check my-tool --json
+python -m renpylens_sdk test my-tool --json
+python -m renpylens_sdk verify my-tool --live --command run --config-dir PROFILE --json
+python -m renpylens_sdk package my-tool output/my-tool.zip --verify --json
+python -m renpylens_sdk install output/my-tool.zip --enable --config-dir PROFILE --json
+python -m renpylens_sdk status author.my-tool --config-dir PROFILE --json
+```
+
+Write behavior tests before implementation. Generated tests use `PluginTestCase`;
+`renpylens_sdk.scenarios` supplies synthetic `session.text` sequences for streaming,
+refresh deduplication, repeated source on another display, session and language changes.
+Test cancellation and cleanup too. Synthetic acceptance is separate from live host
+integration and real-game acceptance. `verify --live` uses one connection for mounting,
+command/task results, bounded diagnostics and cleanup; check each validation stage.
+For background plugins omit `--command`; activation alone does not verify subscriptions.
+
+Machine commands return `{ok, command, data, error}` with `--json`. Check the exit code
+and `ok`; read error code/stage and task terminal state (`completed`, `failed`, `cancelled`).
+Fix failures and rerun; a timeout can leave installation outcome unknown, so query status
+before retrying. Report partial success and cleanup failures. `dev --watch` remains the
+interactive editing entry; quit with `q` or Ctrl+C.
+
+For permanent installation in the current profile, the user must also enable **Allow local development tools to install and
+enable plugins** in the same group (`allow_local_plugin_install`, off by default).
+Do not bypass it. Python plugins run with the current user's system permissions.
+Never include credentials in source, tests or ZIP files. Review package warnings and
+retain the verified archive hash. An authorized update requires `--replace-version VERSION`.
+Preserve other plugins, drafts and manual translations. Turning the switch off leaves
+already installed plugins enabled. `status` distinguishes installed files from loaded code:
+check ready state, loaded version/generation, entry hashes and `matches_installed`, then
+repeat after an agreed host restart. Missing evidence or restart pending is not a pass.
+
+
 ## Choose the public extension point
 
 Use the [generated API reference](plugin-api-reference.md) or `python -m renpylens_sdk inspect --offline` before choosing a service. Online `inspect` also lists actual providers and versions. Business services come first; `--all` includes foundational replacements.

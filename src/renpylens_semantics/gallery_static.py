@@ -408,7 +408,7 @@ class CatalogReader(object):
                         return body((statement.body if value else statement.orelse) + rest, dict(local))
                     yes, no = body(statement.body + rest, dict(local)), body(statement.orelse + rest, dict(local))
                     return ast.IfExp(test=test, body=yes, orelse=no) if yes is not None and no is not None else None
-                elif isinstance(statement, ast.Expr) and isinstance(statement.value, (ast.Str, getattr(ast, 'Constant', ast.Str))):
+                elif isinstance(statement, ast.Expr) and isinstance(statement.value, ast.Constant if hasattr(ast, 'Constant') else ast.Str):
                     continue
                 else:
                     return None

@@ -157,7 +157,9 @@ class PluginManagement:
                                'This plugin is required by the current configuration')
         if owner in self.host.registry.development:
             if params['values'].get('enabled') is False:
-                self.host.components['plugin_api'].development.unmount(owner)
+                development = self.host.components['plugin_api'].development
+                if development:
+                    development.unmount(owner, missing_ok=True)
                 return self.host.configuration.snapshot()
             raise ServiceError('DEVELOPMENT_PLUGIN','Use the development command to reload or stop this plugin')
         if owner not in self.components and owner not in {item.id for item in self.host.registry.discover()}:

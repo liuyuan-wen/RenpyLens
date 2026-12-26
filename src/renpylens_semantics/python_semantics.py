@@ -1,7 +1,7 @@
 """Static Python statement semantics for StoryGraph."""
 
 import ast
-from .runtime_compat import text as text_value
+from .runtime_compat import string_types, text as text_value
 from .runtime_compat import unparse
 from .runtime_compat import parse_python
 
@@ -136,7 +136,7 @@ def analyze(source_text):
                     input_call = isinstance(value, ast.Call) and source(value.func) == 'renpy.input'
                     string_method = isinstance(value, ast.Call) and isinstance(value.func, ast.Attribute) and isinstance(value.func.value, ast.Name) and value.func.value.id in string_names
                     if name:
-                        if input_call or known and isinstance(literal_value, str) or string_method:
+                        if input_call or known and isinstance(literal_value, string_types) or string_method:
                             string_names.add(name)
                         else:
                             string_names.discard(name)

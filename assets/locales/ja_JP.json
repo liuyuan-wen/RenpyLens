@@ -1848,6 +1848,7 @@
   "rate.daily_tokens_cache": "保存済みの翻訳は引き続き表示できます。",
   "rate.daily_tokens_limit": "1日の利用枠は {limit} トークンです。",
   "rate.daily_quota_upgrade": "Standard にアップグレード",
+  "rate.daily_quota_gift_note": "アップグレードで1日の無料枠と速度制限を解除できます。Patreonは自動更新なしの一括ギフト購入にも対応しています。",
   "rate.daily_quota_own_api": "自分の API を設定",
   "rate.daily_quota_retry": "1回再試行",
   "cleanup.running": "クリーンアップ中…",
@@ -1864,5 +1865,15 @@
   "cleanup.unconfirmed": "接続が切れました。クリーンアップ結果を確認中…",
   "cleanup.stop_after_current": "現在の項目が完了したら停止",
   "cleanup.stopped": "停止しました。{current}/{total} 件完了",
-  "cleanup.unknown": "クリーンアップ結果を確認できません。確認してから再試行してください。"
+  "cleanup.unknown": "クリーンアップ結果を確認できません。確認してから再試行してください。",
+  "settings.group.external_ai": "外部 AI アクセス",
+  "settings.agent_access_enabled": "外部 AI アクセスを有効にする",
+  "settings.agent_access_enabled_hint": "ローカル AI ツールによるゲーム状態、現在のセリフ、直近のストーリーおよびプレイ統計の読み取りを許可します。",
+  "settings.agent_control_enabled": "ゲーム操作と訳文の編集を許可",
+  "settings.agent_control_enabled_hint": "AI によるゲームの選択・起動・接続、翻訳先言語と表示モードの変更、ワークベンチでの機械翻訳の編集を許可します。手動翻訳は対象外です。ゲーム用コンポーネントは手動でインストールしてください。",
+  "settings.group.local_development": "ローカル開発ツール",
+  "settings.plugin_development_enabled": "ローカルプラグイン開発サービスを有効にする",
+  "settings.plugin_development_enabled_hint": "ローカル開発ツールによるプラグインコードのマウントと実行を許可します。",
+  "settings.allow_local_plugin_install": "ローカル開発ツールによるプラグインのインストールと有効化を許可",
+  "settings.allow_local_plugin_install_hint": "現在のプロファイルへのプラグインの永続的なインストールを許可します。"
 }

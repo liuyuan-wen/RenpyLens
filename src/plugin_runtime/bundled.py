@@ -56,9 +56,7 @@ def ui_metadata(manifest):
 
 
 # Reviewed component receipts bind the entire build-info (including binary SHA and
-# source inputs) to the executable manifest, excluding independently editable help.
-# Old story host d94ade68237d1fd436a01b0b054addca66bab581375064b28ecae3364e816ab3
-# records source_sha256 508ebfd8c1c6952baaf0f6402c0148e30cc8224d686c9235416062d12220bb32.
+# any fields present) to the executable manifest, excluding independently editable help.
 _OFFICIAL_RECEIPTS = {
     'renpylens-automatic.names': {
         '.': {
@@ -67,6 +65,7 @@ _OFFICIAL_RECEIPTS = {
             'ff0469dee87a128432dd48323e68ad05b52d46846f2dff85bac1644fc587a116',
             'b61d6a890e80963a5c36e548609acdf8bae9bf4ca47ac0c51c2d4dd7fc5db4a4',
             '4881d1506e572393c5c73710ab68cfcfe5de36b80dc5b6d8e2923e30226a5999',
+            'ab5c876b958b9ad0147b5fd74f4f7c0aa3215459d20e90b3981c021980a78db2',
         },
     },
     'renpylens-story.prefetch': {
@@ -77,24 +76,28 @@ _OFFICIAL_RECEIPTS = {
             '7d38b3433d17a06fc9295c00dcb7b57544d4237961c5e16e2be5acf0a0212c84',
             '623e2ce0a5e3353aa9b82b2c04475d25b148366cea472e56f121900567944126',
             'fdddfa24283b15da7babeb654dd5c19541d36eaefa5c83b08a402e4aeb8c71bc',
+            '0c1fde68afde223aad9f9d826abee3fd79304f06b2cedfd07197c9a03808e246',
         },
         'native/nwjs/windows-ia32-napi1': {
             '7298a559d976ba3203f7c2a4ae66f86830add822cbe707fcba0f543103fb26be',
             'e4c8f5f4491d25f7bba9842e84ba66a01e5f90687a175c49e37a1fad1abfb120',
             'e4c61c2eb67d742bb75aa658f417e85bf3d4d0f50db1a37d783b1c81b0eab888',
             'bc9793fd64ace5166fb37c086f9748dab6fe7a6ae8b43cf67bce7e69ae0b2ecb',
+            '89795f448f9ff899f54471e93d0add25ef296d3d391da2fea1e284b9d6da3651',
         },
         'native/nwjs/windows-ia32-v8-modules43-profile3.32': {
             '7a0895f31bf0ebcb9c5a62d8fac675c7b0af664c96d75eab1d19834c479f4e84',
             'a8091370b6568b2316e6df084139b32f1040e1ee149934391b1aa938d3fc857f',
             '9106ea689b6bdcef9c98a613f3b5e2959e31f784e21c88908c00ee14bfb79762',
             '6cbeae01d0081b2d868f3109dea7ff63c8ff235fb1ecc7da388c045414eaf0db',
+            '7aaa1760d7d6978d0dcf1aed888aa1fed5ea376d030cfa856b9bec0c8118b319',
         },
         'native/nwjs/windows-x64-napi1': {
             'cb6f752a7d6bcbfd57a6ba71187500578bf19d56ac8a4a2fb57121428b080e65',
             'ae0abaf52cd8818412266b2984040221b7a776677d438b7de0a43dc5d21c25b7',
             '3d7d28f07af611627cd70c188bc493656a5abd30d723a4d1447d6145c2d5bc18',
             '1d19a6fc8b5e5b18cf4ea2a23bd2953a28ece740f1e0a3d30b8e72769921b890',
+            'b039f46c94b581428b7e2691891797438e572c499b998bebbbd996ee4b32b20f',
         },
         'native/renpy/windows-x64-cp27': {
             'e45e14097642e6bd5ebb449f948910e8885d90e72db6d7b6bc8ef1dcc3ad8a0f',
@@ -103,6 +106,7 @@ _OFFICIAL_RECEIPTS = {
             'c9f8cb8d42a2dd6731609854a53c6265f4844f0845789a3aa545a40f690ad0f1',
             '7e1cfedcc55d1cff2648ae5fda7b651fe89c86b1ff44f1d04da90381bd5da762',
             'adbe986de7b8f617139f5fc0476a39363fae026aa0815a5f70667802c652faab',
+            'cce270f33807c1a896814e83e54e411a84c0e4ab98def1e4d3816d2e3521d4b4',
         },
         'native/renpy/windows-x64-cp312': {
             'c9f665b564c990c226c6657c442726396fd8272ca0df2f0cec9818e1600f5bcb',
@@ -111,6 +115,7 @@ _OFFICIAL_RECEIPTS = {
             '334d3a85d1dfd2433a5c6eb9cdc81985af038daa37eafff2ecc3f707c1b56f16',
             '241b6fc1b1583f38b7b1a0a6d0f4b8d2a65bec725f1a280a516f3d3f0a7c30fc',
             'b6450e5d5e3753d9eed230f323da0aef8d06ff68585dd2c1cbaea0dacf1de898',
+            '8a24d2119039e32794b3769b450e5358056e1499aa9e891d681fa9804500457e',
         },
         'native/renpy/windows-x64-cp39': {
             '7352dd29be6816cf90e7c23bfc5d03e098b1e40aa096d2626ad12b1ea5623584',
@@ -119,6 +124,7 @@ _OFFICIAL_RECEIPTS = {
             '684e1a50c9e0448f3bd716016a572872d03fc4bda694b39489298dbee632066e',
             '9f9f1012706a20069181f233ab431d7324e93501365538d7ca368d1047576c28',
             '0e17f8dbabdb862b0e038e9156af2d8c44531c7bd53fb8191103dcf182d9d430',
+            'a9658835a00ee0656e055ab1ed38f5464beed7ed79b2332963674610d47a7f20',
         },
         'native/renpy/windows-x86-cp27': {
             '5b53fb0051a0b1bbea1cc6c7f163e670eda1842393ea7993fddbeb501ee02d08',
@@ -127,6 +133,7 @@ _OFFICIAL_RECEIPTS = {
             '8cf39659bbca778ae3a03d111a6dd510999d45e2d5a0e670fce11d2d4da5586b',
             '4ef41de19754ce76df3009ba83ead28d6a26fba9af52ac56a2e31027c97112a8',
             '64b65a422fd69fe72f6be924fef4ac062e8a87cc30c2ff89984a76b613c881a1',
+            'f2e545b75d202c5e4857c35bae87ae849c36fa39156b40a85e91ae186e217292',
         },
         'native/renpy/windows-x86-cp27-python27': {
             '0f57503a9574c0a6349e629562911c280b90c8f7fd4a6dc8fa78e2d153590f23',
@@ -135,6 +142,7 @@ _OFFICIAL_RECEIPTS = {
             '9f08c39d701b1f176fa958d3e82bf4f3f895b07a6c0f7f828151b9a5c6854485',
             '7c51c2e332aeada4cadd5b770945f07c5039a78d8c20b0acb83da193d5c5a6bf',
             'c7e829991724aa52e94eb8e6851a9fee1df0f969e7acdff2e20452e7de5c618e',
+            'ee7086d3456d4a4a27eb0fdacc40c90ecee46bccf610d9f2e1b7b8fa0a9d99d9',
         },
     },
     'renpylens-embedded.mode': {
@@ -152,6 +160,7 @@ _OFFICIAL_RECEIPTS = {
             '90da90c135f6ccf278cc472285a98fe1318b308460751c1413a600575592dc4b',
             'c0b08111e230221d391020dce8503aa039ba7bc0d845dbb24ec30ec2c28e17eb',
             'b1965b54c209c7415876620821b1b675d325e296ad6e0d3373027017fb009aa3',
+            '25566912dda62fbb062743bb0e364b8670e1ef9c0a0f58ec430203b520ca26bd',
         },
         'native/nwjs/windows-ia32-napi1': {
             'a4e7433fa925e9c2dd59f72a9261d1a7876d86706e86945048a44144dd74bad5',
@@ -159,6 +168,7 @@ _OFFICIAL_RECEIPTS = {
             '44a5045afd576bfa228036bb59e7adca205b8fdd35b9b066efc42d997b3720f9',
             '54b127001f63942dea02efdbe83757bffa07f248429a8e8eb8de63caa5254a52',
             '856383f371c9295927db3b403c3c17622c1c4bff247e08d8d29dad7bbc62610d',
+            'd9352a69c9cc0330752126c85ce62ce097a125136f07e1fc853fc9e9d523270d',
         },
         'native/nwjs/windows-ia32-v8-modules43-profile3.32': {
             '0bb6a6553a90f728aa1e0c67366f8384362a2d129704886bb35843b2fc3a63a3',
@@ -166,6 +176,7 @@ _OFFICIAL_RECEIPTS = {
             '6365a780189f6b03d7b49593167b1c957fd3ada04fb5818f03c2164c063209a2',
             '61490f91360abbc4d54c2af12f846f16edd29e2fb1a3fedea2e8391270c4ef8b',
             'f802ef5ced4b15a6e06619622b742a1750376417ad1366dc66696ce8316963e5',
+            '8db7ff3ba3a0667f4b571d9fcbb72d7e38d9d6156c5bcbd1da6ba13d9d6353f9',
         },
         'native/nwjs/windows-x64-napi1': {
             'ae7fd8c5b1385c212528471115e808fd9c7141533119e51a4aa42c9367c8c193',
@@ -173,6 +184,7 @@ _OFFICIAL_RECEIPTS = {
             '23fd940bf1ad35f22714d7d08fdb07b63b7a64bae55e7a66d4485e51f81ad6e8',
             '540caaa99f13d0715dee6d16c06a5b302b717f0ece58a25edd0e01e290a17542',
             '9686d2f9c50f44b9ea0a1adfffc4f3050c8e8ae61aafddb9b6f6c82f4ae05713',
+            '3f1393a3b00791d39091f6942f056d96785a8e5a44341efb54b82ad856df0144',
         },
         'native/renpy/windows-x64-cp27': {
             '3ff5d27c2370b870f1e77f31bb4324056b1bee32896d8c7edd79990e9a1a19fd',
@@ -186,6 +198,7 @@ _OFFICIAL_RECEIPTS = {
             '345ea0f0358f3d83b5da6b2cbd9e6dc890edef55025b68987c7cfd318bbed82a',
             '305f0128833fa9bd48b0cd8b7bb75d8035cdcc3079cafebfcfed320ad307adfb',
             'b81ce45b9914811157ea337acde81cefde43cffb6b64752f0ecf1e32d643c657',
+            '8a4636439f35df4e8c5024a6d1f0b345e1b7153bfefff84658a6019efba679f1',
         },
         'native/renpy/windows-x64-cp312': {
             'a89baa8ef98e550cebd8cdbe127439b2925427d86f3decb8159dd818a2c32aeb',
@@ -201,6 +214,7 @@ _OFFICIAL_RECEIPTS = {
             'edf51fd6f6ac8800a00cfc95e78db9428f6a4e9f3d53e5be5b4fd1b32cb48ddb',
             '51cec3104b3f0b3ff22e6cc86253cf90e9f131112d347bbcee02b6ab4caec96c',
             '10a185b53fa0e9d847a85bc9a87d923502d545b4367a71347b800951268d3e31',
+            '1f185a00513e0aaf8989d228f3d580ec92f5aedaf8b1c1d747e66558495aefe1',
         },
         'native/renpy/windows-x64-cp39': {
             'aac008c4100c707f2fa82b2aa00b58ab88adac89d9faba41ec1a4a5eb6140385',
@@ -217,6 +231,7 @@ _OFFICIAL_RECEIPTS = {
             'a43e8bb594fa3d401f21a02d5225db61d70594446d1e7c09ea1f8e2ec7745b28',
             'ccebb7e8ffadcc95e3023392a6fb8ede4a8c6cfd7a7c0d58ec226e36bc386982',
             '56a6c69eb19647db4ae10ed7d60fc2b227d327e7e9d9209bd509a649dab3316f',
+            '636793968da9d730dfff10997d10271f42de7a44e72887ea3bd246209fdd1187',
         },
         'native/renpy/windows-x86-cp27': {
             '51ba6556ef11750b2608b531bef4f768f53f3fc37f2725c3b4a9d40ab073bb9d',
@@ -230,6 +245,7 @@ _OFFICIAL_RECEIPTS = {
             '610803ec9a18453e0f62a442710261fd8a502f24a826fede7c2a7c884604be6e',
             'd4b21378919bf78f1a35e5524d8bda031487540d6cda5a92437cf6cea638ab38',
             '22aaff7505bf90debb6b86cd3532d9898f4982c1765114ad692a0d0bb94b8262',
+            '047afbca2263b825d73f80deda586ae96cb0539cccdef90730484b6218dd093e',
         },
         'native/renpy/windows-x86-cp27-python27': {
             'cb0b5fff7cde9fff8a636f0d208a24bc562066fbb155d0e47c5edabcb1ab32bc',
@@ -242,11 +258,13 @@ _OFFICIAL_RECEIPTS = {
             '77c87e1ec633481ff212f70a9fab722ccd8e0204fb8722069360306a77bfcdd1',
             'e87fa8e4e9cd729e0395a1e1659bff7e5a6af183d5d3d36fb96f028dc1ae237e',
             'fb438abbf0984170976a83fbed3111f2bb4f0383e8d6baee98b17b35db42ca77',
+            '6957a8cab9f4b8dcc8c16a51aff01ae22cab28e57e0057b2f81e9b64fd5347e3',
         },
     },
     'renpylens-font.adaptation': {
         '.': {'67ca6a4823ffdc2c6966a18d4a087938be053564d26ca92d4c287a0f177aa812',
               '513249c72ea7cc8c5b7a3369fa4779c389277b77146dc2874f19ce274ccbd82e',
+            '69638d4f083497276193afee78366f0ece8e1d53528109e80200ca6f9dc9bebe',
               '380557e340c898b7a6c5ac6c51e69e98c6bf7e94ed8c32d02ec4b63694c25a65'},
     },
     'renpylens-channel.builtin': {
@@ -255,6 +273,8 @@ _OFFICIAL_RECEIPTS = {
             'aafe8be0aa040c0a42d1c29b9550963b13dc47f82c41fa2b2e1b3ac9490a7401',
             '43804f46727ba98d664349814662a24a8e0df5aeccc726212ab3c0e08c506e75',
             '1cc99bec350db3a5d41d769f28938edae3d95a8c08cee0bee6702203969099f8',
+            '6a01182c4c99f155fb4047e7963ee9cb87f7f877238bab6cf578876c525efdaa',
+            'ed9dde673a9b7a0bbbeebf75a2731c29d602f5f0d1b64e2d31c9781a2caa8ebf',
         },
     },
 }

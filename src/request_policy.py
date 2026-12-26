@@ -105,17 +105,17 @@ class AdmissionState:
                 self.cooldown_listeners.remove(listener)
 
     def set_cooldown(self, delay, limit_type=""):
-        listeners = []
+        try:
+            delay_val = float(delay)
+        except (TypeError, ValueError, OverflowError):
+            return
+        if not math.isfinite(delay_val) or delay_val <= 0:
+            return
         with self.lock:
-            delay_val = float(delay or 0.0)
-            if delay_val <= 0:
-                self.cooldown_until = 0.0
-                self.cooldown_limit_type = ""
-            else:
-                target = time.time() + delay_val
-                if target > self.cooldown_until:
-                    self.cooldown_until = target
-                    self.cooldown_limit_type = str(limit_type or "")
+            target = time.time() + delay_val
+            if target > self.cooldown_until:
+                self.cooldown_until = target
+                self.cooldown_limit_type = str(limit_type or "")
             remaining = max(0.0, self.cooldown_until - time.time())
             listeners = list(self.cooldown_listeners)
             self.condition.notify_all()
@@ -208,6 +208,20 @@ def retry_delay(error, default=0):
     return default
 
 
+def _shares_background_cooldown(error, retry_after):
+    limit_type = getattr(error, 'limit_type', '')
+    if limit_type == 'max_parallel_requests':
+        return False
+    if limit_type in ('tokens', 'requests', 'daily_tokens'):
+        return True
+    if isinstance(error, httpx.HTTPStatusError) and error.response.status_code == 429:
+        scope = error.response.headers.get('x-ratelimit-scope')
+        if scope is not None:
+            return scope.strip().lower() in ('account', 'global')
+        return retry_after is not None and retry_after > 0
+    return False
+
+
 def pause_on_error(error):
     from renpylens_sdk.contracts import ServiceError
     return bool(getattr(error,'pause',False) or isinstance(error,KeyExpiredError)
@@ -280,16 +294,17 @@ request_reasoning = ContextVar('request_reasoning', default=None)
 
 
 @contextmanager
-def recovery_reasoning(recovery):
+def recovery_reasoning(recovery, *, batch_size_escalation=False):
     reasoning = request_reasoning.get()
-    if not recovery or reasoning is None:
+    if not (recovery or batch_size_escalation) or reasoning is None:
         yield
         return
 
     def select():
         state = reasoning()  # Read the current buffer at request admission.
         if state.get('effort') == 'off':
-            return {**state, 'effort': 'low', 'reason': 'recovery_escalation'}
+            reason = 'recovery_escalation' if recovery else 'batch_size_escalation'
+            return {**state, 'effort': 'low', 'reason': reason}
         return state
 
     token = request_reasoning.set(select)
@@ -637,7 +652,8 @@ class RequestPolicy:
                     kind = translation_error_kind(error)
                     local_delay = None
                     if kind == "rate_limit":
-                        delay = retry_delay(error, 2 ** attempt)
+                        retry_after = retry_delay(error, None)
+                        delay = retry_after if retry_after is not None else 2 ** attempt
                         if (getattr(error,'limit_type','') == 'max_parallel_requests'
                                 and type(error.current_limit) is int and error.current_limit > 0):
                             state = self.options.admission
@@ -647,10 +663,7 @@ class RequestPolicy:
                         journal.emit("translation", "translation.rate_limited", level="WARNING", delay_seconds=delay,
                                      limit_type=getattr(error,'limit_type',''), current_limit=getattr(error,'current_limit',None))
                         limit_type = getattr(error, 'limit_type', '')
-                        account_limit = limit_type in ('tokens', 'requests', 'daily_tokens')
-                        if isinstance(error, httpx.HTTPStatusError):
-                            account_limit = error.response.headers.get('x-ratelimit-scope', '').lower() in ('account', 'global')
-                        if self.options.priority == 'background' and not account_limit:
+                        if self.options.priority == 'background' and not _shares_background_cooldown(error, retry_after):
                             local_delay = delay
                         else:
                             self.options.admission.set_cooldown(delay, limit_type)

@@ -8,6 +8,7 @@ import json
 import os
 import re
 import uuid
+from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Callable
@@ -16,7 +17,7 @@ from managed_files import is_managed_file, managed_file
 from renpylens_semantics.character_scan import static_name, static_profiles
 from renpylens_sdk.native_guests import _game_transaction, _plan_guests, _plan_guest_removal
 from injector import inject_hook as inject_renpy_hook
-from injector import remove_hook as remove_renpy_hook
+from injector import HookRemovalResult, remove_hook_result
 from game_package import find_renpy_layout
 from application_paths import application_data_dir
 from flash_bridge import projector_version, install_flash_hook, uninstall_flash_hook
@@ -883,6 +884,31 @@ class EngineAdapter:
     hook_startup_timeout: float = 0
 
 
+# The synchronous engines service serializes only (ok, message). Keep the
+# richer result local to this call without changing that wire contract.
+_removal_result_sink = ContextVar('hook_removal_result_sink', default=None)
+
+
+def uninstall_hook_result(adapter, target) -> HookRemovalResult:
+    results = []
+    token = _removal_result_sink.set(results.append)
+    try:
+        ok, message = adapter.uninstall(target)
+    finally:
+        _removal_result_sink.reset(token)
+    if results:
+        return results[0]
+    return HookRemovalResult('removed' if ok else 'failed', message)
+
+
+def _uninstall_renpy(target):
+    result = remove_hook_result(target.exe_path, install_dir=renpy_hook_directory(target))
+    sink = _removal_result_sink.get()
+    if sink is not None:
+        sink(result)
+    return result.as_tuple()
+
+
 def _install_renpy(target, options):
     kwargs = {'install_dir': renpy_hook_directory(target)} if target.bundle_path else {}
     if options.guest_sources: kwargs['guest_sources'] = options.guest_sources
@@ -1100,7 +1126,7 @@ def _script_bridge(asset):
 # The settings list and detection share this order. Family detectors run only once.
 ENGINE_ADAPTERS = {
     ENGINE_RENPY: EngineAdapter("Ren'Py", EngineCapabilities(runtime_scan=True, native_history=True), _detect_renpy,
-        _install_renpy, lambda t: remove_renpy_hook(t.exe_path, install_dir=renpy_hook_directory(t)),
+        _install_renpy, _uninstall_renpy,
         attach=_attach_renpy, launch_environment=_renpy_launch_environment, accepts_bundle=True,
         legacy_cache=True, character_scan=_scan_characters, session_identity=False,
         reading_snapshot=True, install_before_attach=True, pending_launch_is_attached=True),

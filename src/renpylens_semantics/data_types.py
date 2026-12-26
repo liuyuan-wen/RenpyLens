@@ -4,6 +4,7 @@ import types
 from .expressions import source
 from .static_values import constant_value
 from .function_effects import scalar_types, string_types
+from .runtime_compat import literal_node
 
 
 SCALARS = frozenset(('number', 'string', 'none', 'scalar'))
@@ -133,7 +134,7 @@ def dictionary_mutation_shape(registry, current, call, names=(), namespace=None,
             return None
         added.append(incoming)
     if call.keywords:
-        literal = ast.Dict(keys=[ast.Str(s=item.arg) for item in call.keywords],
+        literal = ast.Dict(keys=[literal_node(item.arg) for item in call.keywords],
                            values=[item.value for item in call.keywords])
         added.append(data_shape(registry, literal, names, namespace, local_types))
     items = dict(current.get('items', {}))

@@ -379,7 +379,7 @@ export default function Services({
                 )}
               </div>
               <div className="field-control">
-                <MembershipLinks onOpen={openMembershipLink} highlight={builtinExpired}>
+                <MembershipLinks onOpen={openMembershipLink} highlight={builtinExpired || Boolean(dailyQuota.data?.blocked)}>
                   <Button disabled={claiming || checking || paidActive} onClick={() => void claimPlus()}>
                     {claiming ? t("membership.plus_trial_pending") : t("membership.plus_trial")}
                   </Button>

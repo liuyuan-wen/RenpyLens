@@ -160,12 +160,12 @@ def build(root, output, version, python, node, target, env, *, dry_run=False,
         minimum_installed_version = minimum_installed_version or 'v0.0.0'
         stable_version(minimum_installed_version)
         reserved = (f'RenpyLens_{version}_windows_x64_app_patch.zip', 'latest.json', 'latest.json.sig')
-        if name != f'RenpyLens_{version}_windows_x64' or any((output/asset).exists() for asset in reserved):
+        if not dry_run and (name != f'RenpyLens_{version}_windows_x64' or any((output/asset).exists() for asset in reserved)):
             raise ValueError('Choose an empty online release output directory; stable assets cannot be overwritten')
     if dry_run:
         print(json.dumps({"version":version, "python":python, "target":target,
             "steps":["protocol check", "TypeScript check", "Vite build", "Tauri release build",
-                     "shared PyInstaller runtime", "host DLL collection", "Rust updater", "portable directory", "ZIP"],
+                     "RenpyLensRuntime.exe + RenpyLensCLI.exe", "shared runtime dependencies", "public SDK", "host DLL collection", "Rust updater", "portable directory", "ZIP"],
             "directory":str(output/name), "archive":str(output/f"{name}.zip"),
             "signed_updates":online_release,
             "minimum_installed_version":minimum_installed_version}, indent=2))
@@ -220,7 +220,15 @@ def build(root, output, version, python, node, target, env, *, dry_run=False,
                 options = {"require_upx":bool(upx_options)} if title == "5/7 Runtime" else {}
                 run_step(title, command, cwd=cwd,
                           env=native_env if title == "4/7 Desktop" else env, log=log, **options)
-            required = [host, web/"index.html", runtime/"RenpyLensRuntime.exe",
+            required = [host, web/"index.html", runtime/"RenpyLensRuntime.exe", runtime/"RenpyLensCLI.exe",
+                        runtime/"_internal/assets/plugin_development/python-sdk/__main__.py",
+                        runtime/"_internal/assets/plugin_development/python-sdk/authoring_manifest.json",
+                        runtime/"_internal/assets/plugin_development/skills/renpylens-plugin-development/SKILL.md",
+                        runtime/"_internal/assets/plugin_development/protocol/agent-tools.json",
+                        runtime/"_internal/assets/plugin_development/python-sdk/agent-tools.json",
+                        runtime/"_internal/assets/plugin_development/python-sdk/agent_client.py",
+                        runtime/"_internal/assets/plugin_development/python-sdk/agent_cli.py",
+                        runtime/"_internal/assets/plugin_development/skills/renpylens/SKILL.md",
                         *(runtime/"_internal/assets"/name for name in PUBLIC_GUEST_ASSETS),
                         runtime/"_internal/assets/renpylens_semantics/__init__.py",
                         runtime/"_internal/assets/locales/zh_CN.json",
@@ -268,11 +276,15 @@ def build(root, output, version, python, node, target, env, *, dry_run=False,
 
 
 def main(arguments=None, *, root=ROOT):
+    # Build tools emit Unicode even when Windows redirects our output to a pipe.
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, 'reconfigure'):
+            stream.reconfigure(encoding='utf-8', errors='backslashreplace')
     parser = argparse.ArgumentParser(description="Build the RenpyLens Windows portable desktop and ZIP")
     parser.add_argument("--python", default=sys.executable, help="Python interpreter containing requirements-build.txt")
     parser.add_argument("--noupx", action="store_true", help="Disable runtime UPX compression")
     parser.add_argument("--output-dir", type=Path, default=root/"dist", help="Parent directory for portable outputs (default: dist)")
-    parser.add_argument("--dry-run", action="store_true", help="Check prerequisites and show outputs without building")
+    parser.add_argument("--dry-run", action="store_true", help="Show the build plan without probing builders or writing outputs")
     updates = parser.add_mutually_exclusive_group()
     updates.add_argument('--online-release', dest='online_release', action='store_true',
                          help='Generate signed full and application patch assets (default)')
@@ -286,7 +298,10 @@ def main(arguments=None, *, root=ROOT):
     args = parser.parse_args(arguments)
     try:
         version = project_version(root)
-        python, node, target, env = preflight(root, args.python, args.noupx)
+        if args.dry_run:
+            python, node, target, env = str(Path(args.python).resolve()), 'node', 'windows-x64 (toolchain resolved at build time)', {}
+        else:
+            python, node, target, env = preflight(root, args.python, args.noupx)
         build(root, args.output_dir, version, python, node, target, env, dry_run=args.dry_run,
               online_release=args.online_release, minimum_installed_version=args.minimum_installed_version,
               mirror_base_urls=args.mirror_base_url, notes_file=args.notes_file,

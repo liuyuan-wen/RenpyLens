@@ -8,7 +8,7 @@ from font_settings import recent_fonts
 from settings_constraints import SETTING_CONSTRAINTS
 from core.events import Signal
 from ocr.settings import validate_ocr
-from plugin_runtime.configuration import ConfigurationStore, KERNEL_FIELDS
+from plugin_runtime.configuration import ConfigurationStore, KERNEL_FIELDS, require_authorization_settings_authority, _authorization_settings_authorized, PROTECTED_AUTHORIZATION_SETTINGS, authorization_patch
 from shortcuts import find_shortcut_conflicts, resolve_shortcuts
 from i18n import tr
 from provider_registry import is_model_permission_marker
@@ -59,6 +59,8 @@ class SettingsService:
             self.revision = snapshot['revision']
             if callable(fields):
                 fields = fields(deepcopy(self.values))
+            require_authorization_settings_authority(fields)
+            fields = authorization_patch(self.values, fields)
             journal.register_secrets(fields)
             if 'shortcuts' in fields and isinstance(fields['shortcuts'], dict):
                 unknown = {key for key in fields['shortcuts'] if key not in DEFAULT_CONFIG['shortcuts'] and not key.startswith('plugin:')}
@@ -179,7 +181,11 @@ class SettingsService:
                 fields = {'builtin_api_expiry': '', 'builtin_key_info': {}, **fields}
             fields = {key: value for key, value in fields.items() if value != self.values.get(key)}
             before = {key: deepcopy(self.values.get(key)) for key in fields}
-        result = self.configuration.call('commit', {'fields':fields, 'expected_revision':expected_revision})
+        token = _authorization_settings_authorized.set(PROTECTED_AUTHORIZATION_SETTINGS.intersection(fields))
+        try:
+            result = self.configuration.call('commit', {'fields':fields, 'expected_revision':expected_revision})
+        finally:
+            _authorization_settings_authorized.reset(token)
         with self._lock:
             if result['revision'] >= self.revision:
                 self.values.update(result['values'])

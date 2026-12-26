@@ -99,9 +99,16 @@ for (const name of docs) {
   const title = markdown.match(/^# (.+)$/m)?.[1] ?? name.replace(/\.md$/, '');
   put('docs/' + name.replace(/\.md$/, '.html'), html(title, content, chinese));
 }
+put('skills/renpylens-plugin-development/SKILL.md', await readFile(path.join(root, 'docs/skills/renpylens-plugin-development/SKILL.md')));
+put('skills/renpylens/SKILL.md', await readFile(path.join(root, 'docs/skills/renpylens/SKILL.md')));
+const agentProtocol = await readFile(path.join(root, 'protocol/agent-tools.json'));
+put('protocol/agent-tools.json', agentProtocol);
+put('python-sdk/agent-tools.json', agentProtocol);
 const sdkSource = path.join(root, 'src/renpylens_sdk');
 const sdkFiles = [
-  '__init__.py', '__main__.py', 'aliases.py', 'authoring_services.py', 'batch.py', 'capabilities.json',
+  'mcp_server.py', 'development_session.py',
+  'agent_client.py', 'agent_cli.py', 'authoring.py', 'authoring_manifest.json', 'cli.py', 'test_worker.py', 'scenarios.py', 'packaging.py',
+  '__init__.py', '__main__.py', 'aliases.py', 'authoring_services.py', 'authoring_types.py', 'batch.py', 'capabilities.json',
   'client.py', 'clients.py', 'codegen.py', 'contracts.py', 'developer.py', 'development.py',
   'diagnostics.py', 'entities.py', 'errors.py', 'fes.py', 'fes_capture.py', 'game_extensions.py',
   'game_plugin.py', 'http.py', 'interface_text.py', 'json_chunks.py', 'LICENSE', 'LICENSE-PLUGIN-EXCEPTION.md',
@@ -168,6 +175,16 @@ for (const chinese of [true, false]) {
   put(kitIndexFile(chinese), documentHtml(title, content, chinese, navigation));
 }
 
+const manifest = path.join(destination, 'files.json');
+let previous = [];
+try { previous = JSON.parse(await readFile(manifest,'utf8')); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+for (const [name, content] of outputs) {
+  if (previous.includes(name)) continue;
+  try {
+    const existing = await readFile(path.join(destination, name));
+    if (!existing.equals(content)) throw new Error('Unmanaged development resource conflict: ' + name);
+  } catch (error) { if (error.code !== 'ENOENT') throw error; }
+}
 if (!checking) await mkdir(destination, {recursive:true});
 for (const [name, content] of outputs) {
   const file = path.join(destination, name);
@@ -181,9 +198,6 @@ for (const [name, content] of outputs) {
   }
 }
 // Only generated files listed by the previous manifest may be removed.
-const manifest = path.join(destination, 'files.json');
-let previous = [];
-try { previous = JSON.parse(await readFile(manifest,'utf8')); } catch (error) { if (error.code !== 'ENOENT') throw error; }
 for (const name of previous.filter(name => !outputs.has(name))) {
   if (checking) throw new Error('Stale development resource: ' + name);
   const file = path.resolve(destination,name);

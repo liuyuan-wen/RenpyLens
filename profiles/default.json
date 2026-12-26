@@ -18,6 +18,7 @@
     "renpylens.providers",
     "renpylens.plugin_ui",
     "renpylens.application",
+    "renpylens.agent",
     "renpylens.ui.home",
     "renpylens.ui.library",
     "renpylens.ui.workbench",

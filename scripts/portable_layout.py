@@ -27,7 +27,9 @@ def layout(platform, host, runtime):
     executable, destination, requirements = PLATFORMS[platform]
     return {'platform':platform,'files':[{'source':str(host),'destination':executable},
                                       {'source':str(runtime),'destination':destination}],
-            'requirements':requirements}
+            'requirements':requirements,
+            **({'runtime_entries':['RenpyLensRuntime.exe', 'RenpyLensCLI.exe']}
+               if platform == 'windows-x64' else {})}
 
 
 def _native_build_files(directory, package_root):
@@ -169,7 +171,7 @@ if __name__=='__main__':
     parser.add_argument('--host',type=Path,required=True)
     parser.add_argument('--runtime',type=Path,required=True)
     parser.add_argument('--output',type=Path)
-    parser.add_argument('--version',default='v2.1.0')
+    parser.add_argument('--version',default='v2.1.1')
     parser.add_argument('--assemble',action='store_true')
     args=parser.parse_args()
     if args.assemble:
