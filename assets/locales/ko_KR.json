@@ -1074,6 +1074,11 @@
     "profile.disk_full": "데이터를 준비할 디스크 공간이 부족합니다. 공간을 확보한 후 다시 시도하세요.\n{path}",
     "profile.extract_first": "RenpyLens ZIP 전체를 쓰기 가능한 영구 폴더에 압축 해제한 후 실행하세요.\n{path}",
     "profile.startup_failed": "RenpyLens를 시작하지 못했습니다.\n{detail}",
+    "profile.choose_old": "이전 폴더 선택",
+    "profile.choose_old_title": "이전 RenpyLens 폴더 선택",
+    "profile.invalid_old_folder": "선택한 폴더에서 이전 RenpyLens 데이터를 찾지 못했습니다. 이전 버전 폴더 또는 data 폴더를 선택하세요.\n{path}",
+    "profile.source_path": "원본: {path}",
+    "profile.progress_stats": "{done_files} / {total_files}개 파일 · {done_size} / {total_size} ({percent}%)",
     "desktop.update.reason.profile_conflict": "데이터 폴더가 업데이트 파일과 겹칩니다. 별도의 데이터 폴더를 지정하거나 프로그램 폴더를 이동하세요."
   },
   "characters.variable_optional": "변수 (선택 사항)",

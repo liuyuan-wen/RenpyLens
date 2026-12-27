@@ -96,16 +96,22 @@ The desktop core is open source under [GNU GPLv3](LICENSE) with the [RenpyLens P
 
 ## 🆕 Release notes
 
-### v2.1.1 (Latest)
+### v2.1.2 (Latest)
+
+- Added automatic portable profile migration across full-package installs using a local profile index and sibling folder detection.
+- Prevented newer portable profiles from rolling back to older `AppData` data and skipped disposable WebView cache during migration.
+- Accelerated large profile migration with streaming verification, live progress and source folder display, improved dialog fonts, and a manual old-folder picker on recovery.
+
+<details>
+<summary>Show changes from v2.1.1 back to v1.1.0</summary>
+
+### v2.1.1
 
 - Added external AI access through `RenpyLensCLI.exe` with local CLI, stdio MCP server, built-in skills, and separate read and control switches in Settings.
 - Expanded the offline plugin development kit with CLI tooling, live verification, updated developer guides, and local development service controls in Settings.
 - Added automatic batch splitting and long-text chunking with stricter output validation for bulk and long-entry translation.
 - Added startup update check prompts, refined the About update layout, and improved daily quota upgrade prompts and built-in model handling.
 - Improved Ren'Py script parsing compatibility, workbench draft synchronization, and translation session stability.
-
-<details>
-<summary>Show changes from v2.1.0 back to v1.1.0</summary>
 
 ### v2.1.0
 

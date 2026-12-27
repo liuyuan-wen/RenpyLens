@@ -1075,6 +1075,11 @@
     "profile.disk_full": "データを準備する空き容量がありません。容量を確保して再試行してください。\n{path}",
     "profile.extract_first": "RenpyLens の ZIP 全体を、書き込み可能な固定フォルダーに展開してから実行してください。\n{path}",
     "profile.startup_failed": "RenpyLens を起動できませんでした。\n{detail}",
+    "profile.choose_old": "以前のフォルダーを選択",
+    "profile.choose_old_title": "以前の RenpyLens フォルダーを選択",
+    "profile.invalid_old_folder": "このフォルダーに以前の RenpyLens データが見つかりません。旧バージョンのフォルダーまたはその data フォルダーを選択してください。\n{path}",
+    "profile.source_path": "移行元：{path}",
+    "profile.progress_stats": "{done_files} / {total_files} 件 · {done_size} / {total_size}（{percent}%）",
     "desktop.update.reason.profile_conflict": "データフォルダーが更新用ファイルと重複しています。別のデータフォルダーを指定するか、アプリを移動してください。"
   },
   "characters.variable_optional": "変数（任意）",

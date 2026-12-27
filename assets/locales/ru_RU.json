@@ -1074,6 +1074,11 @@
     "profile.disk_full": "Недостаточно места для подготовки данных. Освободите место и повторите попытку.\n{path}",
     "profile.extract_first": "Полностью распакуйте ZIP RenpyLens в постоянную папку с правом записи перед запуском.\n{path}",
     "profile.startup_failed": "Не удалось запустить RenpyLens.\n{detail}",
+    "profile.choose_old": "Выбрать старую папку",
+    "profile.choose_old_title": "Выберите прежнюю папку RenpyLens",
+    "profile.invalid_old_folder": "В выбранной папке не найдены прежние данные RenpyLens. Выберите прежнюю папку программы или её папку data.\n{path}",
+    "profile.source_path": "Источник: {path}",
+    "profile.progress_stats": "{done_files} / {total_files} файлов · {done_size} / {total_size} ({percent}%)",
     "desktop.update.reason.profile_conflict": "Папка данных пересекается с файлами обновления. Выберите отдельную папку данных или переместите программу."
   },
   "characters.variable_optional": "Переменная (необязательно)",

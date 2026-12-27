@@ -70,7 +70,7 @@ DEFAULT_CONFIG = {
     "plugin_binding_error": "",
     "ocr": copy.deepcopy(DEFAULT_OCR),
     "font_adaptation": copy.deepcopy(DEFAULT_FONT_ADAPTATION),
-    "version": "v2.1.1",
+    "version": "v2.1.2",
     "ui_language": "auto",
     "ui_theme": "dark",
     "window_pinned": False,
