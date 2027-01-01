@@ -140,6 +140,7 @@ def interface_registrations(rows, bindings, names, lookup, config, resolve, iden
     result = {}
     for entry, identity, _ in bindings:
         if (identity not in identities or identity in result or not rows[identity]['source'].strip()
+                or not has_interface_text(rows[identity]['source'])
                 or keycap(entry['source'],entry)):
             continue
         row = rows[identity]
@@ -342,7 +343,9 @@ def translate_typed_interfaces(cache, game, config, entries, valid, batch_servic
         # Model admission and ready-label display do not depend on durable
         # registration. Keep local controls editable after the remote results
         # have committed; cache-only consumers never start a writer.
-        unseen = [row for row in rows.values() if row['source'].strip() and cache.get_entry(row['id']) is None]
+        unseen = [row for row in rows.values()
+                  if row['source'].strip() and has_interface_text(row['source'])
+                  and cache.get_entry(row['id']) is None]
         registration = interface_registrations(
             rows, bindings, names, cache.get_entry, config, value, {row['id'] for row in unseen} | set(missing))
         if registration:

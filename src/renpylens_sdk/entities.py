@@ -2,7 +2,7 @@
 import logging
 import re
 
-from .names import ENTITY_TYPES, entity_type, mentions_name
+from .names import ENTITY_TYPES, entity_type, is_lexical_name, mentions_name
 from .translation_types import NameUpdate
 
 
@@ -18,7 +18,8 @@ def entity_context(characters):
         pairs.extend((p.get('display_name',''),p) for p in character.get('mentioned_characters',()))
         for source,p in pairs:
             identity=(p.get('character_id') or source,source,entity_type(p))
-            if not source or source=='UI Context' or identity in seen:
+            if (not source or source=='UI Context' or identity in seen
+                    or (not is_lexical_name(source) and not (p.get('protected_translation') or p.get('protected_notes')))):
                 continue
             seen.add(identity)
             row=dict(source=source,entity_type=dict(value=entity_type(p),protected=True) if p.get('protected_entity_type') else entity_type(p))
@@ -53,7 +54,7 @@ def bind_entities(values, request):
         if not isinstance(source,str) or not source.strip() or category not in ENTITY_TYPES:
             continue
         source=source.strip()
-        if source=='UI Context' or any(c in source for c in ('\n','\r','⟦','⟧')):
+        if source=='UI Context' or any(c in source for c in ('\n','\r','⟦','⟧')) or not is_lexical_name(source):
             continue
         grouped.setdefault((source,category),[]).append(value)
     for (source,category),duplicates in grouped.items():
@@ -62,7 +63,7 @@ def bind_entities(values, request):
             logging.getLogger(__name__).warning('entity_update_rejected reason=conflicting_duplicates')
             continue
         from .aliases import checked_aliases, matches
-        try:aliases=checked_aliases(value.get('aliases', []))
+        try:aliases=[a for a in checked_aliases(value.get('aliases', [])) if is_lexical_name(a['source'])]
         except ValueError:continue
         candidates=[]
         for index,entry in enumerate(request.entries):
@@ -185,10 +186,13 @@ def localize_entity_names(text, spans, source, character, updates=(), *, speaker
                      else translated_spelling(profile, spelling))
             if spelling != who and spelling == profile.get('display_name'):
                 value = profile.get('primary_translation', value)
-            add(saved, key, spelling, value)
             manual_spellings = profile.get('protected_spellings')
-            if value and (key[1] in manual_spellings if manual_spellings is not None
-                          else profile.get('protected_translation')):
+            is_manual = bool(value and (key[1] in manual_spellings if manual_spellings is not None
+                                        else profile.get('protected_translation')))
+            if not is_lexical_name(spelling) and not is_manual:
+                continue
+            add(saved, key, spelling, value)
+            if is_manual:
                 protected.add(key)
 
     for update in updates:
@@ -196,9 +200,12 @@ def localize_entity_names(text, spans, source, character, updates=(), *, speaker
             continue
         category = update.entity_type or 'person'
         main = category, name_key(update.source)
-        add(appendix, main, update.source, update.translation)
+        if is_lexical_name(update.source):
+            add(appendix, main, update.source, update.translation)
         for alias in update.aliases:
             spelling = alias['source']
+            if not is_lexical_name(spelling):
+                continue
             key = category, name_key(spelling)
             if owners.get(main) and owners.get(key) and owners[main] != owners[key]:
                 continue

@@ -66,15 +66,36 @@ def activate(context, host):
     last_page=None
     progress_sent=None
 
+    warmup_lock = threading.Lock()
+    cancel_warmup = None
+
     def warm_fonts(task):
-        # Resolve the selected family's metadata and common target glyphs while
-        # the application starts, rather than on the first visible label.
-        values = settings.values
-        if not task.cancelled:
-            values = dict(values)
+        if task.cancelled:
+            return
+        try:
+            values = dict(settings.values)
             sample = '\n'.join(TRANSLATIONS.get(values['target_lang'], {}).values())
             rows = warm_default_fonts(values, sample)
-            renderer_font_plan(sample, rows, font_store)
+            if not task.cancelled:
+                renderer_font_plan(sample, rows, font_store)
+        except ServiceError as error:
+            # Cache priming is optional. Report unexpected service failures without
+            # taking down the presentation service or its gateway dependents.
+            expected = task.cancelled or error.code in (
+                *OPTIONAL_FONT_ERRORS, 'CANCELLED', 'STALE_SCOPE', 'RESOURCE_EXPIRED')
+            journal.emit('translation','presentation.warmup_skipped',
+                         level='DEBUG' if expected else 'WARNING',error_code=error.code)
+
+    def schedule_warmup(*, invalidate=False):
+        nonlocal cancel_warmup
+        with warmup_lock:
+            if cancel_warmup:
+                cancel_warmup()
+            if invalidate:
+                # Cancel before waiting for the candidate cache's in-flight RPC.
+                font_store.invalidate_presentation_fonts()
+                invalidate_default_fonts()
+            cancel_warmup = context.spawn(warm_fonts,name='presentation-font-warmup')
 
     def selected():
         try:
@@ -89,7 +110,7 @@ def activate(context, host):
         game = selected()
         return (game['cache_id'],settings.values.copy()) if game and game['engine']=='renpy' else None
     context.defer(attach_store(font_store,launch_inputs))
-    context.spawn(warm_fonts,name='presentation-font-warmup')
+    schedule_warmup()
 
     def preferred(game_id):
         return settings.values['translation_presentation_modes'].get(game_id,'overlay')
@@ -857,16 +878,26 @@ def activate(context, host):
         else:
             refresh_inline(params)
     context.subscribe('translation.texts',texts_changed)
+    def refresh_embedded_fonts(*, reset=False):
+        try:
+            if reset:
+                if client.available:
+                    client.operation('reset')
+            else:
+                client.notify('refresh_fonts')
+        except ServiceError as error:
+            if error.code not in (*REFRESH_RETRY_ERRORS, 'PRESENTATION_UNAVAILABLE'):
+                raise
+            journal.emit('translation','presentation.font_refresh_skipped',level='DEBUG',error_code=error.code)
+
     def resources_changed(event):
         if not event.get('game_id'):
-            font_store.invalidate_presentation_fonts()
-            invalidate_default_fonts()
-            context.spawn(warm_fonts,name='presentation-font-warmup')
+            schedule_warmup(invalidate=True)
         game = selected()
         if game and (not event.get('game_id') or event['game_id']==game['cache_id']):
             values = embedded_config(settings.values,game['cache_id'])
             font_generation(game['cache_id'],values,renew=True)
-            client.notify('refresh_fonts')
+            refresh_embedded_fonts()
     context.subscribe('fonts.changed',resources_changed)
 
     def queue_refresh(params):
@@ -1023,10 +1054,11 @@ def activate(context, host):
             # worker to redraw. A later send must not advance it again.
             font_generation(game_id, current)
         if changed_fonts or 'target_lang' in fields:
-            context.spawn(warm_fonts,name='presentation-font-warmup')
+            schedule_warmup()
         if {'target_lang','keep_original_names'}.intersection(fields):
-            if client.available: client.operation('reset')
-        elif changed_fonts and {'font_family','font_adaptation'}.intersection(fields): client.notify('refresh_fonts')
+            refresh_embedded_fonts(reset=True)
+        elif changed_fonts and {'font_family','font_adaptation'}.intersection(fields):
+            refresh_embedded_fonts()
     settings.changed.connect(settings_changed)
 
     def providers_changed(event):

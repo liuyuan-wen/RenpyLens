@@ -66,6 +66,7 @@ _OFFICIAL_RECEIPTS = {
             'b61d6a890e80963a5c36e548609acdf8bae9bf4ca47ac0c51c2d4dd7fc5db4a4',
             '4881d1506e572393c5c73710ab68cfcfe5de36b80dc5b6d8e2923e30226a5999',
             'ab5c876b958b9ad0147b5fd74f4f7c0aa3215459d20e90b3981c021980a78db2',
+            'e05b52ebea17abdf5f533698868defa4325ae0ed757c9552e2c092bdffe70fdb',
         },
     },
     'renpylens-story.prefetch': {
@@ -199,6 +200,7 @@ _OFFICIAL_RECEIPTS = {
             '305f0128833fa9bd48b0cd8b7bb75d8035cdcc3079cafebfcfed320ad307adfb',
             'b81ce45b9914811157ea337acde81cefde43cffb6b64752f0ecf1e32d643c657',
             '8a4636439f35df4e8c5024a6d1f0b345e1b7153bfefff84658a6019efba679f1',
+            '92dc1447078501514139ad5b543881047207093802a0e1144a45116ee1c5ebf4',
         },
         'native/renpy/windows-x64-cp312': {
             'a89baa8ef98e550cebd8cdbe127439b2925427d86f3decb8159dd818a2c32aeb',
@@ -215,6 +217,7 @@ _OFFICIAL_RECEIPTS = {
             '51cec3104b3f0b3ff22e6cc86253cf90e9f131112d347bbcee02b6ab4caec96c',
             '10a185b53fa0e9d847a85bc9a87d923502d545b4367a71347b800951268d3e31',
             '1f185a00513e0aaf8989d228f3d580ec92f5aedaf8b1c1d747e66558495aefe1',
+            '83ecdfa1aac2687f44fb863d7fd73ba27a8f531d21b4c09a68cd786c92987cdf',
         },
         'native/renpy/windows-x64-cp39': {
             'aac008c4100c707f2fa82b2aa00b58ab88adac89d9faba41ec1a4a5eb6140385',
@@ -232,6 +235,7 @@ _OFFICIAL_RECEIPTS = {
             'ccebb7e8ffadcc95e3023392a6fb8ede4a8c6cfd7a7c0d58ec226e36bc386982',
             '56a6c69eb19647db4ae10ed7d60fc2b227d327e7e9d9209bd509a649dab3316f',
             '636793968da9d730dfff10997d10271f42de7a44e72887ea3bd246209fdd1187',
+            '829a4a92198d346a72e7a13c5cfa1c00ffc82a384024244b51fc626eda53d77c',
         },
         'native/renpy/windows-x86-cp27': {
             '51ba6556ef11750b2608b531bef4f768f53f3fc37f2725c3b4a9d40ab073bb9d',
@@ -246,6 +250,7 @@ _OFFICIAL_RECEIPTS = {
             'd4b21378919bf78f1a35e5524d8bda031487540d6cda5a92437cf6cea638ab38',
             '22aaff7505bf90debb6b86cd3532d9898f4982c1765114ad692a0d0bb94b8262',
             '047afbca2263b825d73f80deda586ae96cb0539cccdef90730484b6218dd093e',
+            'cf7e89269d99ebbeda06558eeddf92ec6569b1c0a821737133cadce9b35582d4',
         },
         'native/renpy/windows-x86-cp27-python27': {
             'cb0b5fff7cde9fff8a636f0d208a24bc562066fbb155d0e47c5edabcb1ab32bc',
@@ -259,6 +264,7 @@ _OFFICIAL_RECEIPTS = {
             'e87fa8e4e9cd729e0395a1e1659bff7e5a6af183d5d3d36fb96f028dc1ae237e',
             'fb438abbf0984170976a83fbed3111f2bb4f0383e8d6baee98b17b35db42ca77',
             '6957a8cab9f4b8dcc8c16a51aff01ae22cab28e57e0057b2f81e9b64fd5347e3',
+            'd704b002e4b0b5895f3e07133bf6fb9aa4c3cb55d7c4e57321126002b8baa48e',
         },
     },
     'renpylens-font.adaptation': {

@@ -4,6 +4,7 @@ import json
 import re
 from babel import Locale
 from babel.dates import get_day_names, get_era_names, get_month_names
+from renpylens_sdk.names import is_lexical_name, name_key
 from renpylens_sdk.standard_ui import official_target_language, startup_labels
 from renpylens_semantics.file_time import render_file_time
 from renpylens_semantics.render_pack import ui_name_key, ui_source
@@ -24,13 +25,16 @@ def translated_speaker(value, source, character_id=''):
     """Ignore source labels and prompt identity annotations echoed by a model."""
     value = str(value or '').strip()
     source_clean = str(source or '').strip()
+    if source_clean and not is_lexical_name(source_clean):
+        return ''
     source_key = source_clean.casefold()
     identity = str(character_id or '').strip()
     if identity:
-        suffix = f' ({identity})'
-        if (value.casefold().endswith(suffix.casefold())
-                and not source_key.endswith(suffix.casefold())):
-            value = value[:-len(suffix)].strip()
+        for suffix in (f' ({identity})', f'（{identity}）'):
+            if (value.casefold().endswith(suffix.casefold())
+                    and not source_key.endswith(suffix.casefold())):
+                value = value[:-len(suffix)].strip()
+                break
     echo = value.casefold()
     annotated = f'{source_key} ({identity.casefold()})' if identity else source_key
     if echo in (source_key, annotated):
@@ -46,6 +50,13 @@ def exact_speaker(profile, source):
     """Only an explicitly translated spelling can supersede a line label."""
     if not source or not profile:
         return ''
+    if not is_lexical_name(source):
+        protected = profile.get('protected_spellings')
+        if protected is not None:
+            if name_key(source) not in protected:
+                return ''
+        elif not profile.get('protected_translation'):
+            return ''
     if source == profile.get('display_name'):
         return str(profile.get('translated_name') or '').strip()
     matches = [alias.get('translation') for alias in profile.get('aliases') or ()

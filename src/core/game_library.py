@@ -21,7 +21,7 @@ import time
 import uuid
 import zlib
 
-from engine_adapters import detect_game, ENGINE_FLASH
+from engine_adapters import detect_game, ENGINE_FLASH, ENGINE_GODOT
 from injector import resolve_game_launch
 from i18n import tr
 from .game_resources import RpaResource as _RpaResource, iter_rpa_resources, MAX_ARCHIVE_RESOURCE
@@ -30,6 +30,7 @@ from core import logging as journal
 from core.game_artwork import GameArtwork, IMAGE_SUFFIXES
 
 
+_STANDALONE_FILE_ENGINES = {ENGINE_FLASH, ENGINE_GODOT}
 IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif"}
 _RPGMAKER_IMAGE_EXTENSIONS = {".rpgmvp", ".png_"}
 _RPGMAKER_IMAGE_HEADER = bytes.fromhex("5250474d560000000003010000000000")
@@ -605,16 +606,16 @@ def _scan_library_folder(selected, errors, visited, check, on_directory, detecto
         # files inside one game still require the user to pick its launcher.
         groups = {}
         for target, launch_path in matches:
-            # Flash projectors are complete games in individual files and can
-            # share a folder; Ren'Py/RPG Maker launchers share game resources.
-            identity = target.cache_id if target.engine == ENGINE_FLASH else os.path.normcase(target.root_dir)
+            identity = (target.cache_id if target.engine in _STANDALONE_FILE_ENGINES
+                        else os.path.normcase(target.root_dir))
             groups.setdefault(identity, []).append((target, launch_path))
         for group in groups.values():
             if len(group) == 1:
                 yield group[0]
             else:
                 errors.append({"path": str(current), "message": str(tr("library.multiple_games"))})
-        if any(target.engine != ENGINE_FLASH and Path(target.root_dir) == current for target, _ in matches):
+        if any(target.engine not in _STANDALONE_FILE_ENGINES and Path(target.root_dir) == current
+               for target, _ in matches):
             # Do not discover bundled Python/NW.js executables as more games.
             dirs[:] = []
         else:
@@ -649,6 +650,45 @@ def _discover_library_games(paths, errors, *, check=lambda: None, on_directory=N
                 errors.append({"path": path, "message": str(tr("library.no_games_found"))})
         except (OSError, ValueError) as exc:
             errors.append({"path": path, "message": str(exc)})
+
+
+def _game_directory(path):
+    """Probe launcher and engine markers without detecting or walking another game."""
+    try:
+        folders = set()
+        with os.scandir(path) as entries:
+            for entry in entries:
+                name = entry.name.casefold()
+                if name.endswith(".exe") and entry.is_file():
+                    return True
+                if not entry.is_dir(follow_symlinks=False):
+                    continue
+                if name in {"renpy", "game"}:
+                    folders.add(name)
+                elif name in {"js", "www"}:
+                    scripts = Path(entry.path) if name == "js" else Path(entry.path) / "js"
+                    if any((scripts / core).is_file() for core in ("rpg_core.js", "rmmz_core.js")):
+                        return True
+                elif name.endswith("_data"):
+                    if any((Path(entry.path) / marker).is_dir() for marker in ("Managed", "il2cpp_data")):
+                        return True
+        return folders == {"renpy", "game"}
+    except OSError:
+        return False
+
+
+def _shared_artwork_root(root, exe, protected):
+    try:
+        children = []
+        with os.scandir(root) as entries:
+            for entry in entries:
+                if entry.is_dir(follow_symlinks=False):
+                    children.append(Path(entry.path))
+                elif entry.name.casefold().endswith(".exe") and Path(entry.path) != exe and entry.is_file():
+                    return True
+        return any(_game_directory(child) for child in children if child not in protected)
+    except OSError:
+        return True
 
 
 class GameLibrary:
@@ -819,7 +859,17 @@ class GameLibrary:
 
     @staticmethod
     def _candidates(target):
-        roots = dict.fromkeys((target.get("content_dir", ""), target.get("root_dir", "")))
+        if not (target.get("content_dir") or target.get("root_dir")):
+            return []
+        folder = Path(target.get("root_dir") or target["content_dir"])
+        content = Path(target.get("content_dir") or folder)
+        exe = Path(target.get("exe_path") or "")
+        protected = {content, *content.parents, *exe.parents}
+        standalone = target.get("engine") in _STANDALONE_FILE_ENGINES
+        shared = _shared_artwork_root(folder, exe, protected)
+        roots = [folder] if standalone else [content]
+        if not standalone and content != folder and not (shared and content.is_relative_to(folder)):
+            roots.append(folder)
         candidates, archives, scripts, visited, examined = [], [], [], set(), 0
         key = b""
         image_root = None
@@ -834,7 +884,7 @@ class GameLibrary:
             candidates = _renpy_presplash_artwork(target)
         configured = {path.path if isinstance(path, _RpgMakerImage) else path for _, path in candidates}
         for root in roots:
-            if not root or examined >= 6000:
+            if examined >= 6000:
                 continue
             for directory, dirs, files in os.walk(root, followlinks=False):
                 current = Path(directory)
@@ -843,26 +893,37 @@ class GameLibrary:
                     continue
                 visited.add(current)
                 depth = len(current.relative_to(root).parts)
-                dirs[:] = sorted((name for name in dirs if depth < 4 and name.lower() not in _SKIP_DIRECTORIES
-                                  and not (current / name).is_symlink()),
-                                 key=lambda name: ({"scripts": 0, "script": 0, "gui": 1}.get(name.casefold(), 2),
-                                                   name.casefold()))
-                if current == image_root:
-                    dirs[:] = [name for name in dirs if name.casefold() not in _RPGMAKER_SPRITE_DIRECTORIES]
+                if standalone or depth >= 4:
+                    dirs.clear()
+                else:
+                    skip = _SKIP_DIRECTORIES
+                    if current == image_root:
+                        skip = skip | _RPGMAKER_SPRITE_DIRECTORIES
+                    dirs[:] = sorted((name for name in dirs if name.casefold() not in skip
+                                      and not (current / name).is_symlink()
+                                      and (current / name in protected or not _game_directory(current / name))),
+                                     key=lambda name: ({"scripts": 0, "script": 0, "gui": 1}.get(name.casefold(), 2),
+                                                       name.casefold()))
                 for name in sorted(files):
+                    path = current / name
+                    suffix = path.suffix.lower()
+                    if shared and current == folder and suffix in IMAGE_EXTENSIONS | _VIDEO_EXTENSIONS:
+                        if path.stem.casefold() != exe.stem.casefold() or suffix not in IMAGE_EXTENSIONS:
+                            continue
+                    if standalone and suffix not in IMAGE_EXTENSIONS:
+                        continue
                     examined += 1
                     if examined > 6000:
                         break
-                    path = current / name
                     if path in configured:
                         continue
-                    if key and path.suffix.lower() in _RPGMAKER_IMAGE_EXTENSIONS:
+                    if key and suffix in _RPGMAKER_IMAGE_EXTENSIONS:
                         candidates.append((_image_score(str(path.relative_to(root))), _RpgMakerImage(path, key)))
-                    elif path.suffix.lower() in IMAGE_EXTENSIONS | _VIDEO_EXTENSIONS:
+                    elif suffix in IMAGE_EXTENSIONS | _VIDEO_EXTENSIONS:
                         candidates.append((_image_score(str(path.relative_to(root))), path))
-                    elif target.get("engine") == "renpy" and path.suffix.lower() == ".rpa":
+                    elif target.get("engine") == "renpy" and suffix == ".rpa":
                         archives.append(path)
-                    elif target.get("engine") == "renpy" and path.suffix.lower() in _RENPY_SOURCE_EXTENSIONS:
+                    elif target.get("engine") == "renpy" and suffix in _RENPY_SOURCE_EXTENSIONS:
                         scripts.append(path)
                 if examined > 6000:
                     break

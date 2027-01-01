@@ -171,7 +171,7 @@ if __name__=='__main__':
     parser.add_argument('--host',type=Path,required=True)
     parser.add_argument('--runtime',type=Path,required=True)
     parser.add_argument('--output',type=Path)
-    parser.add_argument('--version',default='v2.1.2')
+    parser.add_argument('--version',default='v2.1.3')
     parser.add_argument('--assemble',action='store_true')
     args=parser.parse_args()
     if args.assemble:

@@ -2,6 +2,6 @@
   "plugin_id": "renpylens-automatic.names",
   "platform": "windows-x64",
   "binary": "rl_automatic_names.cp312-win_amd64.pyd",
-  "binary_sha256": "d66430a1b3055f64bd65d6874c8e583722214e2e5b9ddbe25484a5043947ae0d",
-  "source_sha256": "53974e18543b0c05e9b429ccb25751a49cd78bcb6453501a94b004640a2587dc"
+  "binary_sha256": "288dfa4b3f2e44bee5df350d3e600f2c3f2a1163031ee15c13ba7fef98696fd1",
+  "source_sha256": "132536f8687d881a1451434005184cd90be690d86fa7bbc9b61bbabcf36bd857"
 }

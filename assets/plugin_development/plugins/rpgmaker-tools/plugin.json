@@ -137,11 +137,11 @@
   },
   "locales": {
     "zh_CN": {
-      "name": "RPGM工具",
+      "name": "RPGM 工具",
       "description": "为 RPG Maker MV/MZ 提供对话、移动和战斗工具。",
       "usage": "启用插件后，工具随支持的游戏自动开启，功能默认全选。可在插件设置中调整，并在游戏内工具栏使用。",
-      "ui.home_actions.tools.name": "RPGM工具",
-      "ui.windows.settings.name": "RPGM工具",
+      "ui.home_actions.tools.name": "RPGM 工具",
+      "ui.windows.settings.name": "RPGM 工具",
       "ui.shortcuts.dialogue_rollback.name": "对话回退",
       "ui.shortcuts.save_anywhere.name": "强制保存",
       "ui.shortcuts.move_speed.name": "高速移动",
@@ -161,9 +161,9 @@
       "ui.shortcuts.battle_victory.name": "Battle outcome"
     },
     "zh_TW": {
-      "name": "RPGM工具",
-      "ui.home_actions.tools.name": "RPGM工具",
-      "ui.windows.settings.name": "RPGM工具",
+      "name": "RPGM 工具",
+      "ui.home_actions.tools.name": "RPGM 工具",
+      "ui.windows.settings.name": "RPGM 工具",
       "ui.shortcuts.dialogue_rollback.name": "對話回退",
       "ui.shortcuts.save_anywhere.name": "強制儲存",
       "ui.shortcuts.move_speed.name": "高速移動",

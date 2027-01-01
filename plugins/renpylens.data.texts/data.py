@@ -19,24 +19,29 @@ def _initialize_manual_projection(conn):
     def migrated(version):
         return conn.execute("SELECT 1 FROM manual_projection_migration WHERE version=?", (version,)).fetchone()
 
-    if migrated(4):
+    if migrated(5):
         return
     with conn:
         conn.execute("BEGIN IMMEDIATE")
-        if migrated(4):
+        if migrated(5):
             return
-        for name in ('insert','update','insert_edit','update_edit','delete_remove','update_remove'):
+        for name in ('insert','update','delete','insert_edit','update_edit','delete_remove','update_remove'):
             conn.execute(f'DROP TRIGGER IF EXISTS manual_projection_{name}')
-        if not (migrated(2) or migrated(3)):
+        if not (migrated(2) or migrated(3) or migrated(4)):
             # v1 only queued upserts. Rebuild those from authoritative rows.
-            # Keep every v2 removal, including records no longer in the table.
+            # Keep every v2-v4 removal, including records no longer in the table.
             conn.execute('DROP TABLE IF EXISTS manual_projection_pending')
             conn.execute("""CREATE TABLE manual_projection_pending (
                 revision INTEGER PRIMARY KEY AUTOINCREMENT, operation TEXT NOT NULL,
                 payload TEXT NOT NULL)""")
 
         def payload(prefix):
-            return "json_array(" + ",".join(prefix + field for field in FIELDS.split(',')) + ")"
+            # Concatenate '' on JSON columns to strip SQLite's JSON subtype
+            # (CAST(... AS TEXT) preserves it on SQLite 3.45+/3.51).
+            return "json_array(" + ",".join(
+                f"({prefix}{field}||'')" if field in ('context', 'metadata') else prefix + field
+                for field in FIELDS.split(',')
+            ) + ")"
 
         def tracked(prefix):
             return f"""{prefix}.is_manual=1 AND (
@@ -67,7 +72,7 @@ def _initialize_manual_projection(conn):
             {enqueue('edit','NEW',tracked('NEW'))} END""")
         conn.execute(f"""INSERT INTO manual_projection_pending(operation,payload)
             SELECT 'edit',{payload('')} FROM text_entries WHERE {tracked('text_entries')}""")
-        conn.execute("INSERT INTO manual_projection_migration VALUES (4)")
+        conn.execute("INSERT INTO manual_projection_migration VALUES (5)")
 
 
 def _backfill_manual_projection(primary, directory, config):

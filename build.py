@@ -157,9 +157,9 @@ def build_exe():
     sys.path.append(os.path.join(os.getcwd(), "src"))
     try:
         from config import DEFAULT_CONFIG
-        version = DEFAULT_CONFIG.get("version", "v2.1.2")
+        version = DEFAULT_CONFIG.get("version", "v2.1.3")
     except ImportError:
-        version = "v2.1.2"
+        version = "v2.1.3"
 
     print(f"开始打包 RenpyLens {version}...")
 

@@ -56,6 +56,11 @@ def name_key(name):
     return name.strip().casefold()
 
 
+def is_lexical_name(value):
+    """Non-empty names must contain at least one letter or digit (excludes ???, ..., etc.)."""
+    return any(char.isalnum() for char in str(value or ''))
+
+
 def mentions_name(text, name):
     def word_character(char):
         return char == '_' or char.isdecimal() or char.lower() != char.upper()
@@ -113,14 +118,14 @@ def checked_name_updates(updates, request, accepted=None):
         if value.kind not in ('speaker', 'mention') or not isinstance(value.source, str):
             continue
         source = value.source.strip()
-        if not source or any(token in source for token in ('⟦', '⟧', '\n', '\r')):
+        if not source or any(token in source for token in ('⟦', '⟧', '\n', '\r')) or not is_lexical_name(source):
             continue
         speaker = str(entry.character.get('speaker') or '')
         from .aliases import checked_aliases, matches as alias_matches, spellings
         try:aliases = checked_aliases(value.aliases)
         except ValueError:continue
         alias_entries=[e for i,e in enumerate(request.entries) if accepted is None or i in accepted]
-        aliases=[a for a in aliases if any(mentions_name(e.source,a['source']) or
+        aliases=[a for a in aliases if is_lexical_name(a['source']) and any(mentions_name(e.source,a['source']) or
                  name_key(e.character.get('speaker',''))==name_key(a['source']) for e in alias_entries)]
         if value.kind == 'speaker':
             if not speaker or (name_key(source) != name_key(speaker) and not (
@@ -257,7 +262,8 @@ def saved_name_context(characters, keep_original_names):
     for name, character in profiles:
         key = character.get("character_id") or name
         label = character_label(name, character)
-        if not name or (key, label) in seen:
+        if (not name or (key, label) in seen
+                or (not is_lexical_name(name) and not (character.get('protected_translation') or character.get('protected_notes')))):
             continue
         seen.add((key, label))
         category = entity_type(character)

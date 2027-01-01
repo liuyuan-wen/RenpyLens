@@ -10,7 +10,7 @@ from time import monotonic_ns
 from urllib.parse import quote, unquote
 import struct
 from fonts.store import FontStore, FontResourceError, catalog, inspect_font, language, prepared_faces
-from renpylens_sdk.contracts import ServiceError
+from renpylens_sdk.contracts import ServiceError, call_cancelled
 from renpylens_sdk.translation_quality import PLACEHOLDER_PATTERN
 from renpylens_semantics.font_coverage import (font_sample_text,
     font_excludes, has_confirmed_gap, needs_exact_sequence, needs_sequence_check, requires_glyph,
@@ -740,7 +740,7 @@ def _translation_plan(fragments, config, store, *, seek_single_face=True):
                     'font_adaptation':settings}, ready=ready), token=token), store))
             return _resolve_fragments(fragments, preferred, seek_single_face=seek_single_face)
         except ServiceError as error:
-            if error.code not in OPTIONAL_FONT_ERRORS:
+            if not _is_optional_font_error(error):
                 raise
     return _resolve_fragments(fragments,system_fonts(config['font_family'],config.get('embedded_font_style','')),
                               seek_single_face=seek_single_face)
@@ -748,6 +748,14 @@ def _translation_plan(fragments, config, store, *, seek_single_face=True):
 
 OPTIONAL_FONT_ERRORS = ('FONT_ADAPTATION_UNAVAILABLE','FEATURE_UNAVAILABLE','MEMBERSHIP_REQUIRED',
                         'SERVICE_UNAVAILABLE','PLUGIN_STOPPED')
+
+
+def _is_optional_font_error(error):
+    if error.code in OPTIONAL_FONT_ERRORS:
+        return True
+    # Provider invalidation and caller cancellation share the same RPC code.
+    caller = call_cancelled.get()
+    return error.code == 'CANCELLED' and not (caller is not None and caller.is_set())
 
 
 def translation_fonts(text, config, store):
@@ -780,7 +788,7 @@ def translation_font_styles(config, store, game_id):
                     rows=[source],reference={'id':source['id']}),token=token)
                 files = _font_files(plan['candidates'] if isinstance(plan,dict) else plan,store,source)
             except ServiceError as error:
-                if error.code not in OPTIONAL_FONT_ERRORS:
+                if not _is_optional_font_error(error):
                     raise
                 automatic = False
         if files:
@@ -846,6 +854,17 @@ def styled_presentation_units(units, config, store, game_id, game_root='', *, en
     ready = prepared_faces(store, catalog())
     records = {alias:row for row in store.game_fonts(game_id) for alias in row['aliases']
                if row['confident'] or row['override']}
+
+    def adapt(method, params):
+        nonlocal automatic
+        try:
+            return policy.call(method, params, token=token)
+        except ServiceError as error:
+            if not _is_optional_font_error(error):
+                raise
+            automatic = False
+            return None
+
     resolved = {}
     result = []
     for unit, font in inputs:
@@ -856,9 +875,12 @@ def styled_presentation_units(units, config, store, game_id, game_root='', *, en
         key = (font['id'], text)
         if key not in resolved:
             record = records.get(font['id'])
-            category, known = ((record['override'] or record['category'], True) if record else
-                policy.call('classify', dict(catalog=data, metadata=font), token=token) if automatic else
-                ({'css:serif':'serif','css:fantasy':'fantasy','css:cursive':'hand'}.get(font['id'],'sans'),True))
+            if record:
+                category, known = record['override'] or record['category'], True
+            else:
+                classification = adapt('classify', dict(catalog=data, metadata=font)) if automatic else None
+                category, known = classification or (
+                    {'css:serif':'serif','css:fantasy':'fantasy','css:cursive':'hand'}.get(font['id'],'sans'), True)
             face = None
             selected = choices.get(category)
             if text and selected:
@@ -866,16 +888,17 @@ def styled_presentation_units(units, config, store, game_id, game_root='', *, en
                 if face and face['coverage']['needs_fallback']:
                     face = None
             if text and known and automatic and not face:
-                plan = policy.call('render.candidates', dict(catalog=data, ready=ready,
+                plan = adapt('render.candidates', dict(catalog=data, ready=ready,
                     settings=settings, text=text, category=category, target_lang=config['target_lang'],
-                    rows=[record] if record else [], reference=font), token=token)
-                descriptors = plan['candidates'] if isinstance(plan, dict) else plan
-                preferred = _font_files([row for row in descriptors
-                    if (not system_only or row['kind'] == 'system') and
-                    (row['kind'] != 'asset' or row['id'] in presets[category]['assets'])], store, record)
-                candidate = select_single_face(text, usable(preferred))
-                if candidate and candidate['coverage']['required_count'] and not candidate['coverage']['needs_fallback']:
-                    face = candidate
+                    rows=[record] if record else [], reference=font))
+                if automatic:
+                    descriptors = plan['candidates'] if isinstance(plan, dict) else plan
+                    preferred = _font_files([row for row in descriptors
+                        if (not system_only or row['kind'] == 'system') and
+                        (row['kind'] != 'asset' or row['id'] in presets[category]['assets'])], store, record)
+                    candidate = select_single_face(text, usable(preferred))
+                    if candidate and candidate['coverage']['required_count'] and not candidate['coverage']['needs_fallback']:
+                        face = candidate
             resolved[key] = face
         face = resolved[key]
         if face:

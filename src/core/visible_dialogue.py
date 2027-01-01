@@ -2,6 +2,7 @@
 from collections import OrderedDict
 from concurrent.futures import CancelledError
 from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from threading import Event, Timer
 import time
@@ -23,11 +24,24 @@ from renpylens_sdk.translation_quality import validate_translation
 from renpylens_sdk.translation_types import BatchRequest, TranslationHistoryEntry
 from renpylens_semantics.render_pack import context_key, ui_name_key
 from renpylens_semantics.story_identity import contextual_key, digest, speaker_slot, story_context, story_key, translation_id
+from request_policy import ReasoningPaceTracker
 from translation_errors import describe_translation_error
 from translation_stream import visible_stream_text
 
 
 _DRAFT_WINDOW = 3
+# Keep admitted effort='off' batches when fewer than 3 unfinished lines sit ahead;
+# preempt deep-tail (>= 3), un-sent, or unpreviewed effort='low' batches.
+_FAST_PREFETCH_HANDOFF_AHEAD = 3
+_PREEMPT_TRANSPORT_GRACE_SECONDS = 0.25
+_NAVIGATION_CANCEL_REASONS = ('superseded', 'route_changed', 'preempted')
+admitted_reasoning = ContextVar('admitted_reasoning', default=None)
+
+
+def _set_event():
+    event = Event()
+    event.set()
+    return event
 
 
 class _StatusPreview(str):
@@ -67,6 +81,12 @@ class StoryRequest:
     confirmed: dict = field(default_factory=dict)
     inputs: dict = field(default_factory=dict)
     name_snapshot: dict | None = None
+    admitted_effort: str = 'off'
+    provider_revision: int = 0
+    thinking_cancel_recorded: bool = False
+    replenish_forecast: bool = False
+    transport_idle: Event = field(default_factory=_set_event)
+    preempted_transports: tuple = ()
 
     def confirmed_keys(self):
         return tuple((key[0], binding[0]['id']) for key, binding in self.confirmed.items())
@@ -94,6 +114,7 @@ class VisibleDialogue:
         # Latest native menu occurrence and its predecessor, per session.
         self.menu_visits = {}
         self.provider_revision = 0
+        self.pace_tracker = ReasoningPaceTracker()
         self.previews = {}
         self.display_profiles = OrderedDict()
         self.profile_catalog = None
@@ -260,12 +281,15 @@ class VisibleDialogue:
             if host.closing or scope != self.scope() or host._page_was_left(
                     (event['session_id'],event['state_version']),event['graph_id']):
                 return
-            new_page = not self.current or self.current[0] != scope or self.page_key(self.current[1]) != page
+            page_changed = not self.current or self.page_key(self.current[1]) != page
+            new_page = page_changed or self.current[0] != scope
             trace = getattr(event, '_host_trace_id', None) or journal.page_trace(page)
             if new_page or trace is not None and trace != self.page_trace_id:
                 self.readable_reported = False
                 self.page_trace_id = trace
             if new_page:
+                if page_changed:
+                    self.pace_tracker.record_page_turn(*page)
                 self.visible_since = received
                 previous_visit = None
                 if not self.current or self.current[0] != scope or self.page_key(self.current[1])[:2] != page[:2]:
@@ -455,9 +479,25 @@ class VisibleDialogue:
             return 'scope_reset'
         if any(self.selected_routes.get(self.route_key(job.page, menu), choice) != choice for menu, choice in job.route):
             return 'route_changed'
+        if default in ('preempted', 'scope_reset'):
+            return default
         if self.current and job.page != self.page_key(self.current[1]):
             return 'superseded'
         return default
+
+    def _note_thinking_cancelled(self, job, reason):
+        tracker = getattr(self, 'pace_tracker', None)
+        host = getattr(self, 'host', None)
+        if (tracker is None or job.thinking_cancel_recorded or not job.sent
+                or job.admitted_effort != 'low' or reason not in _NAVIGATION_CANCEL_REASONS):
+            return
+        if host is not None and (getattr(host, 'closing', False)
+                or getattr(getattr(host, 'game_submission', None), 'paused', False)):
+            return
+        if job.provider_revision != getattr(self, 'provider_revision', 0):
+            return
+        job.thinking_cancel_recorded = True
+        tracker.record_thinking_cancelled()
 
     def record_cancelled(self, job, error=None):
         from request_policy import request_preempted
@@ -468,11 +508,13 @@ class VisibleDialogue:
             fields['cancel_stage'] = stage or 'admit'
         default = 'preempted' if request_preempted(error) else 'cancelled'
         reason = 'paused' if submission_paused(error) else self.cancellation_reason(job, default)
+        self._note_thinking_cancelled(job, reason)
         journal.stage('cancelled', event='translation.visible_cancelled', cancel_reason=reason, **fields)
 
     def cancel_request(self, job, reason=None):
         job.cancel_reason = self.cancellation_reason(job, reason or 'superseded')
         job.cancelled.set()
+        self._note_thinking_cancelled(job, job.cancel_reason)
         # A withdrawn route is not a failed translation attempt.
         self.release(job, refund=True)
         self.host.translation_jobs.cancel_queued(job.queue_id, job.cancel_reason)
@@ -481,6 +523,7 @@ class VisibleDialogue:
         with self.host._publication_lock:
             if reset:
                 self.provider_revision += 1
+                self.pace_tracker.reset()
                 self.reasoning_routes = None
                 self.drafts.clear()
                 self.deferred_forecast = None
@@ -604,6 +647,38 @@ class VisibleDialogue:
             self.host._jobs.submit(self.host.game_submission.capture().run, self.receive, self.current[1])
         return owned
 
+    def _has_stream_preview(self, key):
+        preview = self.previews.get(key)
+        return isinstance(preview, str) and not isinstance(preview, _StatusPreview) and bool(preview)
+
+    def _job_entry_completed(self, job, entry_key):
+        if entry_key in self.results or entry_key in self.drafts:
+            return True
+        binding = job.confirmed.get(entry_key)
+        return bool(binding and (entry_key[0], binding[0]['id']) in self.results)
+
+    def _uncompleted_ahead(self, job, target_key, visible_keys):
+        ahead = 0
+        for entry_key in job.keys:
+            resolved_key = entry_key
+            binding = job.confirmed.get(entry_key)
+            if binding is not None:
+                resolved_key = (entry_key[0], binding[0]['id'])
+            if resolved_key == target_key:
+                return ahead
+            if resolved_key not in visible_keys and not self._job_entry_completed(job, entry_key):
+                ahead += 1
+        return ahead
+
+    def _should_preempt_prefetch(self, job, key, visible_keys):
+        if not job.sent:
+            return True
+        if self._has_stream_preview(key):
+            return False
+        if getattr(job, 'admitted_effort', 'off') == 'low':
+            return True
+        return self._uncompleted_ahead(job, key, visible_keys) >= _FAST_PREFETCH_HANDOFF_AHEAD
+
     def schedule(self, scope, event, items, prefix, complete, config, *, background=False,
                  guard=None, prefixes=None, route=()):
         host = self.host
@@ -619,8 +694,26 @@ class VisibleDialogue:
             with host._publication_lock:
                 if not submission.allowed or scope != self.scope() or (guard is not None and not guard()):
                     return False
+                job.provider_revision = self.provider_revision
                 self.reconcile_inputs(scope, items, job.storage_token, job.clear_epoch)
-                missing = [row for row in {row['id']:row for row in items}.values()
+                unique_items = list({row['id']: row for row in items}.values())
+                if not background:
+                    visible_keys = {(scope, row['id']) for row in unique_items
+                                    if not row.get('resolved_translation') and (scope, row['id']) not in self.results}
+                    preempted_transports = []
+                    for row in unique_items:
+                        key = (scope, row['id'])
+                        if key not in visible_keys:
+                            continue
+                        owner = self.requests.get(key)
+                        if owner is not None and owner.background and self._should_preempt_prefetch(owner, key, visible_keys):
+                            if not owner.transport_idle.is_set():
+                                preempted_transports.append(owner.transport_idle)
+                            self.cancel_request(owner, 'preempted')
+                            job.replenish_forecast = True
+                    if preempted_transports:
+                        job.preempted_transports = tuple(preempted_transports)
+                missing = [row for row in unique_items
                            if not row.get('resolved_translation') and (scope,row['id']) not in self.results
                            and (scope,row['id']) not in self.inflight]
                 if background and missing:
@@ -1049,7 +1142,7 @@ class VisibleDialogue:
                 elif forecast[1] != page:
                     continue
                 routes.append([row for row in route if row['id'] not in current_ids])
-            return buffered_reasoning(routes, ready)
+            return self.pace_tracker.apply(buffered_reasoning(routes, ready))
 
     def submit(self, job, scope, missing, prefix, complete, config, count, *, prefixes=None):
         host = self.host
@@ -1159,6 +1252,7 @@ class VisibleDialogue:
                         or self.page_key(latest['story']) != self.page_key(event)
                         or not self.matches(scope, (key,)) or key in self.requests or cache_scope[:2] != scope[:2]):
                     return True
+                job.provider_revision = self.provider_revision
                 self.requests[key] = job
                 self.inflight.add(key)
                 self.paint()
@@ -1321,11 +1415,20 @@ class VisibleDialogue:
         for row in items:
             key=(scope,row['id'])
             resolved = {'translation':row.get('resolved_translation','')}
-            result = self.results.get(key) or resolved
-            if (event.get('display_identity') is not None and resolved['translation']
-                    and not (result.get('is_manual') or result.get('retranslated'))):
-                result = dict(resolved, speaker_translation=result.get('speaker_translation')
-                              if result.get('translation') == resolved['translation'] else '')
+            cached_result = self.results.get(key)
+            result = cached_result or resolved
+            use_resolved = (event.get('display_identity') is not None and bool(resolved['translation'])
+                            and not (result.get('is_manual') or result.get('retranslated')))
+            if use_resolved:
+                entry_id = row.get('resolved_entry') or row['id']
+                same_text = cached_result is not None and cached_result.get('translation') == resolved['translation']
+                preserved = {'speaker_translation': ''}
+                if same_text:
+                    if 'speaker_translation' in cached_result:
+                        preserved['speaker_translation'] = cached_result['speaker_translation']
+                    if 'version' in cached_result and cached_result.get('id') in (None, entry_id):
+                        preserved['version'] = cached_result['version']
+                result = {**resolved, **preserved}
             owner = self.requests.get(key)
             preview = self.previews.get(key,'') if not paused or (owner and owner.sent) else ''
             if not result.get('translation'):
@@ -1339,7 +1442,7 @@ class VisibleDialogue:
                          else 'status.rate_limited_waiting')
                 projected['preview'] = str(tr(label, seconds=owner.cooldown_seconds))
                 rate_limited = True
-            if event.get('display_identity') is not None and result is resolved and resolved['translation']:
+            if use_resolved:
                 projected['render_cached'] = True
                 if row.get('resolved_entry'):
                     projected['id'] = row['resolved_entry']
@@ -1541,8 +1644,8 @@ class VisibleDialogue:
                                                config, fresh, archived_versions, job.storage_token)
 
         from request_policy import (
-            RequestPriority, admission_cooldown, admission_priority, admission_relevant, transport_admitted,
-            request_preempted, translation_error_kind,
+            RequestPriority, admission_cooldown, admission_priority, admission_relevant, request_reasoning,
+            transport_admitted, request_preempted, translation_error_kind,
         )
         from renpylens_sdk.contracts import CancellationSignal, call_cancelled
 
@@ -1555,26 +1658,61 @@ class VisibleDialogue:
                 return RequestPriority.CURRENT_DIALOGUE
             return RequestPriority.PREFETCH if job.background else RequestPriority.REUSABLE_INFLIGHT
 
+        def note_reasoning(state):
+            if isinstance(state, dict):
+                with host._publication_lock:
+                    job.admitted_effort = state.get('effort', 'off')
+
         lease_token = call_cancelled.set(CancellationSignal(call_cancelled.get(), job.cancelled))
         relevance = admission_relevant.set(relevant)
         rank = admission_priority.set(priority)
         admission = transport_admitted.set(admitted)
         feedback = admission_cooldown.set(cooldown)
+        reasoning_observer = admitted_reasoning.set(note_reasoning)
         try:
             if config.get('translation_engine')=='builtin':
                 from core.builtin_access import require_daily_quota
                 require_daily_quota(getattr(host,'daily_quota',{}))
-            with host._story_client(not job.background,None,cancel,relevant=relevant) as client:
-                if not relevant():
+            if job.preempted_transports:
+                grace_deadline = time.monotonic() + _PREEMPT_TRANSPORT_GRACE_SECONDS
+                for idle in job.preempted_transports:
+                    while True:
+                        remaining = grace_deadline - time.monotonic()
+                        if remaining <= 0 or idle.wait(min(0.02, remaining)):
+                            break
+                        if job.cancelled.is_set() or cancel.is_set() or host.closing or not relevant():
+                            self.record_cancelled(job)
+                            return
+            with host._publication_lock:
+                if job.cancelled.is_set() or cancel.is_set() or not relevant():
                     self.record_cancelled(job)
                     return
-                journal.emit('translation','translation.story_prefetch_request' if job.background else
-                             'translation.visible_request',entry_id=items[0]['id'],count=len(items))
-                outcome = client.translate_batch(request,on_progress=progress)
-                if (not job.background and outcome.error and translation_error_kind(outcome.error) == 'rate_limit'
-                        and not any(outcome.translations) and self.matches(scope, keys)):
-                    retrying = True
-                    outcome = client.translate_batch(request,on_progress=progress)
+                job.transport_idle.clear()
+            try:
+                with host._story_client(not job.background,None,cancel,relevant=relevant) as client:
+                    if not relevant():
+                        self.record_cancelled(job)
+                        return
+                    base_reasoning = request_reasoning.get()
+                    def job_reasoning():
+                        state = base_reasoning()
+                        if job.sent:
+                            note_reasoning(state)
+                        return state
+                    job_reasoning_token = request_reasoning.set(job_reasoning) if base_reasoning is not None else None
+                    try:
+                        journal.emit('translation','translation.story_prefetch_request' if job.background else
+                                     'translation.visible_request',entry_id=items[0]['id'],count=len(items))
+                        outcome = client.translate_batch(request,on_progress=progress)
+                        if (not job.background and outcome.error and translation_error_kind(outcome.error) == 'rate_limit'
+                                and not any(outcome.translations) and self.matches(scope, keys)):
+                            retrying = True
+                            outcome = client.translate_batch(request,on_progress=progress)
+                    finally:
+                        if job_reasoning_token is not None:
+                            request_reasoning.reset(job_reasoning_token)
+            finally:
+                job.transport_idle.set()
             completed = {}
             for index,value in enumerate(outcome.translations):
                 if index not in outcome.pending and index not in outcome.failures:
@@ -1633,6 +1771,7 @@ class VisibleDialogue:
                         self.paint()
                         preserve_status = True
         finally:
+            admitted_reasoning.reset(reasoning_observer)
             admission_cooldown.reset(feedback)
             transport_admitted.reset(admission)
             admission_priority.reset(rank)
@@ -1659,9 +1798,18 @@ class VisibleDialogue:
                 if deferred:
                     forecast, forecast_scope, blockers, guard = deferred
                     if scope == forecast_scope and any(key in blockers for _, key in keys):
-                        self.deferred_forecast = None
-                        if guard():
-                            followup = forecast
+                        if not (job.cancel_reason == 'preempted' and any(
+                                not other.background and other.replenish_forecast
+                                for other in set(self.requests.values()))):
+                            self.deferred_forecast = None
+                            if guard():
+                                followup = forecast
+                if (followup is None and job.replenish_forecast and not job.cancelled.is_set()
+                        and not cancel.is_set() and not host.closing and self.current
+                        and self.current[0] == scope and self.latest_forecast
+                        and self.page_key(self.latest_forecast) == self.page_key(self.current[1])):
+                    self.deferred_forecast = None
+                    followup = self.latest_forecast
                 if retryable and job.background and self.lease_valid(job) and self.latest_forecast:
                     followup = self.latest_forecast
             if restart_visible and self.current and self.current[1] is restart_visible:

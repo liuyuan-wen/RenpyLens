@@ -1,4 +1,5 @@
 """Request admission, cancellation and transport retries, independent of providers."""
+from collections import deque
 from concurrent.futures import CancelledError
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
@@ -293,18 +294,20 @@ admission_priority = ContextVar('admission_priority', default=None)
 request_reasoning = ContextVar('request_reasoning', default=None)
 
 
+DEFAULT_REASONING_MIN_AHEAD = 4
+
+
 @contextmanager
-def recovery_reasoning(recovery, *, batch_size_escalation=False):
+def recovery_reasoning(recovery):
     reasoning = request_reasoning.get()
-    if not (recovery or batch_size_escalation) or reasoning is None:
+    if not recovery or reasoning is None:
         yield
         return
 
     def select():
         state = reasoning()  # Read the current buffer at request admission.
         if state.get('effort') == 'off':
-            reason = 'recovery_escalation' if recovery else 'batch_size_escalation'
-            return {**state, 'effort': 'low', 'reason': reason}
+            return {**state, 'effort': 'low', 'reason': 'recovery_escalation'}
         return state
 
     token = request_reasoning.set(select)
@@ -314,7 +317,7 @@ def recovery_reasoning(recovery, *, batch_size_escalation=False):
         request_reasoning.reset(token)
 
 
-def buffered_reasoning(routes, ready):
+def buffered_reasoning(routes, ready, *, min_ahead=DEFAULT_REASONING_MIN_AHEAD):
     """Count only contiguous completed dialogue on each possible route."""
     counts = []
     for route in routes:
@@ -324,12 +327,98 @@ def buffered_reasoning(routes, ready):
                 break
             if row.get('entry_type', 'dialogue') == 'dialogue':
                 count += 1
-            if count == 2:
+            if count >= min_ahead:
                 break
         counts.append(count)
     ahead = min(counts, default=0)
-    return dict(effort='low' if ahead >= 2 else 'off', cached_ahead=ahead,
-                reason='buffer_ready' if ahead >= 2 else 'buffer_low')
+    ready_ahead = bool(routes) and ahead >= min_ahead
+    return dict(effort='low' if ready_ahead else 'off', cached_ahead=ahead,
+                reason='buffer_ready' if ready_ahead else 'buffer_low')
+
+
+class ReasoningPaceTracker:
+    """Downgrade speculative low-thinking requests during fast clicking or cancel cooldown."""
+
+    FAST_PACE_MIN_INTERVALS = 2
+    FAST_PACE_WINDOW = 3
+    FAST_PACE_AVG_SECONDS = 1.8
+    FAST_PACE_DWELL_SECONDS = 2.0
+    CANCEL_COOLDOWN_SECONDS = 20.0
+
+    def __init__(self, *, clock=time.monotonic):
+        self._clock = clock
+        self._lock = threading.RLock()
+        self._stream_key = None
+        self._last_page = None
+        self._turn_times = deque(maxlen=self.FAST_PACE_WINDOW + 1)
+        self._cancel_backoff_until = None
+
+    def _now(self, now=None):
+        return float(self._clock() if now is None else now)
+
+    def reset(self):
+        with self._lock:
+            self._stream_key = None
+            self._last_page = None
+            self._turn_times.clear()
+            self._cancel_backoff_until = None
+
+    def record_page_turn(self, session_id, graph_id, state_version, *, now=None):
+        page = (session_id, graph_id, state_version)
+        stream = (session_id, graph_id)
+        with self._lock:
+            if page == self._last_page:
+                return False
+            current = self._now(now)
+            if stream != self._stream_key:
+                self._stream_key = stream
+                self._turn_times.clear()
+            self._last_page = page
+            self._turn_times.append(current)
+            return True
+
+    def record_thinking_cancelled(self, *, now=None, cooldown_seconds=CANCEL_COOLDOWN_SECONDS):
+        duration = float(cooldown_seconds)
+        if not math.isfinite(duration) or duration <= 0:
+            return
+        with self._lock:
+            until = self._now(now) + duration
+            if self._cancel_backoff_until is None or until > self._cancel_backoff_until:
+                self._cancel_backoff_until = until
+
+    def _cancel_backoff_locked(self, current):
+        return self._cancel_backoff_until is not None and current < self._cancel_backoff_until
+
+    def _fast_pace_locked(self, current):
+        if len(self._turn_times) < self.FAST_PACE_MIN_INTERVALS + 1:
+            return False
+        if current - self._turn_times[-1] >= self.FAST_PACE_DWELL_SECONDS:
+            return False
+        times = tuple(self._turn_times)
+        intervals = [max(0.0, b - a) for a, b in zip(times, times[1:])]
+        return (sum(intervals) / len(intervals)) < self.FAST_PACE_AVG_SECONDS
+
+    def cancel_backoff_active(self, *, now=None):
+        with self._lock:
+            return self._cancel_backoff_locked(self._now(now))
+
+    def fast_pace_active(self, *, now=None):
+        with self._lock:
+            return self._fast_pace_locked(self._now(now))
+
+    def apply(self, state, *, now=None):
+        if state.get('effort') != 'low':
+            return state
+        with self._lock:
+            current = self._now(now)
+            if self._cancel_backoff_locked(current):
+                return {**state, 'effort': 'off', 'reason': 'cancel_backoff'}
+            if self._fast_pace_locked(current):
+                return {**state, 'effort': 'off', 'reason': 'fast_pace'}
+        return state
+
+    def evaluate(self, routes, ready, *, now=None, min_ahead=DEFAULT_REASONING_MIN_AHEAD):
+        return self.apply(buffered_reasoning(routes, ready, min_ahead=min_ahead), now=now)
 transport_admitted = ContextVar('transport_admitted', default=None)
 admission_cooldown = ContextVar('admission_cooldown', default=None)
 retry_visible_rate_limit = ContextVar('retry_visible_rate_limit', default=False)

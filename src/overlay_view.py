@@ -486,7 +486,8 @@ class TranslationOverlay(OverlayWindow):
         self._sync_tools()
 
     def set_presentation_state(self, state):
-        already_hidden = not self._text_panel_visible and not self.caption_sleeping
+        was_sleeping = self.caption_sleeping
+        already_hidden = not self._text_panel_visible and not was_sleeping
         self._presentation = deepcopy(state)
         if state.get('available'):
             self._game_connected = True
@@ -494,6 +495,10 @@ class TranslationOverlay(OverlayWindow):
             self._height_adjust_timer.start(0)
         if already_hidden and self.caption_sleeping:
             self._suspend_caption()
+        elif was_sleeping and not self.caption_sleeping and (self._deferred_caption_style or self._deferred_caption is not None):
+            payload = self._deferred_caption or self._last_display_payload or {'text': ''}
+            self._deferred_caption = payload
+            self.resume_caption(payload)
         self._sync_tools()
 
     def _show_slot_translation(self, payload):

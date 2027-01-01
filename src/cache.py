@@ -358,8 +358,14 @@ def normalize_text_entry(row):
     item = dict(zip(TEXT_FIELDS.split(','), row))
     item['is_manual'] = bool(item['is_manual'])
     item['speaker'] = normalize_speaker_name(item['speaker'])
-    item['context'] = json.loads(expand_context_json(item['context']))
-    item.update(json.loads(item.pop('metadata')))
+    raw_context = item['context']
+    if isinstance(raw_context, (bytes, bytearray)):
+        raw_context = raw_context.decode('utf-8')
+    item['context'] = (raw_context if isinstance(raw_context, (dict, list))
+                       else json.loads(expand_context_json(raw_context)))
+    raw_metadata = item.pop('metadata')
+    item.update(raw_metadata if isinstance(raw_metadata, dict)
+                else json.loads(raw_metadata))
     item['version'] = str(item.pop('row_version'))
     if (not item['is_manual'] and item['translation']
             and (has_merged_batch_records(item['source'], item['translation'])

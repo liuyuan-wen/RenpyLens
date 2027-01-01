@@ -681,8 +681,7 @@ class TranslationService:
                 story_scope = self.runtime_story.scope(self.config)
                 if story_scope[:2] == scope:
                     self.refresh_story_names(story_scope)
-        self.refresh_current_display_from_cache()
-        self.submit_current_page()
+        self.resume_current_page()
 
     def interface_names_changed(self, game_id, *, notify=True):
         if not game_id or game_id != self.cache.game_id or self.closing:
@@ -1174,7 +1173,8 @@ class TranslationService:
         page=cached_page(self,event,rows)
         formatted=time.perf_counter()
         if stamp:
-            runtime=self.cache.runtime_view(ids=list(page['data']['entry_versions']))
+            ids=[identity for identity in (page['data'].get('id'), *(page['data'].get('choice_ids') or ())) if identity]
+            runtime=self.cache.runtime_view(ids=ids)
             if (runtime['game_id'],runtime['target_lang'],runtime['revision'])!=(scope[0],scope[1],stamp[2]):
                 stamp=None
                 page=cached_page(self,event,{})
@@ -1300,9 +1300,10 @@ class TranslationService:
 
             current = self.current_dialogue_item
             if current:
-                self.current_dialogue_item = renew([current], [current['history_snapshot']])[0]
+                current = renew([current], [current.get('history_snapshot', self.current_page_history())])[0]
+                self.current_dialogue_item = current
             self.current_choice_items = renew(self.current_choice_items,
-                [row['history_snapshot'] for row in self.current_choice_items])
+                [row.get('history_snapshot', self.current_page_history()) for row in self.current_choice_items])
             generation = self.text_generation
             missing = any(not self.cache.get(row['id']) for row in self.page_items())
             if missing:
@@ -3445,7 +3446,7 @@ class TranslationService:
             request_reasoning.reset(token)
 
     def reasoning_state(self):
-        from request_policy import buffered_reasoning
+        from request_policy import DEFAULT_REASONING_MIN_AHEAD, buffered_reasoning
         if self.visible_dialogue.current:
             return self.visible_dialogue.reasoning_state()
         # Stream publication already holds state_lock when it publishes a
@@ -3454,9 +3455,11 @@ class TranslationService:
             if any(not self.page_translation(row) for row in self.page_items()):
                 return dict(effort='off',cached_ahead=0,reason='current_missing')
             linear = self.prepared_prefetch_items()
-            choices, branches = self.prepared_branch_rows(2) if not self.screen_text_active else ([], [])
+            choices, branches = (self.prepared_branch_rows(DEFAULT_REASONING_MIN_AHEAD)
+                                 if not self.screen_text_active else ([], []))
             routes = [linear + choices + branch['items'] for branch in branches] or [linear + choices]
-            return buffered_reasoning(routes, self.page_translation)
+            return self.visible_dialogue.pace_tracker.apply(
+                buffered_reasoning(routes, self.page_translation))
 
     @contextmanager
     def _story_client_scoped(self, foreground, generation, cancel, *, relevant=None):
@@ -4135,8 +4138,18 @@ class TranslationService:
                 runs.append({'text': clean_trans, 'prefix': f'[{idx_num}] ', 'key': ['choice', i]})
 
         result = "\n".join(lines)
-        self.last_displayed_data['entry_versions'] = {
-            identity:row['version'] for identity,row in entries.items() if row and 'version' in row}
+        entry_versions = {}
+        for identity in identities:
+            if not identity:
+                continue
+            row = entries.get(identity)
+            if not row:
+                continue
+            if 'version' in row and row['version'] is not None:
+                entry_versions[identity] = row['version']
+            elif '_write_version' in row and row['_write_version'] is not None:
+                entry_versions[identity] = str(row['_write_version'])
+        self.last_displayed_data['entry_versions'] = entry_versions
         if self.config.get('font_adaptation',{}).get('enabled'):
             from renpylens_sdk.typography import replace_tokens, checked_spans
             originals = []

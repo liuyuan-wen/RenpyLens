@@ -18,9 +18,9 @@ def palette(theme):
     colors = {key.removeprefix('--rl-'): value for key, value in values.items()}
     if theme != 'dark':
         # Give the floating surface enough contrast over pale game scenes.
-        colors.update({'surface': '#e2e6ed', 'border': '#b6becc',
-                       'border-hover': '#969fb2', 'hover': '#d3dae5',
-                       'pressed': '#c5cedd'})
+        colors.update({'foreground': '#141824', 'surface': '#f0f3f8', 'muted': '#525b70',
+                       'border': '#b6becc', 'border-hover': '#969fb2',
+                       'hover': '#d3dae5', 'pressed': '#c5cedd'})
     return colors
 
 

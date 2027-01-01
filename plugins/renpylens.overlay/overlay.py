@@ -137,16 +137,28 @@ def activate(context, host):
         # Replacement providers may still expose the older snapshot shape.
         versions = data.get('entry_versions')
         connected = overlay.process is not None or overlay.state == 'starting'
-        if versions is None and connected and not partial:
-            cache.flush()
+        flushed = False
+        def resolve_version(identity):
+            nonlocal flushed
+            from renpylens_sdk.contracts import call_cancelled
+            token = call_cancelled.set(None)
+            try:
+                if not flushed:
+                    cache.flush()
+                    flushed = True
+                row = cache.lookup(cache.game_id,cache.target_lang,id=identity)
+            finally:
+                call_cancelled.reset(token)
+            return row['version'] if row else None
         def editable(identity, source, translation, kind, **extra):
             if not identity or partial or (versions is None and not connected):
                 return None
             if versions is None:
-                row = cache.lookup(cache.game_id,cache.target_lang,id=identity)
-                version = row['version'] if row else None
+                version = resolve_version(identity)
             else:
                 version = versions.get(identity)
+                if version is None and connected and not partial and not is_status:
+                    version = resolve_version(identity)
             return {'id':identity,'source':source,'translation':translation,'entry_type':kind,'game_id':cache.game_id,
                 'target_lang':cache.target_lang,'expected_version':version,**extra} if version is not None else None
         translations = data.get('choice_translations', [])

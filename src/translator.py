@@ -21,7 +21,7 @@ from model_probe import model_probe_payload
 from request_policy import RequestPolicy, RequestOptions, KeyExpiredError, RateLimitError, retranslation_transport
 from translation_batch import BatchTranslator, TranslationProvider, RequestItems
 from renpylens_sdk.translation_types import BatchRequest, NameUpdate, current_lines
-from renpylens_sdk.names import context_layout, response_has_name_updates, saved_name_context
+from renpylens_sdk.names import context_label_text, response_has_name_updates, saved_name_context
 
 
 class BaseTranslator(BatchTranslator):
@@ -147,7 +147,8 @@ class BaseTranslator(BatchTranslator):
                 keep_original_names=self._keep_names,
                 collect_name_translations=request.collect_name_translations)
         if source_entities:
-            all_labels = prepared['labels'] if prepared else context_layout(characters)[2]
+            all_labels = prepared['labels'] if prepared else [
+                context_label_text(c.get('speaker', '')) for c in characters]
             for i, entry in enumerate(entries):
                 if entry.character.get('entry_type') == 'interface':
                     all_labels[i] = 'UI Context'
@@ -1017,6 +1018,7 @@ class BuiltinTranslator(BaseTranslator):
         arguments = self._request_arguments(prompt, content, stream)
         if detailed:
             arguments['diagnostic_timing'] = True
+        from core.visible_dialogue import admitted_reasoning
         from request_policy import RequestPriority, request_reasoning
         priority = self.policy._priority()
         # Capacity and provider cooldown still apply. Background pacing must
@@ -1026,6 +1028,9 @@ class BuiltinTranslator(BaseTranslator):
             reasoning = request_reasoning.get()
             if reasoning is not None:
                 state = reasoning()
+                observer = admitted_reasoning.get()
+                if observer is not None:
+                    observer(state)
                 arguments['reasoning_effort'] = state['effort']
                 journal.emit('translation', 'translation.reasoning_selected',
                              reasoning_effort=state['effort'], cached_ahead=state['cached_ahead'],

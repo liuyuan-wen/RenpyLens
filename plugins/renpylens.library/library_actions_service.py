@@ -315,7 +315,10 @@ class LibraryService:
         if remove_from_library:
             self._import_generation += 1
         if active_affected and not (uninstall or remove_from_library):
-            self.translation.refresh_current_display_from_cache()
+            if getattr(self.session.state, 'running', False) or getattr(self.session.state, 'restored_running', False):
+                self.translation.resume_current_page()
+            else:
+                self.translation.refresh_current_display_from_cache()
         self.workbench.translation_failures.clear(game_ids=game_ids)
         if remove_from_library:
             for game_id in game_ids:

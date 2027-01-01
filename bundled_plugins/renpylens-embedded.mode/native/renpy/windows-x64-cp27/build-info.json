@@ -1,8 +1,8 @@
 {
   "plugin_id": "renpylens-embedded.renpy-guest",
   "binary": "rl_renpy_embedded.pyd",
-  "binary_sha256": "1c92c22bb7058bd961893ae3d790981f29c24b39aa6f011a079887d10871eabb",
-  "source_sha256": "28f4eda5f8db1e7a64832436c0c550cfb3da2831c1f07d0d9fc707fdeaae1857",
+  "binary_sha256": "f601e1f0bdb0dcecc085887a08bebde16b54feaa185f0fde1e6d296ed441cb95",
+  "source_sha256": "a52ef32a5a27495faa69aacba3642e1d27f235a6bba4345b443e30a6e2ca0172",
   "runtime": {
     "kind": "renpy-guest",
     "python_abi": "cp27",

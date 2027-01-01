@@ -589,6 +589,7 @@ class VisibleInterfaces:
                 if value is not None:
                     values[entry['key']]=resolve_template(value,tokens)
                     if (not cached_only and not legacy and identity not in saved and (scope, identity) not in self.results
+                            and has_interface_text(rows[identity]['source'])
                             and (not rows[identity]['number_structure'] or
                                  validate_translation(rows[identity]['source'], value).valid)):
                         local[identity] = value
@@ -774,7 +775,8 @@ class VisibleInterfaces:
                     characters=[contexts[key] for key in batch],token_values=[examples[key] for key in batch],
                      typographies=[rows[key].get('typography',{}) for key in batch],
                     collect_name_translations=False),config)
-                journal.emit('translation','translation.visible_interface_request',count=len(batch))
+                journal.emit('translation','translation.visible_interface_request',count=len(batch),
+                             entry_ids=batch,game_id=scope[0][0],target_lang=scope[0][1],generation=scope[1])
                 sent = False
 
                 def claim():

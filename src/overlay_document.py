@@ -157,14 +157,28 @@ class LayeredTextShadowEffect(QGraphicsDropShadowEffect):
             context.palette = editor.palette()
             context.clip = QRectF(0, top - margin, width, bottom - top + 2 * margin)
             selections = []
+            fill_selections = []
             for extra in editor.extraSelections():
                 selection = QAbstractTextDocumentLayout.Selection()
                 selection.cursor, selection.format = extra.cursor, extra.format
                 selections.append(selection)
+                if editor._outline_width > 0:
+                    fill_sel = QAbstractTextDocumentLayout.Selection()
+                    fill_fmt = QTextCharFormat(extra.format)
+                    fill_fmt.setTextOutline(QPen(Qt.NoPen))
+                    fill_sel.cursor, fill_sel.format = extra.cursor, fill_fmt
+                    fill_selections.append(fill_sel)
             context.selections = selections
             buffer = QPainter(source)
             buffer.translate(margin, margin - top)
             document.documentLayout().draw(buffer, context)
+            if editor._outline_width > 0:
+                # Paint-order: stroke fill — restore solid glyph ink over outline strokes.
+                fill_context = QAbstractTextDocumentLayout.PaintContext()
+                fill_context.palette = editor.palette()
+                fill_context.clip = context.clip
+                fill_context.selections = fill_selections
+                document.documentLayout().draw(buffer, fill_context)
             buffer.end()
         self._band = key, top, bottom, width, rows, source
         origin = QPointF(-margin, top - y - margin)

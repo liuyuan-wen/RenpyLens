@@ -9,7 +9,7 @@ from core import logging as journal
 from request_policy import RequestPolicy, recovery_reasoning, translation_error_kind
 from renpylens_sdk.translation_types import BatchRequest, BatchResult, TranslationHistoryEntry
 from renpylens_sdk.translation_quality import collapsed_batch_indices, validate_translation
-from renpylens_sdk.names import checked_name_updates, checked_batch_name_updates
+from renpylens_sdk.names import checked_name_updates, checked_batch_name_updates, is_lexical_name
 from renpylens_sdk.typography import encode_styles, decode_styles, checked_spans, slice_typography, single_line, strip_styles
 from translation_stream import TranslationProgress
 
@@ -247,8 +247,7 @@ class BatchTranslator:
                                      source_lang=sl, target_lang=tl,
                                      history=request.histories[indices[0]] if request.histories is not None else request.history,
                                      histories=tuple(request.histories[index] for index in indices) if request.histories is not None else None)
-                large_background = self.policy.options.priority == 'background' and len(indices) >= 4
-                with recovery_reasoning(recovery, batch_size_escalation=large_background), journal.batch_scope(subrequest), journal.scope(request_id=request_id,
+                with recovery_reasoning(recovery), journal.batch_scope(subrequest), journal.scope(request_id=request_id,
                         parent_request_id=journal.context_fields().get('request_id','')):
                     if chunked:
                         parsed = self._request_chunks(subrequest, projection_only)
@@ -289,7 +288,8 @@ class BatchTranslator:
                 if quality.valid and position - 1 not in collapsed:
                     outcome.translations[index] = quality.text
                     speaker = speaker_translations.get(position)
-                    if speaker and characters[index].get('speaker') and characters[index].get('entry_type', 'dialogue') == 'dialogue':
+                    if (speaker and is_lexical_name(characters[index].get('speaker'))
+                            and characters[index].get('entry_type', 'dialogue') == 'dialogue'):
                         outcome.speaker_translations[index] = speaker
                     # Validation trims surrounding whitespace, so ranges follow
                     # that same trim rather than an untrimmed provider string.
@@ -338,7 +338,8 @@ class BatchTranslator:
                         updates, speaker_translation=outcome.speaker_translations.get(index, ''))
                     if text != outcome.translations[index] and validate_translation(entry.source, text).valid:
                         outcome.translations[index], outcome.style_spans[index] = text, spans
-                    if speaker and entry.character.get('speaker') and entry.character.get('entry_type', 'dialogue') == 'dialogue':
+                    if (speaker and is_lexical_name(entry.character.get('speaker'))
+                            and entry.character.get('entry_type', 'dialogue') == 'dialogue'):
                         outcome.speaker_translations[index] = speaker
             if chunked and accepted and on_progress and not keep_person_names:
                 index = indices[0]

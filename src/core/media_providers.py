@@ -345,7 +345,10 @@ class SteamProvider:
         if row.get("type") not in {"game", "demo"}:
             raise ValueError("Steam entry is not a game")
         items = []
-        for field in ("header_image", "capsule_image", "capsule_imagev5"):
+        fields = ("header_image", "capsule_image")
+        if not row.get("capsule_image"):
+            fields += ("capsule_imagev5",)
+        for field in fields:
             if row.get(field):
                 items.append({"key": field, "kind": "cover", "url": row[field],
                               "label": row["name"], "releases": []})

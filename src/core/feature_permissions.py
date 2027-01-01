@@ -17,7 +17,7 @@ _UNAVAILABLE = object()
 
 def install(runtime, config, configuration=None):
     previous_access = {}
-    access_lock = threading.Lock()
+    access_lock = threading.RLock()
     cached_identity, cached_policy = None, _UNAVAILABLE
     retry_at, expires_at = 0, 0
     checking, closed = False, False
@@ -192,25 +192,28 @@ def install(runtime, config, configuration=None):
 
     def access():
         refresh()
-        policy = local_policy()
-        result = {}
-        for feature, owner in FEATURE_OWNERS.items():
-            # Entitlement is independent of whether this provider is running.
-            reason, tier = '', ''
-            try:
-                require_feature(feature, policy)
-            except ServiceError as error:
-                reason, tier = error.code, error.details.get('required_tier', '')
-            allowed = not reason
-            result[owner] = {'allowed':allowed, 'reason':reason, 'required_tier':tier}
-            with access_lock:
+        transitions = []
+        with access_lock:
+            policy = local_policy()
+            result = {}
+            for feature, owner in FEATURE_OWNERS.items():
+                # Entitlement is independent of whether this provider is running.
+                reason, tier = '', ''
+                try:
+                    require_feature(feature, policy)
+                except ServiceError as error:
+                    reason, tier = error.code, error.details.get('required_tier', '')
+                allowed = not reason
+                result[owner] = {'allowed':allowed, 'reason':reason, 'required_tier':tier}
                 was_allowed = previous_access.get(owner, False)
                 previous_access[owner] = allowed
-            if was_allowed != allowed:
-                # Reuse provider lifecycle notifications: policy clients cancel old
-                # work, clear temporary failures and the presentation facade restores.
-                runtime.emit('kernel.resources', 'services.providers_changed',
-                             {'service':feature, 'providers':runtime.providers(None,feature,check_access=False) if allowed else []})
+                if was_allowed != allowed:
+                    transitions.append((feature, allowed))
+        # Provider callbacks may re-enter authorization or wait on another service.
+        for feature, allowed in transitions:
+            providers = runtime.providers(None, feature, check_access=False) if allowed else []
+            runtime.emit('kernel.resources', 'services.providers_changed',
+                         {'service':feature, 'providers':providers})
         return result
 
     def on_config(event):

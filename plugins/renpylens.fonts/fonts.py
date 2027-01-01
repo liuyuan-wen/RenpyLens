@@ -523,8 +523,16 @@ def activate(context, host):
             if immediate:
                 send_control('font_configure', {'enabled':active}, scope)
             else:
-                context.spawn(lambda task: send_control('font_configure', {'enabled':active}, scope)
-                              if not task.cancelled else None)
+                def send_configuration(task):
+                    if task.cancelled:
+                        return
+                    try:
+                        send_control('font_configure', {'enabled':active}, scope)
+                    except ServiceError as error:
+                        if error.code not in ('SERVICE_UNAVAILABLE','PLUGIN_STOPPED','CANCELLED'):
+                            raise
+                        journal.emit('game','fonts.configure_skipped',level='DEBUG',error_code=error.code)
+                context.spawn(send_configuration)
 
     previous_plugins = settings.values.get('plugins',{})
     def settings_changed(fields):

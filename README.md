@@ -96,14 +96,21 @@ The desktop core is open source under [GNU GPLv3](LICENSE) with the [RenpyLens P
 
 ## 🆕 Release notes
 
-### v2.1.2 (Latest)
+### v2.1.3 (Latest)
+
+- Improved real-time translation responsiveness and prefetch priority during fast page turns and live game cleanup.
+- Prevented punctuation-only speaker placeholders from entering character profiles and improved speaker label formatting.
+- Improved Ren'Py embedded rendering, overlay text outline readability, light-theme contrast, resume redraws, and font loading stability.
+- Improved standalone Godot game scanning, local cover isolation in shared folders, Steam cover deduplication, SQLite compatibility, and interface wording.
+
+<details>
+<summary>Show changes from v2.1.2 back to v1.1.0</summary>
+
+### v2.1.2
 
 - Added automatic portable profile migration across full-package installs using a local profile index and sibling folder detection.
 - Prevented newer portable profiles from rolling back to older `AppData` data and skipped disposable WebView cache during migration.
 - Accelerated large profile migration with streaming verification, live progress and source folder display, improved dialog fonts, and a manual old-folder picker on recovery.
-
-<details>
-<summary>Show changes from v2.1.1 back to v1.1.0</summary>
 
 ### v2.1.1
 
